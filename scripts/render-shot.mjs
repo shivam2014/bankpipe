@@ -16,7 +16,9 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:net";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -109,6 +111,124 @@ export function connection(url) {
 const isUrl = (value) => /^(https?|file):/i.test(value);
 const pageUrl = (page) => (isUrl(page) ? page : pathToFileURL(resolve(page)).href);
 
+const RENDER_PREFIX = "bankpipe-render-";
+const activeRenders = new Map();
+
+function processRows() {
+  const out = execFileSync("/bin/ps", ["-Awwo", "pid=,ppid=,command="], { encoding: "utf8" });
+  const rows = [];
+  for (const line of out.split("\n")) {
+    const match = line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/);
+    if (!match) continue;
+    rows.push({ pid: Number(match[1]), ppid: Number(match[2]), command: match[3] });
+  }
+  return rows;
+}
+
+function killTree(rootPid, rows, signal) {
+  const children = new Map();
+  for (const row of rows) {
+    if (!children.has(row.ppid)) children.set(row.ppid, []);
+    children.get(row.ppid).push(row.pid);
+  }
+  const ordered = [];
+  const walk = (pid) => {
+    for (const child of children.get(pid) || []) walk(child);
+    ordered.push(pid);
+  };
+  walk(rootPid);
+  for (const pid of ordered) {
+    try { process.kill(pid, signal); } catch { /* already gone */ }
+  }
+}
+
+// A killed render leaves its Chrome reparented to launchd. Before starting a
+// new one, close those and remove their profiles. Only PPID 1 is touched, so a
+// render that is still running is never disturbed.
+function reapOrphanedRenders() {
+  let rows;
+  try { rows = processRows(); } catch { return; }
+  const root = tmpdir();
+  const marker = join(root, RENDER_PREFIX);
+
+  for (const row of rows) {
+    if (row.ppid !== 1) continue;
+    if (!row.command.includes("/MacOS/Google Chrome")) continue;
+    if (!row.command.includes("--headless")) continue;
+    if (!row.command.includes(`--user-data-dir=${marker}`)) continue;
+    const profile = row.command.match(/--user-data-dir=(\S+)/)?.[1];
+    killTree(row.pid, rows, "SIGKILL");
+    if (profile) {
+      try {
+        rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      } catch { /* Chrome is still closing; the next run retries */ }
+    }
+  }
+
+  // Profiles whose Chrome died long ago have no process to kill.
+  const cutoff = Date.now() - 60 * 60 * 1000;
+  let names = [];
+  try { names = readdirSync(root); } catch { return; }
+  for (const name of names) {
+    if (!name.startsWith(RENDER_PREFIX)) continue;
+    const profile = join(root, name);
+    try { if (statSync(profile).mtimeMs > cutoff) continue; } catch { continue; }
+    if (rows.some((row) => row.command.includes(`--user-data-dir=${profile}`))) continue;
+    try {
+      rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch { /* the next run retries */ }
+  }
+}
+
+function waitExit(child, ms) {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const onExit = () => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    const timer = setTimeout(() => {
+      child.removeListener("exit", onExit);
+      resolve(false);
+    }, ms);
+    child.once("exit", onExit);
+  });
+}
+
+async function stopChild(child) {
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+  try {
+    process.kill(-child.pid, "SIGTERM");
+  } catch {
+    try { child.kill("SIGTERM"); } catch { /* already gone */ }
+  }
+  if (await waitExit(child, 2000)) return;
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    try { child.kill("SIGKILL"); } catch { /* already gone */ }
+  }
+  await waitExit(child, 2000);
+}
+
+function cleanupActiveSync() {
+  for (const { child, profile } of activeRenders.values()) {
+    if (child.pid) {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        try { child.kill("SIGKILL"); } catch { /* already gone */ }
+      }
+    }
+    if (profile) {
+      try {
+        rmSync(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+      } catch { /* the next run retries */ }
+    }
+  }
+  activeRenders.clear();
+}
+
 /**
  * Screenshot one page at one exact CSS width.
  * @param {{page: string, width: number|string, out: string, height?: number,
@@ -143,12 +263,14 @@ export async function capture(options = {}) {
     throw new Error(`render-shot: --height must be at least 200, got ${options.height}.`);
   }
 
+  reapOrphanedRenders();
   const port = await freePort();
   const profile = mkdtempSync(join(tmpdir(), "bankpipe-render-"));
   const child = spawn(chromePath(), [
     "--headless=new", "--disable-gpu", "--hide-scrollbars", "--mute-audio",
     `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "about:blank",
-  ], { stdio: "ignore" });
+  ], { stdio: "ignore", detached: true });
+  if (child.pid) activeRenders.set(child.pid, { child, profile });
   let link = null;
   try {
     const target = await devtoolsTarget(port);
@@ -213,10 +335,11 @@ export async function capture(options = {}) {
     return { out, width, height, theme, value, thenWidth: thenWidth || null, thenValue };
   } finally {
     try { link?.close(); } catch { /* the socket may already be gone */ }
-    child.kill();
+    await stopChild(child);
+    if (child.pid) activeRenders.delete(child.pid);
     try {
       rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-    } catch { /* Chrome still holds its cache; the OS temp dir can keep it */ }
+    } catch { /* Chrome still holds its cache; the next run reaps it */ }
   }
 }
 
@@ -244,6 +367,14 @@ function parseArgs(argv) {
 
 const invoked = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
 if (invoked) {
+  const exitCodes = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
+  for (const signal of Object.keys(exitCodes)) {
+    process.once(signal, () => {
+      cleanupActiveSync();
+      process.exit(exitCodes[signal]);
+    });
+  }
+  process.once("exit", cleanupActiveSync);
   let args;
   try {
     args = parseArgs(process.argv.slice(2));
