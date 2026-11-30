@@ -716,14 +716,21 @@ test("the pending card has one reason, one row per decision, and no not-change b
   assert.match(card, /Use the file's values · \$\{summary\.ask\}/);
 });
 
-test("a decision row is a structured line with its evidence behind it", () => {
-  const fields = between("function bpImportDecisionField", "function bpImportDecisionRow");
-  assert.match(fields, /qty/);
-  assert.match(fields, /cost/);
-  assert.match(fields, /date/);
+test("a decision row is a name with one line per changed field", () => {
+  const fields = between("function bpImportDecisionField", "function bpImportDecisionFact");
+  assert.match(fields, /quantity: "Quantity"/);
+  assert.match(fields, /cost: "Cost"/);
+  assert.match(fields, /purchase: "Date bought"/);
+  const fact = between("function bpImportDecisionFact", "function bpImportDecisionFactText");
+  assert.match(fact, /"Not recorded"/, "an empty left side is named");
+  assert.match(fact, /"Not in file"/, "an empty right side is named");
+  assert.match(fact, / → \$\{to\}/, "the arrow is spaced, never glued to a dash");
   const row = between("function bpImportDecisionRow", "function bpImportDecisionDetail");
-  assert.match(row, /import-decision-line/);
   assert.match(row, /import-decision-facts/);
+  assert.match(row, /import-decision-label/);
+  assert.match(row, /import-decision-value/);
+  assert.doesNotMatch(row, /import-decision-line/,
+    "the one-line grid that clipped long values is gone");
   const detail = between("function bpImportDecisionParts", "function bpImportDecisionRow");
   assert.match(detail, /source/);
   assert.match(detail, /fromSource/);
@@ -774,58 +781,44 @@ test("a matched row's account line is the control that can change it", () => {
   assert.match(control, /bpImportAccountMenuHtml\(bundle\)/);
   const menu = between("function bpImportSingleAccountMenu",
     "function bpImportAccountMenuHtml");
-  assert.match(menu, /Create a new account/);
-  assert.match(menu, /bpImportChoose\(\$\{jsArg\(choiceKey\)\}, '__create__'\)/);
+  assert.match(menu, /creating: true/);
+  assert.match(menu, /bpImportAccountOptionHtml/);
   const choose = between("window.bpImportChoose = async", "window.bpImportAccept");
   assert.match(choose, /delete state\.acceptAsk\[bundle\.key\]/,
     "a new target cannot inherit an answer for the old one");
 });
 
-test("the account line is the control and ends in a chevron", () => {
+test("the chosen account is a bordered control that says Change", () => {
   const control = between("function bpImportAccountControlHtml", "function bpImportPlanStatus");
-  assert.match(control, /<span class="sr-only">Change<\/span>/,
-    "the action keeps its name for a screen reader");
-  assert.match(control,
-    /class="import-row-change" aria-hidden="true"><span\s+class="import-row-chevron">›/,
-    "the visible mark is a chevron, not a pill");
-  const chevron = html.match(/\.import-row-change\{display:inline-flex([^}]*)\}/);
-  assert.ok(chevron);
-  assert.doesNotMatch(chevron[1], /border:/, "no capsule border");
-  assert.doesNotMatch(chevron[1], /background:/, "no filled chip");
-  assert.match(chevron[1], /min-height:44px/);
-  assert.match(html, /\[open\] summary\{background:transparent;/,
-    "opening does not paint a filled bar");
-  assert.match(html, /\[open\] \.import-row-chevron\{transform:rotate\(90deg\)\}/,
-    "the chevron turns down without widening its box");
-  assert.match(html, /summary:hover\{background:var\(--hair\)\}/,
-    "the pointer hovers the line");
-  assert.match(html, /summary:focus-visible\{[^}]*background:var\(--hair\)/,
-    "keyboard focus tints the line");
+  assert.match(control, /<details class="import-row-account-control">/);
+  assert.match(control, /class="import-row-change">Change<span/,
+    "the action is a word, not a bare chevron");
+  assert.doesNotMatch(control, /sr-only">Change/, "the word is visible now");
+  assert.match(control, /import-pill good">Recommended/,
+    "the recommendation survives the choice");
+  const summary = html.match(/\.import-row-account-control summary\{([^}]*)\}/);
+  assert.ok(summary);
+  assert.match(summary[1], /border:1px solid var\(--line\)/,
+    "the chosen account reads as a control, not a heading");
+  assert.match(summary[1], /border-radius:9px/);
+  assert.doesNotMatch(html, /\[open\] summary::before\{[\s\S]*?background:var\(--green\)/,
+    "opening adds no second green mark");
 });
 
-test("the open account menu is a list of rows", () => {
-  const choice = between("function bpImportAccountChoiceHtml",
+test("both choosers print the same option row", () => {
+  const option = between("function bpImportAccountOptionHtml",
     "function bpImportSingleAccountMenu");
-  assert.match(choice, /import-choice-check/);
-  assert.match(choice, /chosen \? "Current"/, "the current option is named Current");
+  assert.match(option, /import-pill good">Recommended/);
+  assert.match(option, /chosen \? "Selected" : ""/);
+  assert.doesNotMatch(option, /Current/, "a choice is not a stored state");
   const menu = between("function bpImportSingleAccountMenu",
     "function bpImportAccountMenuHtml");
-  assert.match(menu, /import-account-list import-account-listbox/);
-  assert.match(html,
-    /\.import-row-account-menu \.import-account-listbox\{display:block\}/);
-  assert.match(html, /grid-template-columns:20px minmax\(0,1fr\) 72px/);
-  assert.match(html,
-    /\.import-account-listbox \.import-account-choice \+ \.import-account-choice\{[\s\S]*?border-top:1px solid var\(--hair\)/);
-  assert.match(html,
-    /\.import-account-listbox \.import-account-choice\.on \.import-choice-name\{font-weight:700\}/);
-});
-
-test("the open summary is a hairline and a left accent, not a filled bar", () => {
-  assert.match(html,
-    /\[open\] summary\{background:transparent;[\s\S]*?box-shadow:inset 0 -1px 0 var\(--line\)/);
-  assert.match(html,
-    /\[open\] summary::before\{[\s\S]*?left:-6px;[\s\S]*?width:2px;background:var\(--green\)/);
-  assert.doesNotMatch(html, /\[open\] summary\{background:var\(--hair\)\}/);
+  assert.match(menu, /bpImportAccountOptionHtml/);
+  assert.doesNotMatch(menu, /listbox/, "the menu keeps the bordered rows");
+  const first = between("function bpImportMatchHtml", "function bpImportCasAccountsHtml");
+  assert.match(first, /bpImportAccountOptionHtml/);
+  assert.doesNotMatch(first, /Best match/, "one word for the suggestion");
+  assert.doesNotMatch(html, /import-account-listbox\{/, "the borderless menu is gone");
 });
 
 test("Remove sits in the row header, not under the menu", () => {
@@ -1436,18 +1429,22 @@ test("erasing the browser deletes the database file, not just its rows", () => {
 });
 
 test("the account card leads with the choice the app would make", () => {
-  const card = between("function bpImportMatchHtml", "function bpImportCasAccountsHtml");
-  assert.ok(card.includes(
-    "const attached = matches.some((match) => match.id === bundle.match?.attachId)"),
-  "a match the matcher would attach is the one that leads");
-  assert.ok(card.includes('const suggested = attached || (createOffered ? "__create__" : "")'),
+  const suggest = between("function bpImportSuggestedId",
+    "function bpImportAccountOptionHtml");
+  assert.match(suggest, /\.attachId/,
+    "a match the matcher would attach is the suggestion");
+  assert.match(suggest, /return offered \? "__create__" : ""/,
     "with no strong match, creating the account is the suggestion");
+  const card = between("function bpImportMatchHtml", "function bpImportCasAccountsHtml");
+  assert.match(card, /const suggested = bpImportSuggestedId\(bundle\)/);
   assert.ok(card.includes("createFirst ? [createRow, ...accountRows]"),
     "the suggested row renders first");
-  assert.ok(card.includes('import-pill good">Recommended'),
-    "the suggested row carries one mark, not a second colour");
   assert.ok(!card.includes("None of these fits"),
     "the create option says what it makes instead of arguing with the file");
-  assert.ok(card.includes('`${rowCount} holding${rowCount === 1 ? "" : "s"}`'),
+  const option = between("function bpImportAccountOptionHtml",
+    "function bpImportSingleAccountMenu");
+  assert.ok(option.includes('import-pill good">Recommended'),
+    "the suggested row carries one mark, not a second colour");
+  assert.ok(option.includes('`${rowCount} holding${rowCount === 1 ? "" : "s"}`'),
     "the create option counts the holdings it would hold");
 });

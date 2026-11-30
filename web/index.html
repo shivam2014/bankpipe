@@ -745,6 +745,7 @@ a.mini-btn{text-decoration:none;display:inline-flex;align-items:center;gap:4px}
 .import-row-name{min-width:0;font-size:15px;font-weight:620;overflow-wrap:anywhere}
 .import-row-facts{min-width:0;display:flex;flex-wrap:wrap;gap:1px 8px;font-size:12px;color:var(--muted)}
 .import-row-facts span + span::before{content:"·";margin-right:8px;color:var(--line)}
+.import-row-account-main{min-width:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .import-row-account{font-size:13.5px;line-height:1.4;min-width:0;display:block;
  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .import-row-account b{font-weight:620}
@@ -755,50 +756,26 @@ a.mini-btn{text-decoration:none;display:inline-flex;align-items:center;gap:4px}
 @media (max-width:340px){
   .import-row-head{flex-direction:column-reverse;align-items:flex-end;gap:0}
 }
-.import-row-account-control summary{position:relative;display:grid;
+/* The chosen account is a control in every state, not a heading that turns
+   into a menu only when opened. Change is named, not just a chevron. */
+.import-row-account-control summary{display:grid;
  grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;min-height:44px;
- border-radius:8px;cursor:pointer;list-style:none;transition:background .15s}
+ padding:0 11px;border:1px solid var(--line);border-radius:9px;background:var(--card);
+ cursor:pointer;list-style:none}
 .import-row-account-control summary::-webkit-details-marker{display:none}
 .import-row-account-control summary:focus-visible{outline:2px solid var(--green);
- outline-offset:2px;background:var(--hair)}
+ outline-offset:2px}
 @media (hover:hover){
-  .import-row-account-control summary:hover{background:var(--hair)}
-  .import-row-account-control summary:hover .import-row-change{color:var(--ink)}
+  .import-row-account-control summary:hover{border-color:var(--muted)}
 }
-.import-row-account-control summary:focus-visible .import-row-change{color:var(--ink)}
-.import-row-account-control[open] summary{background:transparent;
- border-radius:8px 8px 0 0;box-shadow:inset 0 -1px 0 var(--line)}
-.import-row-account-control[open] summary::before{content:"";position:absolute;
- left:-6px;top:8px;bottom:8px;width:2px;background:var(--green);border-radius:99px}
-.import-row-change{display:inline-flex;align-items:center;justify-content:flex-end;
- min-width:16px;min-height:44px;font-size:17px;line-height:1;color:var(--muted);
- white-space:nowrap;transition:color .15s}
-.import-row-chevron{display:inline-block;line-height:1;transition:transform .15s}
+.import-row-change{display:inline-flex;align-items:center;gap:4px;justify-self:end;
+ min-height:44px;font-size:12px;line-height:1;color:var(--muted);white-space:nowrap}
+.import-row-chevron{display:inline-block;font-size:15px;line-height:1;
+ transition:transform .15s}
 .import-row-account-control[open] .import-row-change{color:var(--ink)}
 .import-row-account-control[open] .import-row-chevron{transform:rotate(90deg)}
-.import-row-account-menu{margin-top:0;max-height:360px;overflow-y:auto}
-.import-row-account-menu .import-account-list{margin-top:0}
-.import-row-account-menu .import-account-listbox{display:block}
-.import-account-listbox .import-account-choice{display:grid;
- grid-template-columns:20px minmax(0,1fr) 72px;gap:8px;align-items:center;width:100%;
- min-height:44px;padding:8px 4px 8px 0;border:0;border-radius:0;background:transparent;
- font:inherit;text-align:left;cursor:pointer}
-.import-account-listbox .import-account-choice + .import-account-choice{
- border-top:1px solid var(--hair)}
-.import-account-listbox .import-account-choice:hover{background:var(--hair)}
-.import-account-listbox .import-account-choice.on{border:0;box-shadow:none;
- background:transparent}
-.import-account-listbox .import-choice-check{display:flex;align-items:center;
- justify-content:center;color:var(--green);font-size:13.5px;font-weight:700}
-.import-account-listbox .import-choice-main{min-width:0}
-.import-account-listbox .import-choice-name{font-weight:400;white-space:nowrap;
- overflow:hidden;text-overflow:ellipsis}
-.import-account-listbox .import-choice-meta{white-space:nowrap;overflow:hidden;
- text-overflow:ellipsis}
-.import-account-listbox .import-account-choice.on .import-choice-name{font-weight:700}
-.import-account-listbox .import-choice-hits{font-size:12px;font-weight:620;
- color:var(--muted);white-space:nowrap;text-align:left}
-.import-account-listbox .import-account-choice.on .import-choice-hits{color:var(--ink)}
+.import-row-account-menu{max-height:360px;overflow-y:auto}
+.import-row-account-menu .import-account-list{margin-top:4px}
 .import-row-account-menu select{min-height:44px;width:100%}
 .import-row-account-menu input{width:100%;min-height:44px;margin-top:6px}
 .import-row-note{grid-column:1/-1;font-size:12px;color:var(--muted);
@@ -957,9 +934,8 @@ a.mini-btn{text-decoration:none;display:inline-flex;align-items:center;gap:4px}
 .import-account-choice{display:flex;justify-content:space-between;gap:10px;align-items:center;
  width:100%;min-width:0;min-height:44px;text-align:left;border:1px solid var(--line);border-radius:10px;
  background:var(--card);color:var(--ink);font:inherit;padding:9px 11px;cursor:pointer}
-.import-account-choice:hover{border-color:var(--green)}
-.import-account-choice.suggested{background:var(--hair);box-shadow:inset 3px 0 0 var(--green)}
-.import-account-choice.on{border-color:var(--green);box-shadow:inset 0 0 0 1px var(--green)}
+.import-account-choice:hover{border-color:var(--muted)}
+.import-account-choice.on{border-color:var(--ink);box-shadow:none}
 .import-choice-main{min-width:0}
 .import-choice-name{font-size:13.5px;font-weight:620;overflow-wrap:anywhere}
 .import-choice-meta{font-size:11px;color:var(--muted);margin-top:1px}
@@ -1000,16 +976,17 @@ a.mini-btn{text-decoration:none;display:inline-flex;align-items:center;gap:4px}
 .import-ask-list{font-size:12px;margin:6px 0 0;padding-left:16px;line-height:1.5}
 .import-ask-list li{overflow-wrap:anywhere}
 .import-decisions{display:grid;margin-top:8px}
-.import-decisions-head{display:none}
-.import-decision{border-top:1px solid var(--hair);padding:3px 0;min-width:0;
- font-size:12px;line-height:1.35}
+.import-decision{border-top:1px solid var(--hair);padding:9px 0;min-width:0}
 .import-decision:first-child{border-top:0;padding-top:0}
-.import-decision-line{display:grid;grid-template-columns:minmax(0,78px) minmax(0,1fr);
- gap:1px 6px;align-items:baseline}
-.import-decision-name{font-weight:620;overflow-wrap:anywhere}
-.import-decision-facts{display:flex;flex-wrap:wrap;gap:1px 8px;color:var(--muted);
- font-size:11px;font-variant-numeric:tabular-nums}
-.import-decision-facts span{white-space:nowrap}
+.import-decision-name{font-size:13.5px;font-weight:640;line-height:1.35;
+ overflow-wrap:anywhere}
+/* One field per line, both sides named, so a long value wraps under its own
+   label instead of forcing the row off the card. */
+.import-decision-facts{display:grid;gap:2px;margin-top:3px}
+.import-decision-fact{display:grid;grid-template-columns:minmax(0,96px) minmax(0,1fr);
+ gap:10px;font-size:12px;line-height:1.45;font-variant-numeric:tabular-nums}
+.import-decision-label{color:var(--muted)}
+.import-decision-value{color:var(--ink);overflow-wrap:anywhere}
 .import-decision-details{display:grid;gap:3px;margin-top:4px}
 .import-decision-detail{font-size:11px;line-height:1.45;color:var(--muted);
  overflow-wrap:anywhere}
@@ -1018,18 +995,7 @@ a.mini-btn{text-decoration:none;display:inline-flex;align-items:center;gap:4px}
  overflow-wrap:anywhere}
 .import-actions .import-consent{margin-top:0}
 @media (max-width:520px){
- .import-decisions-head{display:grid;grid-template-columns:minmax(0,76px) minmax(0,1fr);
-  gap:0 8px;align-items:baseline;padding-bottom:2px;border-bottom:1px solid var(--hair);
-  font-size:11px;font-weight:640;letter-spacing:.04em;color:var(--muted);
-  text-transform:uppercase}
- .import-decisions-head-facts{display:grid;
-  grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) minmax(0,1.2fr);gap:0 10px}
- .import-decisions.with-head .import-decision{padding:1px 0}
- .import-decisions.with-head .import-decision-line{grid-template-columns:minmax(0,76px) minmax(0,1fr);
-  gap:0 8px}
- .import-decisions.with-head .import-decision-facts{display:grid;
-  grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) minmax(0,1.2fr);gap:0 10px}
- .import-decisions.with-head .import-decision-label{display:none}
+ .import-decision-fact{grid-template-columns:minmax(0,78px) minmax(0,1fr);gap:8px}
 }
 .import-password{margin-top:10px;border:1px solid var(--amber);border-radius:10px;padding:12px}
 .import-password b{font-size:13.5px}
@@ -8214,7 +8180,7 @@ function bpImportMatchHtml(bundle) {
   // Every depository account is a possible home, not only the ones the matcher
   // scored. A person may file this report under another demat on purpose.
   const matches = bpImportAccountCandidates(bundle);
-  const chosen = bundle.targetId || "";
+  const chosen = bundle.createChoice ? "__create__" : (bundle.targetId || "");
   const proposal = createProposal({ family: bundle.family, key: bundle.accountKey,
     source: bundle.broker });
   const rowCount = (bundle.rows || []).length;
@@ -8222,44 +8188,22 @@ function bpImportMatchHtml(bundle) {
   // The matcher already decides when a match is strong enough to attach. That
   // account leads the list. When none clears the bar, a separate account is the
   // safer path and leads instead, so the card never shows two equal choices.
-  const attached = matches.some((match) => match.id === bundle.match?.attachId)
-    ? bundle.match.attachId : "";
-  const suggested = attached || (createOffered ? "__create__" : "");
+  const suggested = bpImportSuggestedId(bundle);
   const ordered = [...matches];
-  if (attached) {
-    const at = ordered.findIndex((match) => match.id === attached);
+  if (suggested && suggested !== "__create__") {
+    const at = ordered.findIndex((match) => match.id === suggested);
     if (at > 0) ordered.unshift(ordered.splice(at, 1)[0]);
   }
-  const pill = (isSuggested) => isSuggested
-    ? ' <span class="import-pill good">Recommended</span>' : "";
-  const accountRows = ordered.map((match) => {
-    const chosenNow = match.id === chosen;
-    const isSuggested = match.id === suggested;
-    const meta = bpImportChoiceEvidence(match);
-    return `<button type="button" class="import-account-choice${chosenNow ? " on" : ""}${isSuggested ? " suggested" : ""}"
-      aria-pressed="${chosenNow}" onclick="bpImportChoose(${jsArg(bundle.key)}, ${jsArg(match.id)})">
-      <span class="import-choice-main">
-        <span class="import-choice-name">${esc(match.brokerAccount
-          ? bpImportAttachLabel(match) : match.label)}${pill(isSuggested)}</span>
-        <span class="import-choice-meta">${esc(meta)}</span>
-      </span>
-      <span class="import-choice-hits">${esc(match.brokerAccount
-        ? "Attach" : bpImportChoiceHits(match))}</span>
-    </button>`;
-  });
+  const accountRows = ordered.map((match) => bpImportAccountOptionHtml({
+    match, choiceKey: bundle.key, chosen: match.id === chosen,
+    suggested: match.id === suggested,
+  }));
   // Creating says what it would make and how much it would hold. A near match
   // is still a choice, so it stays on the card below the suggested one.
-  const createRow = createOffered
-    ? `<button type="button" class="import-account-choice${bundle.createChoice ? " on" : ""}${suggested === "__create__" ? " suggested" : ""}"
-      aria-pressed="${bundle.createChoice ? "true" : "false"}"
-      onclick="bpImportChoose(${jsArg(bundle.key)}, '__create__')">
-      <span class="import-choice-main">
-        <span class="import-choice-name">Create a new account${pill(suggested === "__create__")}</span>
-        <span class="import-choice-meta">${esc([proposal,
-          `${rowCount} holding${rowCount === 1 ? "" : "s"}`].filter(Boolean).join(" · "))}</span>
-      </span>
-      <span class="import-choice-hits">New</span>
-    </button>` : "";
+  const createRow = createOffered ? bpImportAccountOptionHtml({
+    choiceKey: bundle.key, chosen: chosen === "__create__",
+    suggested: suggested === "__create__", creating: true, proposal, rowCount,
+  }) : "";
   const createFirst = suggested === "__create__";
   const list = (createFirst ? [createRow, ...accountRows] : [...accountRows, createRow])
     .filter(Boolean).join("");
@@ -8398,29 +8342,29 @@ function bpImportMoneyShort(paise) {
 
 function bpImportDecisionField(field) {
   return ({
-    quantity: "qty", cost: "cost", purchase: "date", value: "value",
-    soldCost: "sold cost", couponPct: "coupon", maturity: "maturity",
-    frequency: "frequency", facePaise: "face", yieldPct: "yield",
-    interestDate: "interest", payoutPaise: "payout",
-    futureInterestPaise: "future interest", futurePrincipalPaise: "future principal",
-    label: "label",
+    quantity: "Quantity", cost: "Cost", purchase: "Date bought", value: "Value",
+    soldCost: "Sold cost", couponPct: "Coupon", maturity: "Maturity",
+    frequency: "Frequency", facePaise: "Face value", yieldPct: "Yield",
+    interestDate: "Next interest", payoutPaise: "Payout",
+    futureInterestPaise: "Future interest", futurePrincipalPaise: "Future principal",
+    label: "Name",
   })[field] || field;
 }
 
+// Both sides are named, so a missing value never prints as a bare dash facing
+// an arrow. The file is the right side, what is on record is the left.
 function bpImportDecisionFact(change) {
   const label = bpImportDecisionField(change.field);
   const isDate = ["purchase", "maturity", "interestDate"].includes(change.field);
-  if (isDate) {
-    const from = change.from ? shortDateLabel(change.from) : "";
-    const to = change.to ? shortDateLabel(change.to) : "—";
-    return { label, value: `${from ? `${from}→` : "→"}${to}` };
-  }
   const format = (value) => {
-    if (value === null || value === undefined || value === "") return "—";
+    if (value === null || value === undefined || value === "") return "";
+    if (isDate) return shortDateLabel(value);
     return IMPORT_MONEY_FIELDS.has(change.field)
       ? bpImportMoneyShort(value) : String(value);
   };
-  return { label, value: `${format(change.from)}→${format(change.to)}` };
+  const from = format(change.from) || "Not recorded";
+  const to = format(change.to) || "Not in file";
+  return { label, value: `${from} → ${to}` };
 }
 
 function bpImportDecisionFactText(fact) {
@@ -8477,12 +8421,11 @@ function bpImportDecisionRow(item) {
   const name = decision.label || decision.isin || "Holding";
   const parts = bpImportDecisionParts(decision);
   return `<div class="import-decision">
-    <span class="import-decision-line">
-      <span class="import-decision-name">${esc(source ? `${source}: ${name}` : name)}</span>
-      <span class="import-decision-facts">${parts.summary.map((fact) =>
-        `<span>${fact.label ? `<span class="import-decision-label">${esc(fact.label)} </span>` : ""
-        }${esc(fact.value)}</span>`).join("")}</span>
-    </span>
+    <div class="import-decision-name">${esc(source ? `${source}: ${name}` : name)}</div>
+    <div class="import-decision-facts">${parts.summary.map((fact) =>
+      `<span class="import-decision-fact">${fact.label
+        ? `<span class="import-decision-label">${esc(fact.label)}</span>` : ""}<span
+        class="import-decision-value">${esc(fact.value)}</span></span>`).join("")}</div>
   </div>`;
 }
 
@@ -8513,25 +8456,9 @@ function bpImportPlanAskItems(plan) {
   return items;
 }
 
-// A phone drops the repeated field labels and prints one header instead, so
-// every decision stays one line. A desktop keeps the labels in the row.
-function bpImportDecisionsHead(items) {
-  const labels = items.map((item) => bpImportDecisionParts(item.decision).summary
-    .map((fact) => fact.label).join("\u0000"));
-  const first = labels[0] || "";
-  if (!first || labels.some((line) => line !== first)) return "";
-  const fields = first.split("\u0000").filter(Boolean);
-  if (!fields.length || fields.length > 3) return "";
-  return `<div class="import-decisions-head"><span>Holding</span>
-    <span class="import-decisions-head-facts">${fields.map((field) =>
-      `<span>${esc(field)}</span>`).join("")}</span></div>`;
-}
-
 function bpImportDecisionsHtml(items) {
   if (!items.length) return "";
-  const head = bpImportDecisionsHead(items);
-  return `<div class="import-decisions${head ? " with-head" : ""}">${head}${
-    items.map(bpImportDecisionRow).join("")}</div>`;
+  return `<div class="import-decisions">${items.map(bpImportDecisionRow).join("")}</div>`;
 }
 
 // One reason line stands for the block. The rest of the evidence stays in each
@@ -9007,7 +8934,7 @@ function bpImportPlanTarget(plan, bundle = plan.head) {
   if (!label) return null;
   const match = (bundle.match?.matches || []).find((item) => item.id === bundle.targetId);
   const evidence = !match?.identity && match?.hits ? matchLine(match) : "";
-  const matched = !!(match && (match.identity || match.hits));
+  const matched = !!match && (match.identity || bundle.match?.attachId === match.id);
   return { text: `${matched ? "Matches" : "Goes to"} ${label}`, evidence };
 }
 
@@ -9125,34 +9052,46 @@ function bpImportChoiceEvidence(match) {
   return "No holdings to compare";
 }
 
-function bpImportChoiceHits(match) {
-  if (match.identityKind) return "Match";
-  if (match.hits) return `${match.hits} of ${match.of}`;
-  if (match.of) return `0 of ${match.of}`;
-  return "";
+function bpImportSuggestedId(bundle, { forCas = false, target = null } = {}) {
+  const attach = (forCas ? target?.match : bundle.match)?.attachId || "";
+  if (attach) return attach;
+  const offered = forCas
+    ? !target?.targetId && (target?.rows || []).length > 0
+    : !!bundle.createOffered && (bundle.rows || []).length > 0;
+  return offered ? "__create__" : "";
 }
 
-function bpImportAccountChoiceHtml(match, choiceKey, current) {
-  const account = bpImportAccountDisplay(match.account) || match.label || "Account";
-  const chosen = match.id === current;
+// One option row for every chooser. The first decision and the Change menu
+// print the same marks, so the recommendation cannot vanish or turn into a
+// second word for the same thing.
+function bpImportAccountOptionHtml({ match = null, choiceKey, chosen, suggested,
+  creating = false, proposal = "", rowCount = 0 }) {
+  const name = creating ? "Create a new account"
+    : match.brokerAccount ? bpImportAttachLabel(match) : match.label;
+  const meta = creating
+    ? [proposal, `${rowCount} holding${rowCount === 1 ? "" : "s"}`]
+      .filter(Boolean).join(" · ")
+    : bpImportChoiceEvidence(match);
+  const id = creating ? "__create__" : match.id;
   return `<button type="button" class="import-account-choice${chosen ? " on" : ""}"
     aria-pressed="${chosen ? "true" : "false"}"
-    onclick="bpImportChoose(${jsArg(choiceKey)}, ${jsArg(match.id)})">
-    <span class="import-choice-check" aria-hidden="true">${chosen ? "✓" : ""}</span>
+    onclick="bpImportChoose(${jsArg(choiceKey)}, ${jsArg(id)})">
     <span class="import-choice-main">
-      <span class="import-choice-name">${esc(account)}</span>
-      <span class="import-choice-meta">${esc(bpImportChoiceEvidence(match))}</span>
+      <span class="import-choice-name">${esc(name)}${suggested
+        ? ' <span class="import-pill good">Recommended</span>' : ""}</span>
+      <span class="import-choice-meta">${esc(meta)}</span>
     </span>
-    <span class="import-choice-hits">${esc(chosen ? "Current"
-      : bpImportChoiceHits(match))}</span>
+    <span class="import-choice-hits">${chosen ? "Selected" : ""}</span>
   </button>`;
 }
 
 function bpImportSingleAccountMenu(bundle, choiceKey, current,
   { forCas = false, target = null } = {}) {
   const candidates = bpImportAccountCandidates(bundle, { forCas, target });
-  const accounts = candidates.map((match) =>
-    bpImportAccountChoiceHtml(match, choiceKey, current)).join("");
+  const suggested = bpImportSuggestedId(bundle, { forCas, target });
+  const accounts = candidates.map((match) => bpImportAccountOptionHtml({
+    match, choiceKey, chosen: match.id === current, suggested: match.id === suggested,
+  })).join("");
   // A CAS demat is identified by the BO ID the statement printed, and the
   // create path routes by that id. A second account under the same id is the
   // duplicate the writer refuses to make, so Create is offered only when
@@ -9163,18 +9102,11 @@ function bpImportSingleAccountMenu(bundle, choiceKey, current,
   const proposal = forCas && target ? bpImportCasProposal(target)
     : createProposal({ family: bundle.family, key: bundle.accountKey,
       source: bundle.broker });
-  const create = canCreate ? `<button type="button"
-      class="import-account-choice${current === "__create__" ? " on" : ""}"
-      aria-pressed="${current === "__create__" ? "true" : "false"}"
-      onclick="bpImportChoose(${jsArg(choiceKey)}, '__create__')">
-      <span class="import-choice-check" aria-hidden="true">${
-        current === "__create__" ? "✓" : ""}</span>
-      <span class="import-choice-main">
-        <span class="import-choice-name">Create a new account</span>
-        <span class="import-choice-meta">${esc(proposal)}</span>
-      </span>
-      <span class="import-choice-hits">New</span>
-    </button>` : "";
+  const create = canCreate ? bpImportAccountOptionHtml({
+    choiceKey, chosen: current === "__create__",
+    suggested: suggested === "__create__", creating: true, proposal,
+    rowCount: forCas ? (target?.rows || []).length : (bundle.rows || []).length,
+  }) : "";
   // The BO ID is the account's identity. A second account under it is the
   // duplicate the writers refuse, so the menu says why Create is absent
   // instead of leaving a dead end.
@@ -9182,7 +9114,7 @@ function bpImportSingleAccountMenu(bundle, choiceKey, current,
     ? `<div class="import-empty-state">A new account is not offered: this statement's
       BO ID already names this account, so a second one would duplicate it.</div>`
     : "";
-  return `<div class="import-account-list import-account-listbox">${accounts}${create}</div>${guard}`;
+  return `<div class="import-account-list">${accounts}${create}</div>${guard}`;
 }
 
 function bpImportAccountMenuHtml(bundle) {
@@ -9205,14 +9137,18 @@ function bpImportAccountMenuHtml(bundle) {
 }
 
 function bpImportAccountControlHtml(bundle, target) {
+  const chosen = bundle.createChoice ? "__create__" : (bundle.targetId || "");
+  const recommended = !!chosen && chosen === bpImportSuggestedId(bundle);
   return `<details class="import-row-account-control">
     <summary>
-      <span class="import-row-account"><b>${esc(target.text)}</b>${
-        target.evidence ? ` <span class="import-row-facts">${
-          esc(target.evidence)}</span>` : ""}</span>
-      <span class="sr-only">Change</span>
-      <span class="import-row-change" aria-hidden="true"><span
-        class="import-row-chevron">›</span></span>
+      <span class="import-row-account-main">
+        <span class="import-row-account"><b>${esc(target.text)}</b>${
+          target.evidence ? ` <span class="import-row-facts">${
+            esc(target.evidence)}</span>` : ""}</span>
+        ${recommended ? '<span class="import-pill good">Recommended</span>' : ""}
+      </span>
+      <span class="import-row-change">Change<span class="import-row-chevron"
+        aria-hidden="true">›</span></span>
     </summary>
     <div class="import-row-account-menu">${bpImportAccountMenuHtml(bundle)}</div>
   </details>`;
@@ -9236,8 +9172,7 @@ function bpImportPlanStatus(plan) {
   }
   const ask = Number(plan.summary?.ask || 0);
   if (ask && !plan.acceptAsk) {
-    return { key: "review", label: "Needs review", tone: "warn",
-      note: `${ask} difference${ask === 1 ? " needs" : "s need"} your decision.` };
+    return { key: "review", label: "Needs review", tone: "warn", note: "" };
   }
   // Every account this statement names is new. The resolver already made each
   // one a safe create, so the plan is ready: the row's one press creates them,
@@ -9337,7 +9272,7 @@ function bpImportPlanReviewDetails(plan) {
       warnings.map((item) => `<li>${esc(item)}</li>`).join("")}</ul></div>`);
   }
   if (!parts.length) return "";
-  return `<details class="import-row-more"><summary>Review <span
+  return `<details class="import-row-more"><summary>More <span
     class="import-row-chevron" aria-hidden="true">›</span></summary>
     ${parts.join("")}</details>`;
 }
