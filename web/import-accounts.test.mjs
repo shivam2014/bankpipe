@@ -1434,3 +1434,20 @@ test("erasing the browser deletes the database file, not just its rows", () => {
   assert.match(erase, /store\.isUnlocked\(\)/,
     "a locked database is not snapshotted, so erasing never asks for its passphrase");
 });
+
+test("the account card leads with the choice the app would make", () => {
+  const card = between("function bpImportMatchHtml", "function bpImportCasAccountsHtml");
+  assert.ok(card.includes(
+    "const attached = matches.some((match) => match.id === bundle.match?.attachId)"),
+  "a match the matcher would attach is the one that leads");
+  assert.ok(card.includes('const suggested = attached || (createOffered ? "__create__" : "")'),
+    "with no strong match, creating the account is the suggestion");
+  assert.ok(card.includes("createFirst ? [createRow, ...accountRows]"),
+    "the suggested row renders first");
+  assert.ok(card.includes('import-pill good">Recommended'),
+    "the suggested row carries one mark, not a second colour");
+  assert.ok(!card.includes("None of these fits"),
+    "the create option says what it makes instead of arguing with the file");
+  assert.ok(card.includes('`${rowCount} holding${rowCount === 1 ? "" : "s"}`'),
+    "the create option counts the holdings it would hold");
+});
