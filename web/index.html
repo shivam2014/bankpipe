@@ -8227,11 +8227,8 @@ function bpImportMatchHtml(bundle) {
       ? "No demat on file holds these ISINs. Importing creates a new ICICI Direct demat."
       : "No account matches this file."}</div>`
     : "";
-  return `<div class="import-section">
-    <div class="import-section-title">Account</div>
-    ${noMatch}
-    ${list ? `<div class="import-account-list">${list}</div>` : ""}
-  </div>`;
+  return `${noMatch}
+    ${list ? `<div class="import-account-list">${list}</div>` : ""}`;
 }
 
 function bpImportCasAccountsHtml(bundle) {
@@ -9614,7 +9611,7 @@ function bpImportHistoryRowHtml(receipt) {
       : `<span class="import-row-note import-history-what">${esc(receipt.text || "")}</span>`}
     ${facts.length ? `<ul class="import-history-facts">${
       facts.map((fact) => `<li>${esc(fact)}</li>`).join("")}</ul>` : ""}
-    ${receipt.accountId ? `<button type="button" class="btn import-history-open"
+    ${receipt.accountId ? `<button type="button" class="btn primary import-history-open"
       onclick="bpAccount(${jsArg(receipt.accountId)})">Open the account</button>` : ""}
     <span class="import-row-pill${noChange ? "" : " good"}">${
       noChange ? "No change" : "Imported"}</span>

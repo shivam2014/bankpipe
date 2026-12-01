@@ -1446,6 +1446,8 @@ test("the account card leads with the choice the app would make", () => {
     "the suggested row renders first");
   assert.ok(!card.includes("None of these fits"),
     "the create option says what it makes instead of arguing with the file");
+  assert.doesNotMatch(card, /import-section-title">Account/,
+    "the chooser is labelled once, by the disclosure that opens it");
   const option = between("function bpImportAccountOptionHtml",
     "function bpImportSingleAccountMenu");
   assert.ok(option.includes('import-pill good">Recommended'),
@@ -1475,6 +1477,8 @@ test("a finished import opens the account it wrote into", () => {
   const row = between("function bpImportHistoryRowHtml", "function bpImportQueueReceipts");
   assert.match(row, /bpAccount\(\$\{jsArg\(receipt\.accountId\)\}\)/,
     "the receipt opens that account where it stands");
+  assert.match(row, /class="btn primary import-history-open"/,
+    "the one action left is the primary one");
   assert.match(row, /Open the account/);
 });
 
