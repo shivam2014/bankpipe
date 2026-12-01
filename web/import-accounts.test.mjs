@@ -1460,3 +1460,16 @@ test("one ready file is not a batch", () => {
   assert.match(actions, /Import this file/,
     "the row carries the press the bar used to hold");
 });
+
+test("a finished import opens the account it wrote into", () => {
+  const apply = between("window.bpImportApplyPlan = async", "window.bpImportApplyAll");
+  assert.match(apply, /result\?\.accountId/, "the write result names its account");
+  assert.match(apply, /receipt\.facts, accountId \}/,
+    "the receipt carries the account the rows went to");
+  const receipts = between("function bpImportQueueReceipts", "function bpImportQueueCounts");
+  assert.match(receipts, /accountId: receipt\.accountId/);
+  const row = between("function bpImportHistoryRowHtml", "function bpImportQueueReceipts");
+  assert.match(row, /bpAccount\(\$\{jsArg\(receipt\.accountId\)\}\)/,
+    "the receipt opens that account where it stands");
+  assert.match(row, /Open the account/);
+});

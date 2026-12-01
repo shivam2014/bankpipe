@@ -844,6 +844,7 @@ a.mini-btn{text-decoration:none;display:inline-flex;align-items:center;gap:4px}
 .import-history-what{grid-column:1/-1;font-size:12px;color:var(--muted);
   overflow-wrap:anywhere}
 .import-history-when{font-size:12px;color:var(--muted);white-space:nowrap}
+.import-history-open{grid-column:1/-1;justify-self:start;margin-top:8px}
 .import-history .import-row-pill{display:none}
 .import-batchbar{display:flex;gap:12px;align-items:center;justify-content:space-between;
  flex-wrap:wrap;border:1px solid var(--line);border-radius:16px;padding:10px 12px;
@@ -9613,6 +9614,8 @@ function bpImportHistoryRowHtml(receipt) {
       : `<span class="import-row-note import-history-what">${esc(receipt.text || "")}</span>`}
     ${facts.length ? `<ul class="import-history-facts">${
       facts.map((fact) => `<li>${esc(fact)}</li>`).join("")}</ul>` : ""}
+    ${receipt.accountId ? `<button type="button" class="btn import-history-open"
+      onclick="bpAccount(${jsArg(receipt.accountId)})">Open the account</button>` : ""}
     <span class="import-row-pill${noChange ? "" : " good"}">${
       noChange ? "No change" : "Imported"}</span>
   </div>`;
@@ -9627,6 +9630,7 @@ function bpImportQueueReceipts() {
     ...(state.receipts || []).map((receipt) => ({
       name: receipt.name, at: receipt.at || "",
       headline: receipt.headline, facts: receipt.facts, text: receipt.text,
+      accountId: receipt.accountId || "",
     })),
     ...(window.bpBatch?.entries || []).filter((entry) => entry.status === "done")
       .map(bpImportBankReceipt),
@@ -10914,6 +10918,10 @@ window.bpImportApplyPlan = async (key, opts = {}) => {
     // Name only the account(s) the writers actually wrote into. A target that
     // only had its identity checked is not somewhere the rows went.
     const resultLabels = [...new Set(results.map((result) => result?.label).filter(Boolean))];
+    const resultIds = [...new Set(results.map((result) => result?.accountId).filter(Boolean))];
+    // One plan writes into one account in the common case. That id is the one
+    // thing a finished receipt can offer: a way to go and look at it.
+    const accountId = resultIds.length === 1 ? resultIds[0] : "";
     const label = resultLabels.length === 1 ? resultLabels[0]
       : plan.accountCount > 1 ? `${plan.accountCount} accounts`
         : (plan.accounts[0]
@@ -10932,8 +10940,8 @@ window.bpImportApplyPlan = async (key, opts = {}) => {
     const importedAt = new Date().toISOString();
     receiptFiles.forEach((name, index) => {
       state.receipts.push(index === 0
-        ? { name, at: importedAt, headline: receipt.headline, facts: receipt.facts }
-        : { name, at: importedAt, headline: "Imported with the file above", facts: [] });
+        ? { name, at: importedAt, headline: receipt.headline, facts: receipt.facts, accountId }
+        : { name, at: importedAt, headline: "Imported with the file above", facts: [], accountId });
     });
     if (!opts.silent) {
       bpImportInboxStatus(receiptText, conflicts.length ? "" : "good");
