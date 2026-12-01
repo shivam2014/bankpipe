@@ -800,7 +800,9 @@ a.mini-btn{text-decoration:none;display:inline-flex;align-items:center;gap:4px}
 .import-row-pill.warn{color:var(--amber);border-color:var(--amber)}
 .import-row-pill.error{color:var(--red);border-color:var(--red)}
 .import-row-actions{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;align-items:center;
- margin-top:0}
+ margin-top:8px}
+.import-row-ask{grid-column:1/-1;margin-top:10px}
+.import-row-ask .import-section-title{margin-bottom:0}
 .import-row-actions .btn{min-height:44px}
 .import-row-actions .import-create-btn{white-space:normal;text-align:center;max-width:100%}
 .import-row-remove{min-height:44px;padding-left:0;padding-top:0;padding-bottom:0;
@@ -9297,9 +9299,11 @@ function bpImportPlanAskDetails(plan) {
   if (!ask || plan.acceptAsk) return "";
   const items = bpImportPlanAskItems(plan);
   if (!items.length) return "";
-  return `<details class="import-row-more" open>
-    <summary>${ask} difference${ask === 1 ? "" : "s"}</summary>
-    ${bpImportDecisionsHtml(items)}</details>`;
+  // The differences are why the card needs review, so they stay visible. A
+  // disclosure that is always open only adds 44px of empty summary above them.
+  return `<div class="import-row-ask">
+    <div class="import-section-title">${ask} difference${ask === 1 ? "" : "s"}</div>
+    ${bpImportDecisionsHtml(items)}</div>`;
 }
 
 function bpImportPlanActions(plan, status, entry, first = true) {
@@ -9388,9 +9392,10 @@ function bpImportPlanRowHtml(plan, file, first) {
         onclick="bpImportDropEntry(${jsArg(entry.id)})">Remove</button>
       <span class="import-row-pill ${status.tone}">${esc(status.label)}</span>
     </div>
-    ${bpImportPlanActions(plan, status, entry, first)}
     ${first ? bpImportPlanAccountDetails(plan, status) : ""}
-    ${first ? bpImportPlanAskDetails(plan) : ""}
+    ${first && status.key === "review" ? bpImportPlanAskDetails(plan) : ""}
+    ${bpImportPlanActions(plan, status, entry, first)}
+    ${first && status.key !== "review" ? bpImportPlanAskDetails(plan) : ""}
     ${first ? bpImportPlanReviewDetails(plan) : ""}
   </div>`;
 }
