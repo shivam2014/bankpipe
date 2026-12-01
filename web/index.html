@@ -10474,6 +10474,10 @@ async function bpImportApplyBroker(bundle, opts = {}) {
   const identity = bundle.accountKey
     ? { kind: bundle.accountKind || "bo", value: bundle.accountKey } : null;
   let targetId = bundle.targetId || "";
+  // A plan that starts with no target creates the account during the write.
+  // The receipt says so, because "17 holdings into ..." reads the same whether
+  // the account was already there or was made by this import.
+  const createdAccount = !targetId;
   let account = targetId
     ? (await store.listAccounts()).find((item) => item.id === targetId) : null;
   if (targetId && !account) throw new Error("That account is no longer here.");
@@ -10539,6 +10543,7 @@ async function bpImportApplyBroker(bundle, opts = {}) {
   return { ok: true, accountId: targetId, total: writes,
     added: net.added, updated: net.updated, history: net.history,
     soldCost: net.soldCost, filled: 0, accounts: 1,
+    created: createdAccount ? 1 : 0,
     label: account.label || bpImportBrokerOnlyLabel(bundle) };
 }
 
@@ -10802,7 +10807,9 @@ function bpImportReceipt({ identityOnly = false, live = 0, label = "", removed =
   const removals = (n) => count(n, "demat holding removed", "demat holdings removed");
   const headline = identityOnly
     ? `Identity attached to ${where}`
-    : live ? `${count(live, "holding", "holdings")} into ${where}`
+    : live ? created
+      ? `Created ${where} with ${count(live, "holding", "holdings")}`
+      : `${count(live, "holding", "holdings")} into ${where}`
       : removed ? removals(removed)
         : sold ? sales(sold) : "Nothing added";
   const lines = [];
@@ -10811,7 +10818,9 @@ function bpImportReceipt({ identityOnly = false, live = 0, label = "", removed =
     if (!line || line === headline || lines.includes(line)) return;
     lines.push(line);
   };
-  if (created) add(count(created, "account created", "accounts created"));
+  // The headline already says "Created" when rows made the account, so the
+  // count is only a fact when there was nothing to put in it.
+  if (created && !live) add(count(created, "account created", "accounts created"));
   for (const fact of facts) add(fact);
   if (removed && live) add(removals(removed));
   if (sold && live) add(sales(sold));

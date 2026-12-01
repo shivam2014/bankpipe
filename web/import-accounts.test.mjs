@@ -1047,12 +1047,16 @@ test("a finished import is a headline and one fact per bullet", () => {
     facts: ["Folio …3856 adopted into Axis mutual fund",
       "Axis mutual fund manual total replaced by the statement",
       "1 sale or transfer recorded"] });
-  assert.equal(receipt.headline, "17 holdings into 4 accounts");
+  assert.equal(receipt.headline, "Created 4 accounts with 17 holdings",
+    "a created account is the headline, not a bullet");
   assert.deepEqual(receipt.facts, [
-    "3 accounts created",
     "Folio …3856 adopted into Axis mutual fund",
     "Axis mutual fund manual total replaced by the statement",
-  ], "three bullets, each one fact");
+    "1 sale or transfer recorded",
+  ], "three one-fact bullets; the creation is not repeated");
+  const empty = bpImportReceipt({ live: 0, label: "Demat · X", created: 1 });
+  assert.deepEqual(empty.facts, ["1 account created"],
+    "an account made with nothing in it keeps the count as a fact");
   const repeat = bpImportReceipt({ live: 2, label: "one account",
     facts: ["2 holdings into one account", "1 account created"] });
   assert.deepEqual(repeat.facts, ["1 account created"],
@@ -1472,4 +1476,17 @@ test("a finished import opens the account it wrote into", () => {
   assert.match(row, /bpAccount\(\$\{jsArg\(receipt\.accountId\)\}\)/,
     "the receipt opens that account where it stands");
   assert.match(row, /Open the account/);
+});
+
+test("a receipt says whether the import made the account", () => {
+  const receipt = between("function bpImportReceipt({", "window.bpImportApplyPlan");
+  assert.ok(receipt.includes('`Created ${where} with ${count(live, "holding", "holdings")}`'),
+    "a new account is named as created, not as somewhere rows landed");
+  const broker = between("async function bpImportApplyBroker", "async function bpImportApplyCas");
+  assert.match(broker, /const createdAccount = !targetId/);
+  assert.match(broker, /created: createdAccount \? 1 : 0/,
+    "the writer reports whether the account was made");
+  const row = between("function bpImportHistoryRowHtml", "function bpImportQueueReceipts");
+  assert.doesNotMatch(row, /import-history-tag/,
+    "the sentence carries the creation, so no badge repeats it");
 });
