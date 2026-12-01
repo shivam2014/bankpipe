@@ -770,6 +770,17 @@ a.mini-btn{text-decoration:none;display:inline-flex;align-items:center;gap:4px}
 }
 .import-row-change{display:inline-flex;align-items:center;gap:4px;justify-self:end;
  min-height:44px;font-size:12px;line-height:1;color:var(--muted);white-space:nowrap}
+/* Open, the row stops restating the chosen account and becomes the chooser it
+   opened. The list is then the only place the accounts appear. */
+.import-row-open-label{display:none;font-size:13.5px;font-weight:620}
+.import-row-change-open{display:none}
+.import-row-account-control[open] .import-row-account-main{display:none}
+.import-row-account-control[open] .import-row-open-label{display:inline}
+.import-row-account-control[open] .import-row-change-closed{display:none}
+.import-row-account-control[open] .import-row-change-open{display:inline}
+/* Open, the row is a header for the list, not another option. */
+.import-row-account-control[open] summary{border-color:transparent;
+ border-bottom-color:var(--hair);border-radius:0;background:transparent}
 .import-row-chevron{display:inline-block;font-size:15px;line-height:1;
  transition:transform .15s}
 .import-row-account-control[open] .import-row-change{color:var(--ink)}
@@ -935,7 +946,8 @@ a.mini-btn{text-decoration:none;display:inline-flex;align-items:center;gap:4px}
  width:100%;min-width:0;min-height:44px;text-align:left;border:1px solid var(--line);border-radius:10px;
  background:var(--card);color:var(--ink);font:inherit;padding:9px 11px;cursor:pointer}
 .import-account-choice:hover{border-color:var(--muted)}
-.import-account-choice.on{border-color:var(--ink);box-shadow:none}
+.import-account-choice.on{border-color:var(--line);background:var(--hair)}
+.import-choice-check{margin-right:6px;font-weight:700}
 .import-choice-main{min-width:0}
 .import-choice-name{font-size:13.5px;font-weight:620;overflow-wrap:anywhere}
 .import-choice-meta{font-size:11px;color:var(--muted);margin-top:1px}
@@ -9077,7 +9089,8 @@ function bpImportAccountOptionHtml({ match = null, choiceKey, chosen, suggested,
     aria-pressed="${chosen ? "true" : "false"}"
     onclick="bpImportChoose(${jsArg(choiceKey)}, ${jsArg(id)})">
     <span class="import-choice-main">
-      <span class="import-choice-name">${esc(name)}${suggested
+      <span class="import-choice-name">${chosen
+        ? '<span class="import-choice-check" aria-hidden="true">✓</span>' : ""}${esc(name)}${suggested
         ? ' <span class="import-pill good">Recommended</span>' : ""}</span>
       <span class="import-choice-meta">${esc(meta)}</span>
     </span>
@@ -9147,7 +9160,9 @@ function bpImportAccountControlHtml(bundle, target) {
             esc(target.evidence)}</span>` : ""}</span>
         ${recommended ? '<span class="import-pill good">Recommended</span>' : ""}
       </span>
-      <span class="import-row-change">Change<span class="import-row-chevron"
+      <span class="import-row-open-label">Choose the account</span>
+      <span class="import-row-change"><span class="import-row-change-closed">Change</span><span
+        class="import-row-change-open">Close</span><span class="import-row-chevron"
         aria-hidden="true">›</span></span>
     </summary>
     <div class="import-row-account-menu">${bpImportAccountMenuHtml(bundle)}</div>
@@ -9326,6 +9341,9 @@ function bpImportPlanActions(plan, status, entry, first = true) {
         onclick="bpImportCreateAndImport(${jsArg(plan.key)}, ${jsArg(bundle.key)},
           ${jsArg(bundle.key)})">${esc(proposal)} and import</button>`);
     }
+  } else if (status.key === "ready") {
+    buttons.push(`<button class="btn primary"
+      onclick="bpImportApplyPlan(${jsArg(plan.key)})">Import this file</button>`);
   } else if (status.key === "review" && Number(plan.summary?.ask || 0) > 0
     && !plan.acceptAsk) {
     const ask = Number(plan.summary.ask);
@@ -9658,6 +9676,9 @@ function bpImportBatchBarHtml() {
   // The bar runs ready files. When nothing can run, the rows already say what
   // each one needs; an inert bar with a disabled primary only repeats them.
   if (!counts.ready && !busy) return "";
+  // One ready file is not a batch. Its row carries the import press, so a
+  // second "1 ready" block would only restate it.
+  if (counts.ready === 1 && !counts.waiting && !busy) return "";
   const waiting = waitingText(counts);
   return `<div class="import-batchbar" aria-busy="${busy ? "true" : "false"}">
     <div class="import-batchbar-copy"><b>${counts.ready} ready${

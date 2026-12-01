@@ -791,8 +791,8 @@ test("a matched row's account line is the control that can change it", () => {
 test("the chosen account is a bordered control that says Change", () => {
   const control = between("function bpImportAccountControlHtml", "function bpImportPlanStatus");
   assert.match(control, /<details class="import-row-account-control">/);
-  assert.match(control, /class="import-row-change">Change<span/,
-    "the action is a word, not a bare chevron");
+  assert.match(control, /class="import-row-change"><span class="import-row-change-closed">Change</);
+  assert.match(control, /class="import-row-open-label">Choose the account</);
   assert.doesNotMatch(control, /sr-only">Change/, "the word is visible now");
   assert.match(control, /import-pill good">Recommended/,
     "the recommendation survives the choice");
@@ -810,6 +810,7 @@ test("both choosers print the same option row", () => {
     "function bpImportSingleAccountMenu");
   assert.match(option, /import-pill good">Recommended/);
   assert.match(option, /chosen \? "Selected" : ""/);
+  assert.match(option, /import-choice-check/, "the chosen row carries a check, not a border");
   assert.doesNotMatch(option, /Current/, "a choice is not a stored state");
   const menu = between("function bpImportSingleAccountMenu",
     "function bpImportAccountMenuHtml");
@@ -1447,4 +1448,15 @@ test("the account card leads with the choice the app would make", () => {
     "the suggested row carries one mark, not a second colour");
   assert.ok(option.includes('`${rowCount} holding${rowCount === 1 ? "" : "s"}`'),
     "the create option counts the holdings it would hold");
+});
+
+test("one ready file is not a batch", () => {
+  const bar = between("function bpImportBatchBarHtml", "function bpImportInboxRender");
+  assert.match(bar, /if \(counts\.ready === 1 && !counts\.waiting && !busy\) return ""/,
+    "a single ready file hides the one-file batch bar");
+  const actions = between("function bpImportPlanActions", "function bpImportPlanRowHtml");
+  assert.match(actions, /status\.key === "ready"/);
+  assert.match(actions, /bpImportApplyPlan/);
+  assert.match(actions, /Import this file/,
+    "the row carries the press the bar used to hold");
 });
