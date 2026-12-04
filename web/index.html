@@ -10546,11 +10546,8 @@ async function bpImportApplyCas(bundle, opts = {}) {
     if (!target.targetId) continue;
     const account = (await store.listAccounts()).find((item) => item.id === target.targetId);
     if (!account) continue;
-    const meta = { ...metaOf(account) };
-    meta.identity_source = "cas";
-    meta.identity_as_of = bundle.asOf || target.plan?.incomingAsOf || meta.identity_as_of || "";
-    meta.broker_only = "0";
-    if (bundle.base?.parsed?.depository) meta.depository = bundle.base.parsed.depository;
+    const meta = nextAccountMeta(metaOf(account), bundle,
+      { incomingAsOf: target.plan?.incomingAsOf }, bpImportBundleLabel(bundle));
     // A folio target's dpName is a synthetic label for the card, not a
     // depository. Only a demat names a DP.
     if (target.dpName && !target.folio) meta.dp = target.dpName;

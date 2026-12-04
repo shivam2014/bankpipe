@@ -2441,8 +2441,14 @@ export function mergeRowsFromPlan(holdings, plan, source = {}, acceptAsk = false
       continue;
     }
     if (decision.action === "ask" && !acceptAsk) { push(holding); continue; }
-    push(importHoldingRow(decision.next, source,
-      manual.get(upper(holding.security_id || ""))));
+    const nextRow = importHoldingRow(decision.next, source,
+      manual.get(upper(holding.security_id || "")));
+    // A cost or term fill does not restate the position, so the row keeps the
+    // date of the snapshot it already belonged to.
+    if (!(decision.changes || []).some((change) => change.group === "snapshot")) {
+      nextRow.as_of = holding.as_of || nextRow.as_of;
+    }
+    push(nextRow);
   }
   for (const decision of plan?.decisions || []) {
     // A quantity the sale does not explain is an accepted live row. A recovery
@@ -2662,10 +2668,20 @@ export function nextAccountMeta(meta, bundle = {}, plan = {}, label = "") {
   const hadCas = next.identity_source === "cas" || next.holdings_source === "cas";
   const cas = bundle.family === "cas";
   if (cas) {
+    const day = String(bundle.asOf || "").slice(0, 10);
+    const currentHoldings = String(next.holdings_as_of || "").slice(0, 10);
+    const currentIdentity = String(next.identity_as_of || "").slice(0, 10);
+    const incoming = String(plan?.incomingAsOf || day || "").slice(0, 10);
     next.identity_source = "cas";
-    next.identity_as_of = plan?.incomingAsOf || bundle.asOf || next.identity_as_of || "";
-    next.holdings_source = "cas";
-    next.holdings_as_of = bundle.asOf || next.holdings_as_of || "";
+    // A depository statement owns identity, but an older one cannot move the
+    // dates back over a newer statement already on file.
+    if (!currentIdentity || (incoming && incoming >= currentIdentity)) {
+      next.identity_as_of = incoming || currentIdentity;
+    }
+    if (!currentHoldings || (day && day >= currentHoldings)) {
+      next.holdings_source = "cas";
+      next.holdings_as_of = day || currentHoldings;
+    }
     next.broker_only = "0";
     if (bundle.base?.parsed?.depository) next.depository = bundle.base.parsed.depository;
     return next;

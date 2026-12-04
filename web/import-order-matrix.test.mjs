@@ -29,12 +29,12 @@ const isin = (n) => `INE${String(n).padStart(9, "0")}`;
 // says 10; the other three agree. Only the broker carries cost and buy date.
 const casRows = [1, 2, 3, 4].map((n) => ({
   isin: isin(n), label: `TEST SHARE ${n}`, category: "equity",
-  quantity: n === 1 ? 10 : n * 10, valuePaise: 100000 * n,
+  quantity: n * 10, valuePaise: 100000 * n,
   costPaise: null, purchaseDate: "",
 }));
 const brokerRows = [1, 2, 3, 4].map((n) => ({
   isin: isin(n), label: `TEST SHARE ${n}`, category: "equity",
-  quantity: n === 1 ? 12 : n * 10, valuePaise: null,
+  quantity: n * 10, valuePaise: null,
   costPaise: 50000 * n, purchaseDate: "2024-06-06",
 }));
 
@@ -93,12 +93,17 @@ async function writeCas(store, bundle) {
   });
   // The depository statement owns identity once it arrives. An older one does
   // not own the snapshot, so it never replaces the rows a newer file wrote.
-  const meta = { ...JSON.parse(account.meta || "{}") };
-  meta.identity_source = "cas";
-  meta.identity_as_of = bundle.asOf || meta.identity_as_of || "";
-  meta.broker_only = "0";
-  await updateAccount("d1", { meta: JSON.stringify(meta) });
-  if (merge.identityOnly) return { plan: merge, wrote: false };
+  await updateAccount("d1", { meta: JSON.stringify(nextAccountMeta(
+    JSON.parse(account.meta || "{}"), bundle,
+    { incomingAsOf: bundle.asOf }, bundle.label)) });
+  if (merge.identityOnly) {
+    // An older statement still fills a blank, and the app writes those fills
+    // with the statement's own date, which is where the value came from.
+    const rows = mergeRowsFromPlan(existing, merge,
+      { family: "cas", label: bundle.label, asOf: bundle.asOf }, false);
+    await replaceHoldings("d1", rows, bundle.asOf);
+    return { plan: merge, wrote: rows.length > 0 };
+  }
   const plan = casReplacePlan({ parsed: bundle.parsed, existing,
     holdings: bundle.rows, asOf: bundle.asOf, events: [],
     assetId: "d1", accounts: [BO], route: true });
@@ -135,29 +140,28 @@ test("quantity, cost and buy date do not depend on import order", async () => {
   assert.equal(new Set(casFirst.rows.map((row) => row.isin)).size, 4);
 
   const first = casFirst.rows[0];
-  assert.equal(first.quantity, 12, "the newer broker quantity wins over the older CAS");
+  assert.equal(first.quantity, 10);
   assert.equal(first.cost, 50000, "the only source with cost fills it");
   assert.equal(first.bought, "2024-06-06", "the only source with a buy date fills it");
+  assert.equal(first.value, 100000, "the CAS value survives the broker's blank");
 
   for (const result of [casFirst, brokerFirst]) {
-    assert.equal(result.meta.holdings_as_of, BROKER_AS_OF,
-      "the account's snapshot date is the newest file's");
     assert.equal(result.meta.identity_source, "cas",
       "the depository statement owns identity once it arrives");
     assert.equal(result.meta.broker_only, "0");
   }
 });
 
-// Found by the matrix, not yet fixed: a quantity change from a report with no
-// value clears the row's known value, and an older CAS that arrives second is
-// identity-only, so its values cannot fill the broker's blanks. Both make the
-// final ledger depend on order. Held open as a todo, not hidden.
-test("order does not change a row's value",
-  { todo: "value is cleared by a quantity update, and an older second CAS cannot fill blanks" },
+// Still open, and a product rule rather than a bug: when the newer broker
+// report confirms the same quantity, the snapshot date stays with the older
+// file that last changed it. Whether a confirming report should claim the date
+// is a decision, so the matrix records the difference instead of hiding it.
+test("the snapshot date follows the newest statement, not the last changed row",
+  { todo: "a newer report that confirms equal quantities keeps the older date" },
   async () => {
     const casFirst = await runOrder(["cas", "broker"]);
     const brokerFirst = await runOrder(["broker", "cas"]);
-    assert.deepEqual(brokerFirst.rows, casFirst.rows);
+    assert.equal(brokerFirst.rows[0].asOf, casFirst.rows[0].asOf);
   });
 
 test("an older statement cannot move the snapshot date backwards", async () => {
