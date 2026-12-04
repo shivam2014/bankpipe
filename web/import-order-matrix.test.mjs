@@ -164,6 +164,68 @@ test("the snapshot date follows the newest statement, not the last changed row",
     assert.equal(brokerFirst.rows[0].asOf, casFirst.rows[0].asOf);
   });
 
+// A, B, C with one demat and controlled dates. The real statements only fixed
+// the column shapes; these dates are the case's own.
+const dfBundle = (asOf, units) => ({
+  family: "digifinn", asOf, accountKey: "TEST1", broker: "DigiFinn",
+  label: "DigiFinn portfolio",
+  rows: [1, 2].map((n) => ({ isin: isin(n), label: `TEST BOND ${n}`,
+    category: "bond", quantity: n === 1 ? units : 20,
+    valuePaise: null, costPaise: 50000 * n, purchaseDate: "2024-06-06" })),
+});
+const casAt = (asOf, firstQty) => ({
+  family: "cas", asOf, accountKey: BO, label: "CDSL CAS",
+  rows: [1, 2].map((n) => ({ isin: isin(n), label: `TEST BOND ${n}`,
+    category: "bond", quantity: n === 1 ? firstQty : 20,
+    valuePaise: 100000 * n, costPaise: null, purchaseDate: "" })),
+  parsed: { depository: "CDSL", demat: BO, asOf,
+    counts: { quarantined: 0 }, printedTotalPaise: null, transactions: [],
+    accounts: [{ boId: BO, dpName: "Test DP",
+      holdings: [1, 2].map((n) => ({ isin: isin(n), label: `TEST BOND ${n}`,
+        category: "bond", quantity: n === 1 ? firstQty : 20,
+        valuePaise: 100000 * n, costPaise: null, purchaseDate: "" })) }],
+    holdings: [] },
+});
+
+test("A: a CAS after a DigiFinn buy takes the position and keeps the cost", async () => {
+  const store = await emptyStore();
+  await writeBroker(store, dfBundle("2026-10-05", 10));
+  await writeCas(store, casAt("2026-10-31", 8));
+  const row = (await listHoldings("d1")).find((item) => item.security_id === isin(1));
+  assert.equal(row.quantity, 8, "the CAS is the position, including a sale it shows");
+  assert.equal(row.cost_paise, 50000, "DigiFinn keeps the buy price");
+  assert.equal(row.value_paise, 100000, "the CAS supplies the value");
+});
+
+test("B: a buys-only report adds the delta, not the position",
+  { todo: "a DigiFinn transaction is merged as a snapshot today" }, async () => {
+    const store = await emptyStore();
+    await writeCas(store, casAt("2026-10-31", 10));
+    // Three units bought on 4 November: a flow, not a holding of three.
+    await writeBroker(store, dfBundle("2026-11-04", 3));
+    const row = (await listHoldings("d1")).find((item) => item.security_id === isin(1));
+    assert.equal(row.quantity, 13, "10 held on 31 October plus 3 bought after");
+  });
+
+test("C: a newer broker snapshot asks when it disagrees, and wins when accepted", async () => {
+  const store = await emptyStore();
+  await writeCas(store, casAt("2026-10-31", 10));
+  const account = (await listAccounts()).find((item) => item.id === "d1");
+  const holdings = await listHoldings("d1");
+  const brokerRows = [1, 2].map((n) => ({
+    isin: isin(n), label: `TEST BOND ${n}`, category: "bond",
+    quantity: n === 1 ? 7 : 20, valuePaise: null, costPaise: null,
+    purchaseDate: "" }));
+  const plan = planMerge({ incoming: { kind: "digifinn", label: "DigiFinn",
+    asOf: "2026-11-10", identity: { kind: "bo", value: BO }, rows: brokerRows },
+    existing: { ...accountFieldState(account, holdings), holdings }, today: TODAY });
+  assert.equal(plan.summary.ask, 1, "a CAS quantity against a newer broker is a question");
+  const accepted = mergeRowsFromPlan(holdings, plan,
+    { family: "digifinn", label: "DigiFinn", asOf: "2026-11-10" }, true);
+  const row = accepted.find((item) => item.security_id === isin(1));
+  assert.equal(row.quantity, 7, "accepting the file moves the position");
+});
+
 test("an older statement cannot move the snapshot date backwards", async () => {
   const store = await emptyStore();
   await writeBroker(store, brokerBundle);
