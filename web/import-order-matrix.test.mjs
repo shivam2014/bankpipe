@@ -1,0 +1,183 @@
+// The import order matrix. Two statements for one demat, run into an empty
+// store in both orders, through the same planners the page uses. The rules
+// under test: a newer report owns the snapshot, an older one may fill a blank
+// but never moves a quantity or a date back, and the final ledger does not
+// depend on which file arrived first.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+import { listAccounts, listHoldings, makeStore, replaceHoldings,
+  updateAccount, useDemoStore } from "./db.js";
+import { accountFieldState, mergeRowsFromPlan, nextAccountMeta,
+  planMerge } from "./import-flow.js";
+import { casReplacePlan } from "./cas-apply.js";
+
+const require = createRequire(import.meta.url);
+const initSqlJs = require("./vendor/sql-wasm.js");
+const SQL = await initSqlJs({
+  locateFile: (f) => new URL(`./vendor/${f}`, import.meta.url).pathname,
+});
+
+const TODAY = "2026-12-04";
+const BO = "IN99990001344321";
+const CAS_AS_OF = "2026-10-31";
+const BROKER_AS_OF = "2026-11-12";
+const isin = (n) => `INE${String(n).padStart(9, "0")}`;
+
+// Four shares. The broker is newer and says 12 of the first where the CAS
+// says 10; the other three agree. Only the broker carries cost and buy date.
+const casRows = [1, 2, 3, 4].map((n) => ({
+  isin: isin(n), label: `TEST SHARE ${n}`, category: "equity",
+  quantity: n === 1 ? 10 : n * 10, valuePaise: 100000 * n,
+  costPaise: null, purchaseDate: "",
+}));
+const brokerRows = [1, 2, 3, 4].map((n) => ({
+  isin: isin(n), label: `TEST SHARE ${n}`, category: "equity",
+  quantity: n === 1 ? 12 : n * 10, valuePaise: null,
+  costPaise: 50000 * n, purchaseDate: "2024-06-06",
+}));
+
+const casBundle = {
+  family: "cas", asOf: CAS_AS_OF, accountKey: BO, label: "CDSL CAS",
+  rows: casRows,
+  parsed: { depository: "CDSL", demat: BO, asOf: CAS_AS_OF,
+    counts: { quarantined: 0 }, printedTotalPaise: null, transactions: [],
+    accounts: [{ boId: BO, dpName: "Test DP", holdings: casRows }],
+    holdings: casRows },
+};
+const brokerBundle = {
+  family: "zerodha", asOf: BROKER_AS_OF, accountKey: "TEST500",
+  broker: "Zerodha", label: "Zerodha holdings", rows: brokerRows,
+};
+
+async function emptyStore() {
+  const store = makeStore(SQL, null);
+  await store.open();
+  store.createAccount({ id: "d1", label: "Demat · Test DP · …4321",
+    category: "demat", subtype: "equity", number: BO,
+    meta: JSON.stringify({ broker_only: "0" }) });
+  await useDemoStore(store);
+  return store;
+}
+
+async function writeBroker(store, bundle) {
+  const account = (await listAccounts()).find((item) => item.id === "d1");
+  const holdings = await listHoldings("d1");
+  const state = { ...accountFieldState(account, holdings), holdings };
+  const plan = planMerge({
+    incoming: { kind: bundle.family, label: bundle.label, asOf: bundle.asOf,
+      identity: { kind: "bo", value: BO },
+      categories: [...new Set(bundle.rows.map((row) => row.category))],
+      rows: bundle.rows },
+    existing: state, today: TODAY,
+  });
+  const writes = plan.summary.added + plan.summary.updated + plan.summary.history;
+  if (!writes) return { plan, wrote: false };
+  const rows = mergeRowsFromPlan(state.holdings, plan,
+    { family: bundle.family, label: bundle.label, asOf: bundle.asOf }, false);
+  await replaceHoldings("d1", rows, bundle.asOf);
+  await updateAccount("d1", { meta: JSON.stringify(nextAccountMeta(
+    JSON.parse(account.meta || "{}"), bundle, plan, bundle.label)) });
+  return { plan, wrote: true };
+}
+
+async function writeCas(store, bundle) {
+  const account = (await listAccounts()).find((item) => item.id === "d1");
+  const existing = await listHoldings("d1");
+  const merge = planMerge({
+    incoming: { kind: "cas", label: bundle.label, asOf: bundle.asOf,
+      identity: { kind: "bo", value: BO }, rows: bundle.rows },
+    existing: { ...accountFieldState(account, existing), holdings: existing },
+    today: TODAY,
+  });
+  // The depository statement owns identity once it arrives. An older one does
+  // not own the snapshot, so it never replaces the rows a newer file wrote.
+  const meta = { ...JSON.parse(account.meta || "{}") };
+  meta.identity_source = "cas";
+  meta.identity_as_of = bundle.asOf || meta.identity_as_of || "";
+  meta.broker_only = "0";
+  await updateAccount("d1", { meta: JSON.stringify(meta) });
+  if (merge.identityOnly) return { plan: merge, wrote: false };
+  const plan = casReplacePlan({ parsed: bundle.parsed, existing,
+    holdings: bundle.rows, asOf: bundle.asOf, events: [],
+    assetId: "d1", accounts: [BO], route: true });
+  assert.equal(plan.ok, true, "the CAS planner accepts a complete statement");
+  await replaceHoldings("d1", plan.rows, bundle.asOf);
+  return { plan, wrote: plan.rows.length > 0 };
+}
+
+async function runOrder(order) {
+  const store = await emptyStore();
+  for (const step of order) {
+    if (step === "cas") await writeCas(store, casBundle);
+    else await writeBroker(store, brokerBundle);
+  }
+  const account = (await listAccounts()).find((item) => item.id === "d1");
+  const rows = (await listHoldings("d1"))
+    .filter((row) => !row.disposed_at)
+    .map((row) => ({ isin: row.security_id, quantity: row.quantity,
+      cost: row.cost_paise, value: row.value_paise, bought: row.purchase_date,
+      asOf: row.as_of }))
+    .sort((a, b) => a.isin.localeCompare(b.isin));
+  return { rows, meta: JSON.parse(account.meta || "{}") };
+}
+
+test("quantity, cost and buy date do not depend on import order", async () => {
+  const casFirst = await runOrder(["cas", "broker"]);
+  const brokerFirst = await runOrder(["broker", "cas"]);
+  const facts = (rows) => rows.map((row) =>
+    [row.isin, row.quantity, row.cost, row.bought]);
+
+  assert.deepEqual(facts(brokerFirst.rows), facts(casFirst.rows),
+    "the newer file owns quantity and the only file with cost owns cost");
+  assert.equal(casFirst.rows.length, 4, "one row per ISIN, never two");
+  assert.equal(new Set(casFirst.rows.map((row) => row.isin)).size, 4);
+
+  const first = casFirst.rows[0];
+  assert.equal(first.quantity, 12, "the newer broker quantity wins over the older CAS");
+  assert.equal(first.cost, 50000, "the only source with cost fills it");
+  assert.equal(first.bought, "2024-06-06", "the only source with a buy date fills it");
+
+  for (const result of [casFirst, brokerFirst]) {
+    assert.equal(result.meta.holdings_as_of, BROKER_AS_OF,
+      "the account's snapshot date is the newest file's");
+    assert.equal(result.meta.identity_source, "cas",
+      "the depository statement owns identity once it arrives");
+    assert.equal(result.meta.broker_only, "0");
+  }
+});
+
+// Found by the matrix, not yet fixed: a quantity change from a report with no
+// value clears the row's known value, and an older CAS that arrives second is
+// identity-only, so its values cannot fill the broker's blanks. Both make the
+// final ledger depend on order. Held open as a todo, not hidden.
+test("order does not change a row's value",
+  { todo: "value is cleared by a quantity update, and an older second CAS cannot fill blanks" },
+  async () => {
+    const casFirst = await runOrder(["cas", "broker"]);
+    const brokerFirst = await runOrder(["broker", "cas"]);
+    assert.deepEqual(brokerFirst.rows, casFirst.rows);
+  });
+
+test("an older statement cannot move the snapshot date backwards", async () => {
+  const store = await emptyStore();
+  await writeBroker(store, brokerBundle);
+  const before = (await listHoldings("d1"))[0].as_of;
+  await writeCas(store, casBundle);
+  const after = (await listHoldings("d1"))[0].as_of;
+  assert.equal(before, BROKER_AS_OF);
+  assert.equal(after, BROKER_AS_OF,
+    "the older CAS attaches identity but does not claim the snapshot");
+});
+
+test("a second import of the same broker file writes nothing", async () => {
+  const store = await emptyStore();
+  const first = await writeBroker(store, brokerBundle);
+  assert.equal(first.wrote, true);
+  const rows = await listHoldings("d1");
+  const second = await writeBroker(store, brokerBundle);
+  assert.equal(second.wrote, false,
+    `a repeat is not a second write: ${JSON.stringify(second.plan.summary)}`);
+  assert.deepEqual(await listHoldings("d1"), rows, "no row is added twice");
+});

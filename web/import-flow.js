@@ -2650,3 +2650,60 @@ export function planImportChains({ chains = [], today = isoToday(), acceptAsk = 
   return { chains: out, net,
     ...aggregateReceipts(out.flatMap((chain) => chain.receipts)) };
 }
+
+/**
+ * The account's source dates after one import. A newer file owns the snapshot;
+ * an older one may fill a blank but never moves the date back. The depository
+ * statement owns identity once it has arrived. Pure, so the import order matrix
+ * can run the same rule in both directions without a database.
+ */
+export function nextAccountMeta(meta, bundle = {}, plan = {}, label = "") {
+  const next = { ...(meta || {}) };
+  const hadCas = next.identity_source === "cas" || next.holdings_source === "cas";
+  const cas = bundle.family === "cas";
+  if (cas) {
+    next.identity_source = "cas";
+    next.identity_as_of = plan?.incomingAsOf || bundle.asOf || next.identity_as_of || "";
+    next.holdings_source = "cas";
+    next.holdings_as_of = bundle.asOf || next.holdings_as_of || "";
+    next.broker_only = "0";
+    if (bundle.base?.parsed?.depository) next.depository = bundle.base.parsed.depository;
+    return next;
+  }
+  const day = bundle.asOf || "";
+  const snapshotChanged = (plan?.summary?.added || 0) > 0
+    || (plan?.summary?.history || 0) > 0
+    || (plan?.decisions || []).some((decision) =>
+      (decision.changes || []).some((change) => change.group === "snapshot"));
+  const costChanged = (plan?.decisions || []).some((decision) =>
+    (decision.changes || []).some((change) => change.group === "cost"));
+  const currentAsOf = String(next.holdings_as_of || "").slice(0, 10);
+  const nextAsOf = String(day || "").slice(0, 10);
+  const takesSnapshot = !currentAsOf || (nextAsOf && nextAsOf >= currentAsOf);
+  if ((snapshotChanged || !currentAsOf) && takesSnapshot) {
+    next.holdings_source = bundle.family;
+    next.holdings_as_of = nextAsOf || currentAsOf;
+  }
+  next.broker_source = bundle.broker;
+  if (costChanged || !next.cost_as_of) {
+    next.cost_source = label;
+    next.cost_as_of = day || next.cost_as_of || "";
+  }
+  if (day && (!next.broker_as_of || next.broker_as_of < day)) next.broker_as_of = day;
+  if (bundle.family === "motilal" && bundle.accountKey) next.ucid = bundle.accountKey;
+  if (bundle.family === "zerodha" && bundle.accountKey) next.client_id = bundle.accountKey;
+  if (bundle.family === "digifinn" && bundle.accountKey) next.demat = bundle.accountKey;
+  if (hadCas) {
+    // A depository statement owns the identity. A later broker report adds
+    // cost and terms; it never turns a CAS account back into broker-only.
+    next.identity_source = "cas";
+    next.broker_only = "0";
+  } else {
+    if (plan?.identityChange && next.identity_source !== "cas") {
+      next.identity_source = bundle.family;
+      next.identity_as_of = day || next.identity_as_of || "";
+    }
+    if (next.identity_source !== "cas") next.broker_only = "1";
+  }
+  return next;
+}
