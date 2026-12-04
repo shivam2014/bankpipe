@@ -385,7 +385,7 @@ function futureCouponCount(interestDate, frequency, maturity, today) {
   return count;
 }
 
-export function bondAnalytics(h) {
+export function bondAnalytics(h, today = new Date().toISOString().slice(0, 10)) {
   const parsedLabel = parseBondLabel(h?.label);
   const terms = bondMaturity(h);
   // A coupon the statement or the broker prints is a fact. The label is only a
@@ -420,7 +420,6 @@ export function bondAnalytics(h) {
   const hasFuturePrin = Number.isFinite(futurePrin) && futurePrin > 0;
   const explicitReturned = h.returned_paise === null || h.returned_paise === undefined
     ? null : Number(h.returned_paise);
-  const today = new Date().toISOString().slice(0, 10);
   const redemptions = String(h.redemption_dates || "").split(",")
     .map((d) => d.trim()).filter(Boolean).sort();
   const principalDates = String(h.principal_dates || "").split(",")
@@ -578,7 +577,7 @@ export function carryBrokerFields(oldRow, newQty) {
 }
 
 export function bondSummary(rows) {
-  const items = (rows || []).map(bondAnalytics).filter(Boolean);
+  const items = (rows || []).map((row) => bondAnalytics(row)).filter(Boolean);
   if (!items.length) return null;
   const sum = (key) => items.reduce((t, x) => t + (Number(x[key]) || 0), 0);
   const cost = sum("cost");
@@ -597,7 +596,7 @@ export function bondSummary(rows) {
   // statement figure is not a market value even when the arithmetic would
   // treat it as one.
   const market = (rows || []).filter((row) => valueKindOf(row) === "market")
-    .map(bondAnalytics).filter((x) => x && x.hasMarket);
+    .map((row) => bondAnalytics(row)).filter((x) => x && x.hasMarket);
   const marketValue = market.reduce((t, x) => t + x.value, 0);
   const marketCost = market.reduce((t, x) => t + x.cost, 0);
   // Prefer the imported schedule where a lot has one; fall back to the estimate.

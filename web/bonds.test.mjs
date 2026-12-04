@@ -180,7 +180,7 @@ test("terms read from a dashed name feed the money maths", () => {
     label: "TESTD-11.90%-3-12-26-PVT",
     quantity: 2, cost_paise: 20000000, value_paise: 21000000,
     purchase_date: "2024-06-06", frequency: "Monthly",
-  });
+  }, "2026-12-01");
   assert.ok(a, "coupon and maturity together are enough");
   assert.equal(a.couponPct, 11.9);
   assert.equal(a.maturity, "2026-12-03");
@@ -201,7 +201,7 @@ test("without a frequency the totals still compute", () => {
     label: "TESTD-11.90%-3-12-26-PVT",
     quantity: 2, cost_paise: 20000000, value_paise: 21000000,
     purchase_date: "2024-06-06",
-  });
+  }, "2026-12-01");
   assert.ok(a, "a frequency is not required for the lifetime estimate");
   assert.ok(a.lifetimeTotal > 25000000, `total ${a.lifetimeTotal}`);
   assert.ok(a.lifetimeGain > 5500000, `gain ${a.lifetimeGain}`);
@@ -318,7 +318,7 @@ test("a face fetched after a part return is read as the current face, not the pu
     value_paise: 6000000, purchase_date: "2024-06-06", face_paise: 5000000,
     frequency: "Monthly", interest_date: "2026-12-03",
     redemption_dates: "2026-06-03,2026-12-03",
-  });
+  }, "2026-12-01");
   assert.equal(a.purchaseFaceTotal, 20000000);
   assert.equal(a.faceTotal, 10000000);
   assert.equal(a.returned, 10000000);
@@ -342,7 +342,7 @@ test("coupon progress is measured against the original face", () => {
     value_paise: 6000000, purchase_date: "2024-06-06", face_paise: 5000000,
     frequency: "Monthly", interest_date: "2026-12-03",
     redemption_dates: "2026-06-03,2026-12-03",
-  });
+  }, "2026-12-01");
   // 30 monthly coupons on 2,00,000 at 11.9% is 59,500; the early repayment
   // removes 6,166 from the rest of the schedule.
   assert.ok(a.originalCouponEstimate > 5900000 && a.originalCouponEstimate < 6000000,
@@ -360,7 +360,7 @@ test("gain if sold includes the coupons already received", () => {
     value_paise: 6000000, purchase_date: "2024-06-06", face_paise: 5000000,
     frequency: "Monthly", interest_date: "2026-12-03",
     redemption_dates: "2026-06-03,2026-12-03",
-  });
+  }, "2026-12-01");
   const gain = soldGain(a);
   assert.equal(gain, a.value + a.returned + a.pastCoupon + a.accrued - a.cost);
   assert.ok(gain > 0, `gain ${gain}`);
