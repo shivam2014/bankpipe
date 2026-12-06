@@ -915,6 +915,11 @@ export function casApplyRows({ existing = [], holdings = [], asOf = "",
       // the person's hands. The adoption date records the first file they
       // accepted as its authority.
       adopted_at: oldRow?.source === "manual" ? (oldRow.adopted_at || asOf) : "",
+      // The store replaces a hand-entered row only when this write names it.
+      // The transaction key continues the row; the id is the explicit consent
+      // when the statement is adopted as its authority.
+      txn_key: oldRow?.txn_key || "",
+      supersedes_id: oldRow?.source === "manual" ? oldRow.id : undefined,
       ...carryBrokerFields(oldRow, h.quantity),
       as_of: asOf,
     });

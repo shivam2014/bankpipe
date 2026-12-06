@@ -419,7 +419,9 @@ test("manual holdings survive a report sync", async () => {
 
   const replaced = store.replaceHoldings("bonds1", [
     { security_id: "INE000000001", label: "10.00% TEST 31 DEC 2030",
-      quantity: 1, cost_paise: 100000 }], "2026-10-28");
+      quantity: 1, cost_paise: 100000,
+      supersedes_id: rows.find((r) => r.security_id === "INE000000001"
+        && r.source === "manual")?.id }], "2026-10-28");
   assert.equal(replaced.manualSuperseded, 1);
   assert.equal(replaced.manualKept, 0);
   rows = store.listHoldings("bonds1");
@@ -494,6 +496,65 @@ test("a broker plan updates a hand-entered lot only when the ask is accepted", a
   assert.equal(rows[0].value_paise, 1200000);
   assert.equal(rows[0].source, "manual");
   assert.equal(rows[0].adopted_at, "2026-11-12");
+});
+
+test("replaceHoldings refuses an unmarked report row over a hand-entered holding", async () => {
+  const store = makeStore(SQL, null);
+  await store.open();
+  store.createAccount({ id: "guard-file", label: "Bonds", category: "bonds" });
+  store.upsertHolding("guard-file", { security_id: "INE000000001",
+    label: "9.00% TEST BOND 31 Dec 2026", category: "bond", quantity: 8,
+    cost_paise: 150000, value_paise: 700000, purchase_date: "2024-01-01" });
+  const [manual] = store.listHoldings("guard-file");
+  assert.equal(manual.source, "manual");
+  assert.throws(() => store.replaceHoldings("guard-file", [
+    { security_id: "INE000000001", label: "9.00% TEST BOND 31 Dec 2026",
+      category: "bond", quantity: 10, cost_paise: 200000, value_paise: 1200000 },
+  ], "2026-11-12", { caller: "holdings file test" }),
+  /INE000000001[\s\S]*holdings file test/);
+  const rows = store.listHoldings("guard-file");
+  assert.equal(rows.length, 1, "nothing was deleted or inserted");
+  assert.equal(rows[0].quantity, 8);
+  assert.equal(rows[0].source, "manual");
+});
+
+test("a supersede by row id writes the file facts and keeps the manual source", async () => {
+  const store = makeStore(SQL, null);
+  await store.open();
+  store.createAccount({ id: "guard-supersede", label: "Bonds", category: "bonds" });
+  store.upsertHolding("guard-supersede", { security_id: "INE000000001",
+    label: "9.00% TEST BOND 31 Dec 2026", category: "bond", quantity: 8,
+    cost_paise: 150000, value_paise: 700000, purchase_date: "2024-01-01" });
+  const [manual] = store.listHoldings("guard-supersede");
+  store.replaceHoldings("guard-supersede", [{
+    security_id: "INE000000001", label: "9.00% TEST BOND 31 Dec 2026",
+    category: "bond", quantity: 10, cost_paise: 200000, value_paise: 1200000,
+    source: "manual", adopted_at: "2026-11-12", supersedes_id: manual.id,
+    txn_key: manual.txn_key,
+  }], "2026-11-12", { caller: "test supersede" });
+  const rows = store.listHoldings("guard-supersede");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].quantity, 10);
+  assert.equal(rows[0].cost_paise, 200000);
+  assert.equal(rows[0].value_paise, 1200000);
+  assert.equal(rows[0].source, "manual");
+  assert.equal(rows[0].adopted_at, "2026-11-12");
+});
+
+test("the same transaction key continues a hand-entered row", async () => {
+  const store = makeStore(SQL, null);
+  await store.open();
+  store.createAccount({ id: "guard-key", label: "Bonds", category: "bonds" });
+  store.upsertHolding("guard-key", { security_id: "INE000000001",
+    label: "9.00% TEST BOND 31 Dec 2026", category: "bond", quantity: 8,
+    cost_paise: 150000, value_paise: 700000, purchase_date: "2024-01-01" });
+  const [manual] = store.listHoldings("guard-key");
+  store.replaceHoldings("guard-key", [{ ...manual, value_paise: 800000 }],
+    "2026-11-12", { caller: "test continuation" });
+  const rows = store.listHoldings("guard-key");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].value_paise, 800000);
+  assert.equal(rows[0].source, "manual");
 });
 
 test("a hand edit clears adoption so the next newer file asks again", async () => {
@@ -792,10 +853,11 @@ test("a holding keeps the issuer name from the lookup", async () => {
   assert.equal(row.redemption_dates, "2026-06-03,2026-12-03");
   assert.equal(row.value_source, "CAS");
   assert.equal(row.face_paise, 1000000);
-  // A report replace carries it too.
+  // A report replace carries it too. Naming the stored row is the consent
+  // the store now requires before it replaces a hand-entered row.
   store.replaceHoldings("bonds-is", [{ label: "11.9% TESTD 03 Dec 2026",
     security_id: "INE000000023", issuer, redemption_dates: "2026-06-03,2026-12-03",
-    quantity: 2, cost_paise: 19527582 }], "2026-09-30");
+    quantity: 2, cost_paise: 19527582, supersedes_id: row.id }], "2026-09-30");
   row = store.listHoldings("bonds-is")[0];
   assert.equal(row.issuer, issuer);
   assert.equal(row.redemption_dates, "2026-06-03,2026-12-03");

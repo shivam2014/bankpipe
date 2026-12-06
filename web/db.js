@@ -544,14 +544,37 @@ export function makeStore(SQLlib, save) {
   };
   // Holdings are a snapshot, not a ledger: a fresh import replaces the set for
   // that asset. Re-importing the same file therefore cannot duplicate lots.
-  store.replaceHoldings = (assetId, rows, asOf) => {
+  store.replaceHoldings = (assetId, rows, asOf, opts = {}) => {
+    const incoming = rows || [];
+    const caller = String(opts.caller || "unspecified caller");
     // Lots added by hand are not in any report, so a sync must not delete them.
-    // A report row with the same ISIN wins, because the broker is authoritative
-    // for a security it now reports.
-    const reportIsins = new Set((rows || []).map((r) => String(r.security_id || "").toUpperCase())
-      .filter(Boolean));
-    const manual = all("SELECT id, security_id FROM holding"
+    // A write set may replace one only when it names it: by id, or by carrying
+    // the same transaction key. Anything else fails closed before a delete.
+    const manual = all("SELECT id, security_id, txn_key FROM holding"
       + " WHERE asset_id=? AND source='manual'", [assetId]);
+    const manualByIsin = new Map();
+    for (const row of manual) {
+      const isin = String(row.security_id || "").toUpperCase();
+      if (!isin) continue;
+      const list = manualByIsin.get(isin) || [];
+      list.push(row);
+      manualByIsin.set(isin, list);
+    }
+    for (const row of incoming) {
+      // A disposal is history, not a claim on the live row it names.
+      if (row.disposed_at) continue;
+      const isin = String(row.security_id || "").toUpperCase();
+      const candidates = isin ? manualByIsin.get(isin) : null;
+      if (!candidates?.length) continue;
+      const names = candidates.some((prior) =>
+        (row.supersedes_id && Number(row.supersedes_id) === Number(prior.id))
+        || (row.txn_key && prior.txn_key
+          && String(row.txn_key) === String(prior.txn_key)));
+      if (!names) {
+        throw new Error(`A file row for ${isin} would replace a hand-entered `
+          + `holding without consent (${caller}).`);
+      }
+    }
     // A re-import must not reset the rating a lot was bought at, or a downgrade
     // would vanish on the next sync. Keep the baseline by ISIN.
     const priorRating = new Map(all("SELECT security_id, rating_at_purchase FROM holding"
@@ -579,11 +602,13 @@ export function makeStore(SQLlib, save) {
       return { ...row, [key]: prior[key], [sourceKey]: prior[sourceKey] || "",
         [asOfKey]: prior[asOfKey] || "" };
     };
-    const supersededIds = new Set((rows || [])
+    const supersededIds = new Set(incoming
       .map((row) => Number(row.supersedes_id))
       .filter(Boolean));
-    const superseded = manual.filter((m) => supersededIds.has(Number(m.id))
-      || (m.security_id && reportIsins.has(String(m.security_id).toUpperCase())));
+    // A row carrying a manual row's transaction key continues it, and the
+    // INSERT OR REPLACE below replaces it by that unique key. Only an explicit
+    // supersede needs a delete first.
+    const superseded = manual.filter((m) => supersededIds.has(Number(m.id)));
     for (const m of superseded) conn.run("DELETE FROM holding WHERE id=?", [m.id]);
     conn.run("DELETE FROM holding WHERE asset_id=? AND (source IS NULL OR source<>'manual')",
       [assetId]);
@@ -1651,9 +1676,9 @@ export async function previewImport(account, rows, opts = {}) {
   return browserStore.previewImport(account, rows, opts);
 }
 
-export async function replaceHoldings(assetId, rows, asOf) {
+export async function replaceHoldings(assetId, rows, asOf, opts = {}) {
   if (!browserStore) await openDb();
-  const res = browserStore.replaceHoldings(assetId, rows, asOf);
+  const res = browserStore.replaceHoldings(assetId, rows, asOf, opts);
   await browserStore.save();
   return res;
 }
