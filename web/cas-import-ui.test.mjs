@@ -147,8 +147,12 @@ test("an identity-only target contributes no rows to the write", () => {
 });
 
 test("a holdings file and a bond CSV keep the sold rows on file", () => {
+  // The plain path keeps sold history through applyHoldingsFile's projection
+  // (holdings-file.test.mjs drives the store); the bond CSV still writes its
+  // own replace set here.
   const kept = html.match(/const disposed = before\.filter\(\(row\) => row\.disposed_at\)/g) || [];
-  assert.equal(kept.length, 2);
+  assert.equal(kept.length, 1);
+  assert.match(html, /applyHoldingsFile/);
 });
 
 test("linked warnings do not enable Import as if they were sales", () => {

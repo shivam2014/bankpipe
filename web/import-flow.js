@@ -2999,6 +2999,53 @@ export function mergeRowsFromPlan(holdings, plan, source = {}, acceptAsk = false
 }
 
 /**
+ * A plain holdings file for one account. The file is the whole set: a report
+ * row it omits is gone. A row entered by hand is not in any file, so it
+ * survives the replace; when the file names one and would change a fact it
+ * holds, the merge asks first. An accepted write names the row explicitly and
+ * keeps it manual; the store's own guard then allows the replace.
+ *
+ * @param {{account?: object, holdings?: Array<object>, rows?: Array<object>,
+ *   file?: string, asOf?: string, defaultCategory?: string,
+ *   acceptAsk?: boolean}} input
+ * @returns {{plan: object, rows: Array<object>}}
+ */
+export function mergeHoldingsFile({ account = null, holdings = [], rows = [],
+  file = "", asOf = "", defaultCategory = "", acceptAsk = false } = {}) {
+  const day = asOf || isoToday();
+  const category = String(defaultCategory || "");
+  const incoming = (rows || []).map((row) => ({
+    ...row, category: row.category || category,
+  }));
+  const label = file || "Holdings file";
+  const plan = planMerge({
+    incoming: {
+      kind: "holdings", label, asOf: day,
+      categories: [...new Set(incoming.map((row) => row.category).filter(Boolean))],
+      rows: incoming,
+    },
+    existing: { ...accountFieldState(account, holdings), holdings },
+    today: day,
+  });
+  // Only the rows the file names, the rows already disposed, and the manual
+  // rows are part of this merge. Everything else in a report is a row the
+  // file dropped, and a replace writer must not carry it forward. A manual row
+  // with no decision is left out; the store keeps it because no write row
+  // names its ISIN.
+  const named = new Set((plan.decisions || [])
+    .filter((decision) => decision.existing)
+    .map((decision) => holdingStorageKey(decision.existing))
+    .filter(Boolean));
+  const subject = (holdings || []).filter((holding) => holding.source === "manual"
+    || holding.disposed_at || named.has(holdingStorageKey(holding)));
+  return {
+    plan,
+    rows: mergeRowsFromPlan(subject, plan,
+      { family: "import", label, asOf: day }, acceptAsk === true),
+  };
+}
+
+/**
  * The field state one receipt leaves for the next file in the same plan. It is
  * the page's account metadata update, without the write: a CAS owns the snapshot
  * and the identity; a broker owns the snapshot only when it changed one, and the
