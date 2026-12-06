@@ -911,6 +911,10 @@ export function casApplyRows({ existing = [], holdings = [], asOf = "",
       face_as_of: h.faceValuePaise !== null && h.faceValuePaise !== undefined
         ? asOf : (oldRow?.face_as_of || oldRow?.faceAsOf || ""),
       source: oldRow?.source || "",
+      // The statement now supplies the position, but the row still started in
+      // the person's hands. The adoption date records the first file they
+      // accepted as its authority.
+      adopted_at: oldRow?.source === "manual" ? (oldRow.adopted_at || asOf) : "",
       ...carryBrokerFields(oldRow, h.quantity),
       as_of: asOf,
     });

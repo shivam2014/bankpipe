@@ -370,6 +370,17 @@ test("a CAS holding keeps a manual row's source", () => {
   assert.equal(row.source, "manual");
 });
 
+test("a CAS that moves a hand-entered position keeps the row manual and adopts it", () => {
+  const manual = { security_id: ISIN_A, label: "MANUAL BOND", category: "bond",
+    quantity: 100, cost_paise: 200000, source: "manual", as_of: "2026-07-31" };
+  const plan = casApplyRows({ existing: [manual],
+    holdings: [casHolding({ quantity: 120 })], asOf: "2026-08-31" });
+  const row = plan.rows.find((entry) => !entry.disposed_at);
+  assert.equal(row.quantity, 120);
+  assert.equal(row.source, "manual");
+  assert.equal(row.adopted_at, "2026-08-31");
+});
+
 test("an identity-only target contributes no rows to the import", () => {
   const holdingB = { isin: ISIN_B, label: "B BOND", kind: "bond", quantity: 40,
     valuePaise: 400000, account: "1200000000000002" };
