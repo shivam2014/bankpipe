@@ -550,10 +550,13 @@ export function makeStore(SQLlib, save) {
     // Lots added by hand are not in any report, so a sync must not delete them.
     // A write set may replace one only when it names it: by id, or by carrying
     // the same transaction key. Anything else fails closed before a delete.
-    const manual = all("SELECT id, security_id, txn_key FROM holding"
+    const manual = all("SELECT id, security_id, txn_key, disposed_at FROM holding"
       + " WHERE asset_id=? AND source='manual'", [assetId]);
     const manualByIsin = new Map();
     for (const row of manual) {
+      // A disposal is history. A report that names the ISIN again is a new
+      // position beside it, not a replacement of the sold row.
+      if (row.disposed_at) continue;
       const isin = String(row.security_id || "").toUpperCase();
       if (!isin) continue;
       const list = manualByIsin.get(isin) || [];
@@ -607,10 +610,14 @@ export function makeStore(SQLlib, save) {
       .map((row) => Number(row.supersedes_id))
       .filter(Boolean));
     // A row carrying a manual row's id or transaction key continues it; the
-    // INSERT OR REPLACE below replaces it by that unique key. Only an explicit
-    // supersede needs a delete first.
+    // INSERT OR REPLACE below would replace it by that unique key, and the
+    // delete makes the intent explicit. Only an explicit supersede or a
+    // continuation reaches this list.
+    const incomingKeys = new Set(incoming.map((row) => String(row.txn_key || ""))
+      .filter(Boolean));
     const superseded = manual.filter((m) => supersededIds.has(Number(m.id))
-      || incoming.some((row) => Number(row.id) === Number(m.id)));
+      || incoming.some((row) => Number(row.id) === Number(m.id))
+      || (m.txn_key && incomingKeys.has(String(m.txn_key))));
     for (const m of superseded) conn.run("DELETE FROM holding WHERE id=?", [m.id]);
     conn.run("DELETE FROM holding WHERE asset_id=? AND (source IS NULL OR source<>'manual')",
       [assetId]);

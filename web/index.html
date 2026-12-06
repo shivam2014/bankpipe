@@ -2969,9 +2969,10 @@ window.bpHoldingsPreview = async (id) => {
         <div><div class="k">Cost attached</div><div class="v">${plan.attached}</div></div>
       </div>
       ${plan.manualKept ? `<div class="muted">
-        ${plan.manualKept} hand-entered row${plan.manualKept === 1 ? "" : "s"} stay
-        as you entered ${plan.manualKept === 1 ? "it" : "them"}; this file is not their
-        source.</div>` : ""}
+        ${plan.manualKept} hand-entered row${plan.manualKept === 1 ? "" : "s"}
+        ${plan.manualKept === 1 ? "stays" : "stay"}
+        as you entered ${plan.manualKept === 1 ? "it" : "them"}; this file is not
+        ${plan.manualKept === 1 ? "its" : "their"} source.</div>` : ""}
       ${(plan.sold || []).length ? `<div class="muted">
         This file sells ${plan.sold.map((sale) => `${sale.quantity} units of ${esc(sale.isin)}`)
           .join("; ")}. The sold units are not kept as live holdings; the sold rows on file
@@ -2994,7 +2995,7 @@ window.bpHoldingsPreview = async (id) => {
   });
   const asks = (projection.plan.decisions || [])
     .filter((decision) => decision.action === "ask");
-  const diff = diffHoldings(before, projection.rows);
+  const diff = diffHoldings(before, projection.preview);
   const sum = (list, f) => list.reduce((t, r) => t + (Number(r[f]) || 0), 0);
   const rowHtml = (r, cls, sign, detail) => `<div class="hd-row ${cls}">
     <span class="sign">${sign}</span>
@@ -15315,7 +15316,7 @@ window.bpBondCsvPreview = async (id) => {
   const asks = (projection.plan.decisions || [])
     .filter((decision) => decision.action === "ask");
   const key = (r) => `${r.security_id || r.label || ""}|${r.quantity ?? ""}`;
-  const diff = diffHoldings(before, projection.rows, key);
+  const diff = diffHoldings(before, projection.preview, key);
   const row = (r, sign, cls, note) => `<div class="hd-row ${cls}">
     <span class="sign">${sign}</span>
     <div><div>${esc(r.label || r.security_id || "—")}</div>

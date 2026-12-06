@@ -368,8 +368,11 @@ export function planSnapshot({ positions = [], rows = [], fileAsOf = "",
  */
 export function planSnapshotFile({ positions = [], rows = [], fileAsOf = "",
   statementAsOf = "" } = {}) {
-  const manual = (positions || []).filter((position) => position?.source === "manual");
-  const manualIsins = new Set(manual.map((position) => clean(position.security_id))
+  const manualRows = (positions || []).filter((position) => position?.source === "manual");
+  // A sold hand-entered row is history. A file that names its ISIN again is a
+  // new position, so only the live manual rows keep that ISIN out of the file.
+  const liveManual = manualRows.filter((position) => !position.disposed_at);
+  const manualIsins = new Set(liveManual.map((position) => clean(position.security_id))
     .filter(Boolean));
   const reportPositions = (positions || []).filter((position) => position?.source !== "manual");
   const reportRows = (rows || []).filter((row) => !manualIsins.has(clean(row.security_id)));
@@ -377,8 +380,8 @@ export function planSnapshotFile({ positions = [], rows = [], fileAsOf = "",
     fileAsOf, statementAsOf });
   return {
     ...plan,
-    rows: [...plan.rows, ...manual],
-    manualKept: manual.filter((position) => !position.disposed_at).length,
+    rows: [...plan.rows, ...manualRows],
+    manualKept: liveManual.length,
   };
 }
 

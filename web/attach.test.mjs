@@ -445,3 +445,17 @@ test("a statement account keeps a hand-entered row out of a plain holdings file"
   assert.equal(out.rows.find((row) => row.security_id === "INE2").quantity, 8);
 });
 
+test("a sold hand-entered row does not block a re-purchase in the file", () => {
+  const sold = held("INE1", 0, { source: "manual", disposed_at: "2026-08-12",
+    disposed_quantity: 4, disposed_type: "sale", txn_key: "manual|acct|1" });
+  const out = planSnapshotFile({
+    positions: [sold],
+    rows: [snap("INE1", 5, { cost_paise: 50000 })],
+    fileAsOf: "2026-11-09",
+    statementAsOf: "2026-09-30",
+  });
+  assert.equal(out.manualKept, 0, "a disposal is not a live row kept");
+  assert.equal(out.rows.filter((row) => row.security_id === "INE1").length, 2,
+    "the sold row stays history and the new position is written");
+});
+

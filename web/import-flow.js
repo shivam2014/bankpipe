@@ -3038,11 +3038,18 @@ export function mergeHoldingsFile({ account = null, holdings = [], rows = [],
     .filter(Boolean));
   const subject = (holdings || []).filter((holding) => holding.source === "manual"
     || holding.disposed_at || named.has(holdingStorageKey(holding)));
-  return {
-    plan,
-    rows: mergeRowsFromPlan(subject, plan,
-      { family: "import", label, asOf: day }, acceptAsk === true),
-  };
+  const merged = mergeRowsFromPlan(subject, plan,
+    { family: "import", label, asOf: day }, acceptAsk === true);
+  // The preview must show a manual row that stays, not call it removed. The
+  // write set is `rows`; `preview` is what the card reads after the ask.
+  const written = new Set();
+  for (const row of merged) {
+    if (row.supersedes_id) written.add(Number(row.supersedes_id));
+    if (row.id) written.add(Number(row.id));
+  }
+  const kept = (holdings || []).filter((holding) => holding.source === "manual"
+    && holding.id && !written.has(Number(holding.id)));
+  return { plan, rows: merged, preview: [...merged, ...kept] };
 }
 
 /**

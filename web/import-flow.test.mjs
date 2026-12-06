@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { detectImportFile, snapshotAsOf, compareAsOf, parseTradebook,
   parseTradebookMatrix, groupBundles, groupResolvedPlans, accountMatches, planMerge,
-  accountFieldState, normalizeAccount, mergeRowsFromPlan, planStateAfter,
+  accountFieldState, normalizeAccount, mergeRowsFromPlan, mergeHoldingsFile, planStateAfter,
   planImportChains, movementGate, statementAccounts, movementAccountGap,
   importWarningDigest, dedupeImportFiles, duplicateFileLabel, brokerDematAccounts,
   importNoWorkCopy, nextAccountMeta, importAccountSummary, planNetChange,
@@ -1374,6 +1374,23 @@ test("a newer file's rating reaches a matched row and asks before a hand-entered
   assert.equal(written[0].rating, "AAA");
   assert.equal(written[0].source, "manual");
   assert.equal(written[0].adopted_at, "2026-11-12");
+});
+
+test("a plain holdings file previews a kept hand-entered row but does not write it", () => {
+  const manual = holding({ id: 31, source: "manual", security_id: isin(1),
+    label: "9.00% TEST BOND 31 Dec 2026", quantity: 8, cost_paise: 150000,
+    value_paise: 700000, as_of: "2026-01-01", adopted_at: "" });
+  const account = { id: "bonds-preview", label: "Bonds", category: "bonds",
+    meta: meta({ holdings_source: "import", holdings_as_of: "2026-01-01" }) };
+  const out = mergeHoldingsFile({ account, holdings: [manual], rows: [
+    { security_id: isin(2), label: "8.00% NEW BOND", category: "bond",
+      quantity: 4, cost_paise: 40000, value_paise: 40000 },
+  ], file: "holdings.xlsx", asOf: "2026-11-12" });
+  assert.equal(out.plan.summary.ask, 0);
+  assert.equal(out.rows.some((row) => row.security_id === isin(1)), false,
+    "the write set leaves the kept row to the store");
+  assert.equal(out.preview.some((row) => row.security_id === isin(1)), true,
+    "the preview shows the row that stays");
 });
 
 test("a file that does not name a hand-entered row never touches it", () => {
