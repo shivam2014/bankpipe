@@ -579,6 +579,9 @@ export function makeStore(SQLlib, save) {
           + `holding without consent (${caller}).`);
       }
     }
+    const manualById = new Map(manual.map((row) => [Number(row.id), row]));
+    const manualByKey = new Map(manual.filter((row) => row.txn_key)
+      .map((row) => [String(row.txn_key), row]));
     // A re-import must not reset the rating a lot was bought at, or a downgrade
     // would vanish on the next sync. Keep the baseline by ISIN.
     const priorRating = new Map(all("SELECT security_id, rating_at_purchase FROM holding"
@@ -624,8 +627,15 @@ export function makeStore(SQLlib, save) {
     let inserted = 0;
     for (const raw of rows || []) {
       const prior = priorTerms.get(String(raw.security_id || "").toUpperCase()) || null;
+      const priorManual = (raw.supersedes_id
+        && manualById.get(Number(raw.supersedes_id)))
+        || (raw.txn_key && manualByKey.get(String(raw.txn_key)))
+        || (raw.id && manualById.get(Number(raw.id)));
       let r = {
         ...raw,
+        // A row that names a hand-entered row is its continuation. The source
+        // never drifts to report just because the caller left it out.
+        source: priorManual ? "manual" : raw.source,
         coupon_pct: raw.coupon_pct ?? raw.couponPct ?? null,
         coupon_source: raw.coupon_source ?? raw.couponSource ?? "",
         coupon_as_of: raw.coupon_as_of ?? raw.couponAsOf ?? "",

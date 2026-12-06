@@ -918,7 +918,7 @@ export function casApplyRows({ existing = [], holdings = [], asOf = "",
       // The store replaces a hand-entered row only when this write names it.
       // The transaction key continues the row; the id is the explicit consent
       // when the statement is adopted as its authority.
-      txn_key: oldRow?.txn_key || "",
+      txn_key: oldRow?.source === "manual" ? (oldRow.txn_key || "") : "",
       supersedes_id: oldRow?.source === "manual" ? oldRow.id : undefined,
       ...carryBrokerFields(oldRow, h.quantity),
       as_of: asOf,

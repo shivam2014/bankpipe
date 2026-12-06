@@ -3008,7 +3008,7 @@ export function mergeRowsFromPlan(holdings, plan, source = {}, acceptAsk = false
  * @param {{account?: object, holdings?: Array<object>, rows?: Array<object>,
  *   file?: string, asOf?: string, defaultCategory?: string,
  *   acceptAsk?: boolean}} input
- * @returns {{plan: object, rows: Array<object>}}
+ * @returns {{plan: object, rows: Array<object>, preview: Array<object>}}
  */
 export function mergeHoldingsFile({ account = null, holdings = [], rows = [],
   file = "", asOf = "", defaultCategory = "", acceptAsk = false } = {}) {

@@ -426,7 +426,7 @@ test("manual holdings survive a report sync", async () => {
   assert.equal(replaced.manualKept, 0);
   rows = store.listHoldings("bonds1");
   assert.equal(rows.length, 1);
-  assert.equal(rows[0].source, "report");
+  assert.equal(rows[0].source, "manual");
   assert.equal(store.deleteHolding(rows[0].id), true);
   assert.equal(store.listHoldings("bonds1").length, 0);
 });
@@ -530,7 +530,6 @@ test("a supersede by row id writes the file facts and keeps the manual source", 
     security_id: "INE000000001", label: "9.00% TEST BOND 31 Dec 2026",
     category: "bond", quantity: 10, cost_paise: 200000, value_paise: 1200000,
     source: "manual", adopted_at: "2026-11-12", supersedes_id: manual.id,
-    txn_key: manual.txn_key,
   }], "2026-11-12", { caller: "test supersede" });
   const rows = store.listHoldings("guard-supersede");
   assert.equal(rows.length, 1);
@@ -549,8 +548,11 @@ test("the same transaction key continues a hand-entered row", async () => {
     label: "9.00% TEST BOND 31 Dec 2026", category: "bond", quantity: 8,
     cost_paise: 150000, value_paise: 700000, purchase_date: "2024-01-01" });
   const [manual] = store.listHoldings("guard-key");
-  store.replaceHoldings("guard-key", [{ ...manual, value_paise: 800000 }],
-    "2026-11-12", { caller: "test continuation" });
+  store.replaceHoldings("guard-key", [{
+    security_id: manual.security_id, label: manual.label, category: manual.category,
+    quantity: manual.quantity, cost_paise: manual.cost_paise,
+    value_paise: 800000, txn_key: manual.txn_key,
+  }], "2026-11-12", { caller: "test continuation" });
   const rows = store.listHoldings("guard-key");
   assert.equal(rows.length, 1);
   assert.equal(rows[0].value_paise, 800000);
