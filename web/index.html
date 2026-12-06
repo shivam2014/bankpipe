@@ -15287,8 +15287,16 @@ window.bpBondCsvPreview = async (id) => {
   if (!host || !rows.length) return;
   const store = await import("./db.js");
   const before = await store.listHoldings(id);
+  const asset = (await store.listAccounts()).find((a) => a.id === id);
+  const asOf = new Date().toISOString().slice(0, 10);
+  const projection = mergeHoldingsFile({
+    account: asset, holdings: before, rows, defaultCategory: "bond",
+    file: window.bpBondCsvName || "", asOf, acceptAsk: true,
+  });
+  const asks = (projection.plan.decisions || [])
+    .filter((decision) => decision.action === "ask");
   const key = (r) => `${r.security_id || r.label || ""}|${r.quantity ?? ""}`;
-  const diff = diffHoldings(before, rows, key);
+  const diff = diffHoldings(before, projection.rows, key);
   const row = (r, sign, cls, note) => `<div class="hd-row ${cls}">
     <span class="sign">${sign}</span>
     <div><div>${esc(r.label || r.security_id || "—")}</div>
@@ -15315,32 +15323,42 @@ window.bpBondCsvPreview = async (id) => {
     ${list ? `<div style="margin-top:10px">${list}</div>`
       : `<div class="muted" style="font-size:12px;margin-top:10px">No changes — the file
         matches this portfolio.</div>`}
+    ${asks.length ? `<div class="import-row-ask">
+      <div class="import-section-title">${asks.length}
+        difference${asks.length === 1 ? "" : "s"} to review</div>
+      ${bpImportDecisionsHtml(asks.map((decision) => ({ decision, source: "" })))}
+    </div>` : ""}
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
-      <button class="btn" onclick="bpBondCsvApply(${jsArg(id)})">Apply this snapshot</button>
+      ${asks.length
+        ? `<button class="btn primary" onclick="bpBondCsvApply(${jsArg(id)}, true)">Use the file's values · ${asks.length}</button>
+           <button class="btn" onclick="bpBondCsvApply(${jsArg(id)}, false)">Apply, keep my numbers</button>`
+        : `<button class="btn" onclick="bpBondCsvApply(${jsArg(id)}, false)">Apply this snapshot</button>`}
       <button class="btn" onclick="document.getElementById('bond-csv-preview').innerHTML=''">Cancel</button>
     </div>
     <div class="muted" style="font-size:11.5px;margin-top:8px">Applying replaces the whole bond
-      portfolio with this file. Delete rows you no longer hold before importing. A local
-      version is saved first.</div>
+      portfolio with this file.${asks.length ? " Rows you entered by hand stay as you entered them unless you choose the file's values." : ""}
+      ${asks.length ? "" : " Delete rows you no longer hold before importing. A local version is saved first."}</div>
   </div>`;
 };
-window.bpBondCsvApply = async (id) => {
+window.bpBondCsvApply = async (id, acceptAsk = null) => {
   const rows = window.bpBondCsvRows || [];
   if (!rows.length) return;
-  if (!confirm(`Replace the bond portfolio with ${rows.length} rows from `
-    + `${window.bpBondCsvName || "the file"}? A local version is saved first.`)) return;
+  if (!confirm("Apply this file to the bond portfolio? A local version is saved first.")) return;
   try {
     const store = await import("./db.js");
     const all = await store.listAccounts();
     const asset = all.find((a) => a.id === id);
+    if (!asset) throw new Error("asset not found");
     const today = new Date().toISOString().slice(0, 10);
-    const before = await store.listHoldings(id);
     try { await store.snapshotDb("Before bond CSV import"); } catch (e) {}
-    const filled = rows.map((r) => ({ ...r, category: "bond" }));
-    // A disposal is history. The CSV lists holdings, so the sold rows on file
-    // stay beside the live set this import writes.
-    const disposed = before.filter((row) => row.disposed_at);
-    await store.replaceHoldings(id, [...filled, ...disposed], today);
+    const applied = await applyHoldingsFile({
+      store, account: asset, rows, file: window.bpBondCsvName || "",
+      asOf: today, defaultCategory: "bond", acceptAsk,
+    });
+    if (applied.needsChoice) {
+      alert("Review the differences and choose what to keep first.");
+      return;
+    }
     const meta = metaOf(asset);
     await store.updateAccount(id, { meta: JSON.stringify({ ...meta,
       holdings_source: "bond-csv", holdings_as_of: today,
