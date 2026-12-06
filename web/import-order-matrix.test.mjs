@@ -207,7 +207,7 @@ test("B: a buys-only report adds the delta, not the position",
     assert.equal(row.quantity, 13, "10 held on 31 October plus 3 bought after");
   });
 
-test("C: a newer broker snapshot asks when it disagrees, and wins when accepted", async () => {
+test("C: a newer broker shows a disagreement, and the CAS stands until the choice", async () => {
   const store = await emptyStore();
   await writeCas(store, casAt("2026-10-31", 10));
   const account = (await listAccounts()).find((item) => item.id === "d1");
@@ -220,10 +220,14 @@ test("C: a newer broker snapshot asks when it disagrees, and wins when accepted"
     asOf: "2026-11-10", identity: { kind: "bo", value: BO }, rows: brokerRows },
     existing: { ...accountFieldState(account, holdings), holdings }, today: TODAY });
   assert.equal(plan.summary.ask, 1, "a CAS quantity against a newer broker is a question");
+  const kept = mergeRowsFromPlan(holdings, plan,
+    { family: "digifinn", label: "DigiFinn", asOf: "2026-11-10" }, false);
+  assert.equal(kept.find((item) => item.security_id === isin(1)).quantity, 10,
+    "the depository position stands until the person chooses otherwise");
   const accepted = mergeRowsFromPlan(holdings, plan,
     { family: "digifinn", label: "DigiFinn", asOf: "2026-11-10" }, true);
   const row = accepted.find((item) => item.security_id === isin(1));
-  assert.equal(row.quantity, 7, "accepting the file moves the position");
+  assert.equal(row.quantity, 7, "only the explicit choice moves the position");
 });
 
 test("an older statement cannot move the snapshot date backwards", async () => {
