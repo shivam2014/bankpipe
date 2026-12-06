@@ -1349,6 +1349,33 @@ test("a broker file asks before it overwrites a hand-entered holding", () => {
   assert.equal(written[0].adopted_at, "2026-11-12");
 });
 
+test("a newer file's rating reaches a matched row and asks before a hand-entered one changes", () => {
+  const manual = holding({ id: 21, source: "manual", rating: "AA", quantity: 8,
+    cost_paise: 150000, value_paise: 700000, purchase_date: "2024-01-01",
+    as_of: "2026-01-01", adopted_at: "" });
+  const plan = planMerge({
+    incoming: incoming({ rows: [{ isin: isin(1),
+      label: "9.00% TEST BOND 31 Dec 2026", category: "bond", quantity: 8,
+      valuePaise: 700000, costPaise: 150000, purchaseDate: "2024-01-01",
+      rating: "AAA" }] }),
+    existing: existingAccount({ holdings: [manual] }),
+    today: "2026-11-14",
+  });
+  assert.equal(plan.summary.ask, 1);
+  const decision = plan.decisions.find((item) => item.action === "ask");
+  assert.ok(decision.changes.some((change) => change.field === "rating"
+    && change.from === "AA" && change.to === "AAA" && change.requiresConfirm),
+  "the rating change is in the ask");
+  const source = { family: "motilal", label: "Motilal", asOf: "2026-11-12" };
+  assert.equal(mergeRowsFromPlan([manual], plan, source, false).length, 0,
+    "declined writes nothing, so the stored AA stays");
+  assert.equal(manual.rating, "AA");
+  const written = mergeRowsFromPlan([manual], plan, source, true);
+  assert.equal(written[0].rating, "AAA");
+  assert.equal(written[0].source, "manual");
+  assert.equal(written[0].adopted_at, "2026-11-12");
+});
+
 test("a file that does not name a hand-entered row never touches it", () => {
   const manual = holding({ source: "manual", quantity: 8, cost_paise: 150000,
     as_of: "2026-01-01" });

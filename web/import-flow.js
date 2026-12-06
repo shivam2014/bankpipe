@@ -2699,6 +2699,15 @@ export function planMerge({ incoming, existing = {}, today = isoToday() } = {}) 
         labelChanged = true;
       }
     }
+    // The report's rating is part of the security it names. A newer report
+    // carries it; an older or undated one does not replace a rating already
+    // held. A hand-entered row still asks, because this is a fact it held.
+    if (!unsafeDate && row.rating && row.rating !== old.rating
+      && (snapshotChangeAllowed || !old.rating)) {
+      next.rating = row.rating;
+      changes.push(fieldChange("rating", "rating", old.rating, row.rating,
+        incomingName, incomingState.date));
+    }
     const changedFields = fieldsWouldChange(old, next,
       ["isin", "quantity", "valuePaise", "valueSource", "costPaise", "purchaseDate", "couponPct",
         "frequency", "facePaise", "maturity", "asOf", "label", "yieldPct", "interestDate",
