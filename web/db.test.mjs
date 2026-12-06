@@ -631,6 +631,48 @@ test("a CAS plan carries a manual holding's source through replaceHoldings", asy
   assert.equal(store.listHoldings("cas-manual")[0].source, "manual");
 });
 
+test("a CAS names a hand-entered row and carries the report row's facts in either order", async () => {
+  const isin = "INE000000001";
+  for (const reverse of [false, true]) {
+    const store = makeStore(SQL, null);
+    await store.open();
+    store.createAccount({ id: "cas-dup", label: "Demat", category: "demat" });
+    // A report row first, then the same ISIN entered by hand. The two rows are
+    // a duplicate the import has to resolve without dropping either record.
+    store.replaceHoldings("cas-dup", [{
+      security_id: isin, label: "10.00% TEST BOND 31 DEC 2030", category: "bond",
+      quantity: 100, cost_paise: 200000, value_paise: 1000000,
+      purchase_date: "2024-06-06", source: "report", rating: "A",
+      frequency: "Monthly Payout", as_of: "2026-11-05",
+    }], "2026-11-05");
+    store.upsertHolding("cas-dup", {
+      security_id: isin, label: "10.00% MANUAL 31 DEC 2030", category: "bond",
+      quantity: 100, cost_paise: 100000, purchase_date: "2024-01-01",
+      rating: "AA", frequency: "Annual",
+    });
+    const existing = store.listHoldings("cas-dup");
+    assert.equal(existing.length, 2);
+    const plan = casApplyRows({
+      existing: reverse ? existing.slice().reverse() : existing,
+      holdings: [{ isin, label: "TEST BOND", kind: "bond", quantity: 40,
+        valuePaise: 400000, couponPct: 9, maturity: "2030-12-31" }],
+      asOf: "2026-08-31",
+    });
+    store.replaceHoldings("cas-dup", plan.rows, "2026-08-31",
+      { caller: "cas duplicate test" });
+    const rows = store.listHoldings("cas-dup");
+    assert.equal(rows.length, 1, "the duplicate resolves to one live position");
+    const row = rows[0];
+    assert.equal(row.source, "manual", "the row stays the person's");
+    assert.equal(row.adopted_at, "2026-08-31", "the statement is its authority");
+    assert.equal(row.quantity, 40, "the file's quantity");
+    assert.equal(row.value_paise, 400000, "the file's value");
+    assert.equal(row.frequency, "Monthly Payout", "the report row's facts carry");
+    assert.equal(row.rating, "A", "the report row's rating carries");
+    assert.equal(row.cost_paise, 200000, "the report row's cost carries");
+  }
+});
+
 test("holdings replace as a snapshot, not append", async () => {
   const store = makeStore(SQL, null);
   await store.open();

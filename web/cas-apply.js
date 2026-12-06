@@ -847,25 +847,41 @@ export function casApplyRows({ existing = [], holdings = [], asOf = "",
     if (value !== null && value !== undefined && value !== "") return Number(value) || 0;
     return Number(row?.cost_paise) || 0;
   };
-  const oldByIsin = new Map();
-  const withCost = new Map();
+  // A live row has two jobs here, and one map cannot serve both. The
+  // hand-entered row is the one a write may continue: it supplies the consent
+  // marker and the adoption date. A report row is the broker's record: it
+  // supplies the cost, terms and broker fields a statement does not print.
+  // Reading both from whichever row happened to sort last made the result
+  // depend on the label.
+  const factByIsin = new Map();
+  const manualByIsin = new Map();
   for (const old of existing || []) {
     const isin = String(old.security_id || old.isin || "").toUpperCase();
     if (!isin) continue;
     // A disposal is history. It must never shadow the live row for the same
     // ISIN, or a re-import would take the sold record's empty cost as the lot's.
     if (old.disposed_at) continue;
-    oldByIsin.set(isin, old);
-    if (old.cost_paise !== null && old.cost_paise !== undefined) withCost.set(isin, old);
+    if (old.source === "manual") {
+      if (!manualByIsin.has(isin)) manualByIsin.set(isin, old);
+      // The person's row is the fallback record only when no report row exists.
+      if (!factByIsin.has(isin)) factByIsin.set(isin, old);
+    } else {
+      factByIsin.set(isin, old);
+    }
   }
+  const priced = (row) => !!row && row.cost_paise !== null
+    && row.cost_paise !== undefined;
   const rows = [];
   const stamped = new Set();
   let carried = 0;
   for (const h of holdings || []) {
     const isin = String(h.isin || h.security_id || "").toUpperCase();
     if (isin) stamped.add(isin);
-    const old = withCost.get(isin);
-    const oldRow = oldByIsin.get(isin);
+    const factRow = factByIsin.get(isin);
+    const manualRow = manualByIsin.get(isin);
+    // A report row's cost is the broker's record; the hand-entered cost still
+    // carries when the report does not print one.
+    const old = priced(factRow) ? factRow : (priced(manualRow) ? manualRow : null);
     const qty = Number(h.quantity) || 0;
     const oldQty = old ? Number(old.quantity) || 0 : 0;
     // A sale changes the units, not the price per unit, so a debit the statement
@@ -879,16 +895,19 @@ export function casApplyRows({ existing = [], holdings = [], asOf = "",
     if (carriedCost) carried += 1;
     const nextLabel = casHoldingLabel(h);
     // The CAS often has the maturity but not the coupon; a broker label has both.
+    const labelled = [factRow, manualRow].filter(Boolean)
+      .map((row) => String(row.label || ""))
+      .find((label) => /\d+(?:\.\d+)?%/.test(label));
     const keepOld = h.kind === "bond" && !/\d+(?:\.\d+)?%/.test(nextLabel)
-      && /\d+(?:\.\d+)?%/.test(oldRow?.label || "");
+      && !!labelled;
     rows.push({
       security_id: h.isin || h.security_id || "",
-      label: keepOld ? oldRow.label : nextLabel,
-      issuer: oldRow?.issuer || "",
+      label: keepOld ? labelled : nextLabel,
+      issuer: factRow?.issuer || "",
       category: h.kind,
-      frequency: h.frequency || oldRow?.frequency || "",
+      frequency: h.frequency || factRow?.frequency || "",
       quantity: h.quantity,
-      face_paise: h.faceValuePaise ?? oldRow?.face_paise ?? null,
+      face_paise: h.faceValuePaise ?? factRow?.face_paise ?? null,
       cost_paise: h.costPaise ?? carriedCost ?? null,
       value_paise: h.valuePaise,
       value_source: "CAS",
@@ -896,31 +915,31 @@ export function casApplyRows({ existing = [], holdings = [], asOf = "",
       // The statement prints the coupon and maturity as columns. Store them as
       // facts with the statement's date; where it is silent, keep the older
       // broker term rather than dropping it.
-      coupon_pct: h.couponPct ?? oldRow?.coupon_pct ?? oldRow?.couponPct ?? null,
+      coupon_pct: h.couponPct ?? factRow?.coupon_pct ?? factRow?.couponPct ?? null,
       coupon_source: h.couponPct !== null && h.couponPct !== undefined
-        ? "CAS" : (oldRow?.coupon_source || oldRow?.couponSource || ""),
+        ? "CAS" : (factRow?.coupon_source || factRow?.couponSource || ""),
       coupon_as_of: h.couponPct !== null && h.couponPct !== undefined
-        ? asOf : (oldRow?.coupon_as_of || oldRow?.couponAsOf || ""),
-      maturity: h.maturity || oldRow?.maturity || "",
+        ? asOf : (factRow?.coupon_as_of || factRow?.couponAsOf || ""),
+      maturity: h.maturity || factRow?.maturity || "",
       maturity_source: h.maturity ? "CAS"
-        : (oldRow?.maturity_source || oldRow?.maturitySource || ""),
+        : (factRow?.maturity_source || factRow?.maturitySource || ""),
       maturity_as_of: h.maturity ? asOf
-        : (oldRow?.maturity_as_of || oldRow?.maturityAsOf || ""),
+        : (factRow?.maturity_as_of || factRow?.maturityAsOf || ""),
       face_source: h.faceValuePaise !== null && h.faceValuePaise !== undefined
-        ? "CAS" : (oldRow?.face_source || oldRow?.faceSource || ""),
+        ? "CAS" : (factRow?.face_source || factRow?.faceSource || ""),
       face_as_of: h.faceValuePaise !== null && h.faceValuePaise !== undefined
-        ? asOf : (oldRow?.face_as_of || oldRow?.faceAsOf || ""),
-      source: oldRow?.source || "",
+        ? asOf : (factRow?.face_as_of || factRow?.faceAsOf || ""),
+      source: manualRow ? "manual" : (factRow?.source || ""),
       // The statement now supplies the position, but the row still started in
       // the person's hands. The adoption date records the first file they
       // accepted as its authority.
-      adopted_at: oldRow?.source === "manual" ? (oldRow.adopted_at || asOf) : "",
+      adopted_at: manualRow ? (manualRow.adopted_at || asOf) : "",
       // The store replaces a hand-entered row only when this write names it.
       // The transaction key continues the row; the id is the explicit consent
       // when the statement is adopted as its authority.
-      txn_key: oldRow?.source === "manual" ? (oldRow.txn_key || "") : "",
-      supersedes_id: oldRow?.source === "manual" ? oldRow.id : undefined,
-      ...carryBrokerFields(oldRow, h.quantity),
+      txn_key: manualRow?.txn_key || "",
+      supersedes_id: manualRow?.id,
+      ...carryBrokerFields(factRow, h.quantity),
       as_of: asOf,
     });
   }
