@@ -2658,6 +2658,35 @@ export function planImportChains({ chains = [], today = isoToday(), acceptAsk = 
 }
 
 /**
+ * A broker statement covering the gap after the last snapshot. Dated trades in
+ * the statement are the basis: each is applied at its date, and the snapshot is
+ * not used. Only a statement with no trade view adopts its snapshot instead.
+ */
+export function applyBrokerStatement({ incoming = {}, existing = {}, today } = {}) {
+  const start = String(existing.snapshot?.asOf || "").slice(0, 10);
+  const trades = (incoming.trades || []).filter((trade) =>
+    trade && trade.date && trade.isin
+    && (!start || String(trade.date).slice(0, 10) > start));
+  const holdings = (existing.holdings || []).map((row) => ({ ...row }));
+  if (trades.length) {
+    for (const trade of trades) {
+      const key = String(trade.isin).toUpperCase();
+      const row = holdings.find((item) =>
+        String(item.security_id || "").toUpperCase() === key);
+      if (!row) continue;
+      row.quantity = Number(row.quantity || 0) + Number(trade.quantity || 0);
+      row.as_of = String(trade.date).slice(0, 10);
+    }
+    return { mode: "trades", rows: holdings, trades: trades.length };
+  }
+  const plan = planMerge({ incoming, existing, today });
+  const rows = mergeRowsFromPlan(existing.holdings || [], plan,
+    { family: incoming.kind || incoming.family || "", label: incoming.label || "",
+      asOf: incoming.asOf || "" }, true);
+  return { mode: "snapshot", rows, plan };
+}
+
+/**
  * The account's source dates after one import. A newer file owns the snapshot;
  * an older one may fill a blank but never moves the date back. The depository
  * statement owns identity once it has arrived. Pure, so the import order matrix

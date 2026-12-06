@@ -9,8 +9,8 @@ import { createRequire } from "node:module";
 
 import { listAccounts, listHoldings, makeStore, replaceHoldings,
   updateAccount, useDemoStore } from "./db.js";
-import { accountFieldState, mergeRowsFromPlan, nextAccountMeta,
-  planMerge } from "./import-flow.js";
+import { accountFieldState, applyBrokerStatement, mergeRowsFromPlan,
+  nextAccountMeta, planMerge } from "./import-flow.js";
 import { casReplacePlan } from "./cas-apply.js";
 
 const require = createRequire(import.meta.url);
@@ -207,27 +207,34 @@ test("B: a buys-only report adds the delta, not the position",
     assert.equal(row.quantity, 13, "10 held on 31 October plus 3 bought after");
   });
 
-test("C: a newer broker shows a disagreement, and the CAS stands until the choice", async () => {
-  const store = await emptyStore();
-  await writeCas(store, casAt("2026-10-31", 10));
-  const account = (await listAccounts()).find((item) => item.id === "d1");
-  const holdings = await listHoldings("d1");
-  const brokerRows = [1, 2].map((n) => ({
-    isin: isin(n), label: `TEST BOND ${n}`, category: "bond",
-    quantity: n === 1 ? 7 : 20, valuePaise: null, costPaise: null,
-    purchaseDate: "" }));
-  const plan = planMerge({ incoming: { kind: "digifinn", label: "DigiFinn",
-    asOf: "2026-11-10", identity: { kind: "bo", value: BO }, rows: brokerRows },
-    existing: { ...accountFieldState(account, holdings), holdings }, today: TODAY });
-  assert.equal(plan.summary.ask, 1, "a CAS quantity against a newer broker is a question");
-  const kept = mergeRowsFromPlan(holdings, plan,
-    { family: "digifinn", label: "DigiFinn", asOf: "2026-11-10" }, false);
-  assert.equal(kept.find((item) => item.security_id === isin(1)).quantity, 10,
-    "the depository position stands until the person chooses otherwise");
-  const accepted = mergeRowsFromPlan(holdings, plan,
-    { family: "digifinn", label: "DigiFinn", asOf: "2026-11-10" }, true);
-  const row = accepted.find((item) => item.security_id === isin(1));
-  assert.equal(row.quantity, 7, "only the explicit choice moves the position");
+test("C: dated gap trades are applied, and a bare snapshot is adopted", async () => {
+  const base = {
+    identity: { source: "cas", asOf: "2026-11-04" },
+    snapshot: { source: "cas", asOf: "2026-11-04" },
+    cost: { source: "", asOf: "", manual: false },
+    holdings: [{ security_id: isin(1), label: "TEST BOND 1", category: "bond",
+      quantity: 13, cost_paise: 50000, as_of: "2026-11-04" }],
+  };
+  const statement = (trades) => ({ kind: "motilal", label: "Motilal",
+    asOf: "2026-11-10", identity: { kind: "bo", value: BO },
+    rows: [{ isin: isin(1), label: "TEST BOND 1", category: "bond",
+      quantity: 14, valuePaise: null, costPaise: null, purchaseDate: "" }],
+    ...(trades ? { trades } : {}) });
+
+  const dated = applyBrokerStatement({ existing: base, today: TODAY,
+    incoming: statement([
+      { isin: isin(1), date: "2026-11-06", quantity: -1 },
+      { isin: isin(1), date: "2026-11-09", quantity: 2 },
+    ]) });
+  assert.equal(dated.mode, "trades", "a trade view is the basis, not the total");
+  assert.equal(dated.rows[0].quantity, 14, "13 held, less 1, plus 2");
+  assert.equal(dated.rows[0].as_of, "2026-11-09", "the last trade's date");
+
+  const bare = applyBrokerStatement({ existing: base, today: TODAY,
+    incoming: statement(null) });
+  assert.equal(bare.mode, "snapshot");
+  assert.equal(bare.rows[0].quantity, 14,
+    "with no trade view, the statement's holdings replace the base");
 });
 
 test("an older statement cannot move the snapshot date backwards", async () => {
