@@ -60,6 +60,18 @@ export function validateHolding(row) {
 }
 
 /**
+ * The patch that hands an adopted row back to the person who edited it. An
+ * adopted row follows the latest dated report without asking; after a person
+ * saves it through a form, the next file that would replace a fact it holds
+ * must ask first. Import writes never call this.
+ * @param {object|null} prior the row as stored before the save
+ * @returns {{adopted_at?: string}}
+ */
+export function adoptionReset(prior) {
+  return String(prior?.adopted_at || "").trim() ? { adopted_at: "" } : {};
+}
+
+/**
  * Build a stable identifier string for a holding.
  * @param {object} row
  * @returns {string}

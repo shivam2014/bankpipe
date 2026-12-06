@@ -89,6 +89,7 @@ test("the kept line names the principal returned and the schedule", () => {
 test("the edit form saves through the shared patch and shows the kept line", () => {
   const save = between("window.bpBondHoldingSave", "window.bpBondHoldingDelete");
   assert.match(save, /\.\.\.bondHoldingPatch\(/);
+  assert.match(save, /\.\.\.adoptionReset\(prior\)/);
   assert.match(save, /valueTouched/);
   assert.doesNotMatch(save, /returned_paise|principal_dates|future_|yield_bps/);
   const form = between("function renderBondHoldingForm()", "window.bpBondLabelPreview");

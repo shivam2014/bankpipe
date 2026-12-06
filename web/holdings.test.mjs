@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { summarizeHoldings, groupHoldings, validateHolding, holdingKey } from "./holdings.js";
+import { summarizeHoldings, groupHoldings, validateHolding, holdingKey,
+  adoptionReset } from "./holdings.js";
 
 const rows = [
   { security_id: "A", label: "Alpha", category: "AA", quantity: 10, cost_paise: 100000, value_paise: 125000 },
@@ -43,6 +44,12 @@ test("validation names the missing or invalid field", () => {
   assert.ok(errs.includes("quantity <= 0"));
   assert.ok(errs.includes("cost_paise not a non-negative integer"));
   assert.ok(errs.includes("value_paise not a non-negative integer"));
+});
+
+test("a hand save clears an adoption and leaves an unadopted row alone", () => {
+  assert.deepEqual(adoptionReset({ adopted_at: "2026-11-12" }), { adopted_at: "" });
+  assert.deepEqual(adoptionReset({ adopted_at: "" }), {});
+  assert.deepEqual(adoptionReset(null), {});
 });
 
 test("the key is stable and distinguishes lots", () => {

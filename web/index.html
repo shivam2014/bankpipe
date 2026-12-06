@@ -1703,7 +1703,7 @@ import { isCostRecord, liveDemats, unattachedCostRecords, costRecordTasks,
 import { buildFdGroups, fdMatured, fdGroupsTotal,
   orderAccountsByFdTotal } from "./fd-view.js";
 import { assetMetrics } from "./finance.js";
-import { summarizeHoldings } from "./holdings.js";
+import { summarizeHoldings, adoptionReset } from "./holdings.js";
 import { parseHoldingsMatrix, diffHoldings } from "./holding-import.js";
 import { bondAnalytics, bondSummary, bondMaturity, splitMatured, parseBondLabel,
   bondLabelName, inferFace, bondFillPlan, bondRatingChange, termSourceRank,
@@ -16168,6 +16168,7 @@ window.bpBondHoldingSave = async (assetId, holdingId) => {
         maturityAsOf: termAsOf(maturityChanged || maturityLookupWins, maturity,
           fetched?.maturity),
       }),
+      ...adoptionReset(prior),
     });
     window.bpAsset(assetId);
   } catch (e) {
@@ -16315,6 +16316,7 @@ window.bpManualHoldingSave = async (assetId, holdingId) => {
       interest_date: prior?.interest_date || "",
       face_paise: prior?.face_paise ?? null,
       redemption_dates: prior?.redemption_dates || "",
+      ...adoptionReset(prior),
     });
     window.bpAsset(assetId, kind);
   } catch (e) {

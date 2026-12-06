@@ -29,6 +29,7 @@ test("the manual holding saves a fund or share class with source manual", () => 
   assert.match(save, /security_id: key/);
   assert.match(save, /MANUAL-/);
   assert.match(save, /upsertHolding/);
+  assert.match(save, /\.\.\.adoptionReset\(prior\)/);
 });
 
 test("an empty folio shows the one action instead of disappearing", () => {
