@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { attachCost, applyCost, absorbableSources, coverageBySource, planConsolidation, planCostFile, planFreshLots, planSnapshot } from "./attach.js";
+import { attachCost, applyCost, absorbableSources, coverageBySource, planConsolidation, planCostFile, planFreshLots, planSnapshot, planSnapshotFile } from "./attach.js";
 
 const pos = (isin, quantity, cost = null) =>
   ({ security_id: isin, quantity, cost_paise: cost });
@@ -421,3 +421,27 @@ test("a newer snapshot keeps a manual row's source", () => {
   });
   assert.equal(out.rows[0].source, "manual");
 });
+
+test("a statement account keeps a hand-entered row out of a plain holdings file", () => {
+  const manual = held("INE1", 8, { cost_paise: 150000, value_paise: 700000,
+    purchase_date: "2024-01-01", source: "manual", adopted_at: "2026-10-01",
+    txn_key: "manual|acct|1", rating: "AA" });
+  const out = planSnapshotFile({
+    positions: [manual, held("INE2", 5, { source: "report", cost_paise: 40000 })],
+    rows: [snap("INE1", 10, { cost_paise: 200000, value_paise: 1200000 }),
+      snap("INE2", 8, { cost_paise: 60000 })],
+    fileAsOf: "2026-11-09",
+    statementAsOf: "2026-09-30",
+  });
+  const kept = out.rows.find((row) => row.security_id === "INE1");
+  assert.equal(kept.quantity, 8);
+  assert.equal(kept.cost_paise, 150000);
+  assert.equal(kept.value_paise, 700000);
+  assert.equal(kept.rating, "AA");
+  assert.equal(kept.source, "manual");
+  assert.equal(kept.adopted_at, "2026-10-01");
+  assert.equal(out.manualKept, 1);
+  assert.deepEqual(out.sold, [], "the manual row is not a sale");
+  assert.equal(out.rows.find((row) => row.security_id === "INE2").quantity, 8);
+});
+

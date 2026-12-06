@@ -84,3 +84,31 @@ test("a matching holdings file leaves a hand-entered row manual and unadopted", 
   assert.equal(row.adopted_at, "");
   assert.equal(row.quantity, 8);
 });
+
+test("a statement account keeps its hand-entered row out of a plain holdings file", async () => {
+  const store = makeStore(SQL, null);
+  await store.open();
+  store.createAccount({ id: "cas-file", label: "Demat", category: "demat",
+    meta: JSON.stringify({ holdings_source: "cas", holdings_as_of: "2026-09-30" }) });
+  store.upsertHolding("cas-file", { ...manual, adopted_at: "2026-10-01" });
+  store.replaceHoldings("cas-file", [{
+    security_id: "INE000000002", label: "8.00% REPORT BOND", category: "bond",
+    quantity: 5, cost_paise: 40000, value_paise: 50000, source_row: 2,
+  }], "2026-09-30", { caller: "test seed" });
+  const acct = account(store, "cas-file");
+  const applied = await applyHoldingsFile({ store, account: acct,
+    rows: [fileRow, { security_id: "INE000000002", label: "8.00% REPORT BOND",
+      category: "bond", quantity: 8, cost_paise: 60000, value_paise: 80000 }],
+    asOf: "2026-11-12",
+    snapshot: { fileAsOf: "2026-11-12", statementAsOf: "2026-09-30" } });
+  assert.equal(applied.plan.manualKept, 1);
+  const rows = store.listHoldings("cas-file");
+  const kept = rows.find((row) => row.security_id === "INE000000001");
+  assert.equal(kept.quantity, 8);
+  assert.equal(kept.cost_paise, 150000);
+  assert.equal(kept.value_paise, 700000);
+  assert.equal(kept.rating, "AA");
+  assert.equal(kept.source, "manual");
+  assert.equal(kept.adopted_at, "2026-10-01");
+  assert.equal(rows.find((row) => row.security_id === "INE000000002").quantity, 8);
+});

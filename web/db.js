@@ -568,6 +568,7 @@ export function makeStore(SQLlib, save) {
       if (!candidates?.length) continue;
       const names = candidates.some((prior) =>
         (row.supersedes_id && Number(row.supersedes_id) === Number(prior.id))
+        || (row.id && Number(row.id) === Number(prior.id))
         || (row.txn_key && prior.txn_key
           && String(row.txn_key) === String(prior.txn_key)));
       if (!names) {
@@ -605,10 +606,11 @@ export function makeStore(SQLlib, save) {
     const supersededIds = new Set(incoming
       .map((row) => Number(row.supersedes_id))
       .filter(Boolean));
-    // A row carrying a manual row's transaction key continues it, and the
+    // A row carrying a manual row's id or transaction key continues it; the
     // INSERT OR REPLACE below replaces it by that unique key. Only an explicit
     // supersede needs a delete first.
-    const superseded = manual.filter((m) => supersededIds.has(Number(m.id)));
+    const superseded = manual.filter((m) => supersededIds.has(Number(m.id))
+      || incoming.some((row) => Number(row.id) === Number(m.id)));
     for (const m of superseded) conn.run("DELETE FROM holding WHERE id=?", [m.id]);
     conn.run("DELETE FROM holding WHERE asset_id=? AND (source IS NULL OR source<>'manual')",
       [assetId]);

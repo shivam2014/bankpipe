@@ -356,6 +356,33 @@ export function planSnapshot({ positions = [], rows = [], fileAsOf = "",
 }
 
 /**
+ * A plain holdings file against a statement-derived account. The depository
+ * owns the report rows; a row entered by hand is not part of that statement, so
+ * the file cannot replace it. Its ISIN is removed from the file's rows as well,
+ * or the report row and the person's row would collide and the store would have
+ * to choose one.
+ * @param {{positions?: Array<object>, rows?: Array<object>, fileAsOf?: string,
+ *   statementAsOf?: string}} input
+ * @returns {object} the planSnapshot result plus the untouched manual rows and
+ *   the count of live hand-entered rows kept
+ */
+export function planSnapshotFile({ positions = [], rows = [], fileAsOf = "",
+  statementAsOf = "" } = {}) {
+  const manual = (positions || []).filter((position) => position?.source === "manual");
+  const manualIsins = new Set(manual.map((position) => clean(position.security_id))
+    .filter(Boolean));
+  const reportPositions = (positions || []).filter((position) => position?.source !== "manual");
+  const reportRows = (rows || []).filter((row) => !manualIsins.has(clean(row.security_id)));
+  const plan = planSnapshot({ positions: reportPositions, rows: reportRows,
+    fileAsOf, statementAsOf });
+  return {
+    ...plan,
+    rows: [...plan.rows, ...manual],
+    manualKept: manual.filter((position) => !position.disposed_at).length,
+  };
+}
+
+/**
  * Merge the cost updates into the position rows, so the caller can write the
  * whole snapshot back without losing the fields it does not own.
  * @param {Array<object>} positions

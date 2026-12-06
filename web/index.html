@@ -2940,14 +2940,14 @@ window.bpHoldingsPreview = async (id) => {
   // on the units: the depository said how many, the broker says what they cost.
   const fromStatement = String(metaOf(asset).holdings_source || "") === "cas";
   if (fromStatement) {
-    const { planSnapshot } = await import("./attach.js");
+    const { planSnapshotFile } = await import("./attach.js");
     const meta = metaOf(asset);
     const statementAsOf = String(meta.holdings_as_of || "");
     const today = new Date().toISOString().slice(0, 10);
     // A broker export often has no date of its own. The day it was exported is
     // the honest default, and the person can correct it before applying.
     const fileAsOf = String(window.bpHoldingsAsOf || today);
-    const plan = planSnapshot({ positions: before, rows, fileAsOf, statementAsOf });
+    const plan = planSnapshotFile({ positions: before, rows, fileAsOf, statementAsOf });
     const reconcile = plan.mode === "reconcile";
     host.innerHTML = `<div class="card pad">
       <b>${rows.length} holdings in ${esc(window.bpHoldingsFileName || "the file")}</b>
@@ -2968,6 +2968,10 @@ window.bpHoldingsPreview = async (id) => {
         <div><div class="k">Quantity changed</div><div class="v">${plan.changed}</div></div>
         <div><div class="k">Cost attached</div><div class="v">${plan.attached}</div></div>
       </div>
+      ${plan.manualKept ? `<div class="muted">
+        ${plan.manualKept} hand-entered row${plan.manualKept === 1 ? "" : "s"} stay
+        as you entered ${plan.manualKept === 1 ? "it" : "them"}; this file is not their
+        source.</div>` : ""}
       ${(plan.sold || []).length ? `<div class="muted">
         This file sells ${plan.sold.map((sale) => `${sale.quantity} units of ${esc(sale.isin)}`)
           .join("; ")}. The sold units are not kept as live holdings; the sold rows on file
@@ -3054,17 +3058,18 @@ window.bpHoldingsApply = async (id, acceptAsk = null) => {
     // Against a statement-derived account this file is a cost source: it never
     // rewrites the units the depository reported.
     if (String(meta.holdings_source || "") === "cas") {
-      const { planSnapshot } = await import("./attach.js");
-      const before = await store.listHoldings(id);
       const statementAsOf = String(meta.holdings_as_of || "");
       const fileAsOf = String(window.bpHoldingsAsOf || today);
-      const plan = planSnapshot({ positions: before, rows, fileAsOf, statementAsOf });
-      if (plan.mode === "cost" && !plan.attached && !plan.rows.length) {
+      try { await store.snapshotDb("Before applying a holdings file"); } catch (e) {}
+      const applied = await applyHoldingsFile({
+        store, account: asset, rows, asOf: today,
+        snapshot: { fileAsOf, statementAsOf },
+      });
+      if (applied.empty) {
         alert("Nothing in this file is newer than the statement, and no ISIN matches it.");
         return;
       }
-      try { await store.snapshotDb("Before applying a holdings file"); } catch (e) {}
-      await store.replaceHoldings(id, plan.rows, today);
+      const plan = applied.plan;
       await store.updateAccount(id, { meta: JSON.stringify({ ...meta,
         cost_source: window.bpHoldingsFileName || "", cost_as_of: today,
         ...(plan.mode === "reconcile" ? { holdings_as_of: fileAsOf } : {}) }) });
@@ -3569,14 +3574,20 @@ async function importWorkbook(file) {
         await store.updateAccount(assetId, { label, category: hcat, subtype: hsub });
         asset = { ...asset, label };
       }
-      const res = await store.replaceHoldings(assetId, hp.rows,
-        new Date().toISOString().slice(0, 10));
+      const today = new Date().toISOString().slice(0, 10);
+      const applied = await applyHoldingsFile({
+        store, account: asset, rows: hp.rows, file: name, asOf: today,
+        defaultCategory: hcat === "bonds" ? "bond" : "equity", acceptAsk: false,
+      });
+      const inserted = applied.rows.filter((row) => !row.disposed_at).length;
+      const keptManual = applied.asks.length;
       lines.push({ sheet_index: si, sheet: name, status: "holdings", asset: asset.label,
-        rows: hp.rows.length, inserted: res.inserted, duplicates: 0,
+        rows: hp.rows.length, inserted, duplicates: 0,
+        detail: keptManual ? `${keptManual} hand-entered row${keptManual === 1 ? "" : "s"} kept` : "",
         match: "snapshot" });
       reports.push(sheetReport(name, rows,
         { rows: hp.rows, header: hp.headerRow, mapping: [] },
-        { inserted: res.inserted, duplicates: 0, match: "holdings snapshot" }));
+        { inserted, duplicates: 0, match: "holdings snapshot" }));
       continue;
     }
     if (sp && sp.importable === false) {
