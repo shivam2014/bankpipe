@@ -2887,6 +2887,20 @@ function holdingStorageKey(row) {
 }
 
 /**
+ * Whether an ask is about a report row the batch may replace without asking.
+ * A live report row is the file's own record; a hand-entered row is the
+ * person's. A sale that would become a live row again, and a hand-entered
+ * disposal, stay questions.
+ * @param {object} decision a plan decision
+ * @returns {boolean}
+ */
+export function reportAsk(decision) {
+  const existing = decision?.existing;
+  return !!existing && existing.source !== "manual"
+    && !(decision.flags || []).includes("sold-live-row");
+}
+
+/**
  * The rows a merge plan writes, without touching the store. This is the broker
  * writer's row builder and the preview's projection of it, so one function
  * answers both "what will the page show" and "what will it store".
@@ -2895,13 +2909,17 @@ function holdingStorageKey(row) {
  * survives; an accepted recovery fills its cost basis instead of adding the
  * report's row beside it, because the sale is the fact and the report is the
  * stale view. An ask the person has not accepted keeps the row already on file.
+ * `acceptReportAsks` accepts only asks on a report row, so a batch can apply the
+ * file's own values without consent for a hand-entered row.
  * @param {Array<object>} holdings
  * @param {object} plan a planMerge result
  * @param {{family?: string, label?: string, asOf?: string}} source
  * @param {boolean} acceptAsk
+ * @param {boolean} acceptReportAsks
  * @returns {Array<object>}
  */
-export function mergeRowsFromPlan(holdings, plan, source = {}, acceptAsk = false) {
+export function mergeRowsFromPlan(holdings, plan, source = {}, acceptAsk = false,
+  acceptReportAsks = false) {
   const byIsin = new Map();
   const byExisting = new Map();
   for (const decision of plan?.decisions || []) {
@@ -2926,12 +2944,15 @@ export function mergeRowsFromPlan(holdings, plan, source = {}, acceptAsk = false
     seen.add(key);
     out.push(row);
   };
+  const accepts = (decision) => acceptAsk
+    || (acceptReportAsks && reportAsk(decision));
   // An accepted recovery names the disposal it prices: the latest sale for that
   // ISIN, matched by its transaction key, or by its date on a legacy row.
   const recoveryOf = (holding) => {
-    if (!acceptAsk) return null;
     const decision = decisionFor(holding);
-    if (decision?.action !== "ask" || !decision.recovery) return null;
+    if (decision?.action !== "ask" || !decision.recovery || !accepts(decision)) {
+      return null;
+    }
     const marker = decision.recovery;
     const key = String(holding.txn_key || "");
     if (marker.txnKey && key) return key === marker.txnKey ? marker : null;
@@ -2959,7 +2980,7 @@ export function mergeRowsFromPlan(holdings, plan, source = {}, acceptAsk = false
       if (!priorManual) push(holding);
       continue;
     }
-    if (decision.action === "ask" && !acceptAsk) {
+    if (decision.action === "ask" && !accepts(decision)) {
       if (!priorManual) push(holding);
       continue;
     }
@@ -2985,7 +3006,7 @@ export function mergeRowsFromPlan(holdings, plan, source = {}, acceptAsk = false
     // A quantity the sale does not explain is an accepted live row. A recovery
     // is a cost basis on the disposal, and an unaccepted ask writes nothing.
     if (decision.action === "add"
-      || (decision.action === "ask" && acceptAsk
+      || (decision.action === "ask" && accepts(decision)
         && (decision.flags || []).includes("sold-live-row"))) {
       push(importHoldingRow(decision.next, source,
         manual.get(String(decision.isin || "").toUpperCase())));
@@ -3007,11 +3028,12 @@ export function mergeRowsFromPlan(holdings, plan, source = {}, acceptAsk = false
  *
  * @param {{account?: object, holdings?: Array<object>, rows?: Array<object>,
  *   file?: string, asOf?: string, defaultCategory?: string,
- *   acceptAsk?: boolean}} input
+ *   acceptAsk?: boolean, acceptReportAsks?: boolean}} input
  * @returns {{plan: object, rows: Array<object>, preview: Array<object>}}
  */
 export function mergeHoldingsFile({ account = null, holdings = [], rows = [],
-  file = "", asOf = "", defaultCategory = "", acceptAsk = false } = {}) {
+  file = "", asOf = "", defaultCategory = "", acceptAsk = false,
+  acceptReportAsks = false } = {}) {
   const day = asOf || isoToday();
   const category = String(defaultCategory || "");
   const incoming = (rows || []).map((row) => ({
@@ -3039,7 +3061,8 @@ export function mergeHoldingsFile({ account = null, holdings = [], rows = [],
   const subject = (holdings || []).filter((holding) => holding.source === "manual"
     || holding.disposed_at || named.has(holdingStorageKey(holding)));
   const merged = mergeRowsFromPlan(subject, plan,
-    { family: "import", label, asOf: day }, acceptAsk === true);
+    { family: "import", label, asOf: day }, acceptAsk === true,
+    acceptReportAsks === true);
   // The preview must show a manual row that stays, not call it removed. The
   // write set is `rows`; `preview` is what the card reads after the ask.
   const written = new Set();

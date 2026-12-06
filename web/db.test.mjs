@@ -631,14 +631,14 @@ test("a CAS plan carries a manual holding's source through replaceHoldings", asy
   assert.equal(store.listHoldings("cas-manual")[0].source, "manual");
 });
 
-test("a CAS names a hand-entered row and carries the report row's facts in either order", async () => {
+test("a CAS merges a hand-entered and a report row only when both are the same lot", async () => {
   const isin = "INE000000001";
   for (const reverse of [false, true]) {
     const store = makeStore(SQL, null);
     await store.open();
     store.createAccount({ id: "cas-dup", label: "Demat", category: "demat" });
-    // A report row first, then the same ISIN entered by hand. The two rows are
-    // a duplicate the import has to resolve without dropping either record.
+    // A report row and the same lot entered by hand. Same purchase date and
+    // cost are the proof that these two records are one lot, not two.
     store.replaceHoldings("cas-dup", [{
       security_id: isin, label: "10.00% TEST BOND 31 DEC 2030", category: "bond",
       quantity: 100, cost_paise: 200000, value_paise: 1000000,
@@ -647,7 +647,7 @@ test("a CAS names a hand-entered row and carries the report row's facts in eithe
     }], "2026-11-05");
     store.upsertHolding("cas-dup", {
       security_id: isin, label: "10.00% MANUAL 31 DEC 2030", category: "bond",
-      quantity: 100, cost_paise: 100000, purchase_date: "2024-01-01",
+      quantity: 100, cost_paise: 200000, purchase_date: "2024-06-06",
       rating: "AA", frequency: "Annual",
     });
     const existing = store.listHoldings("cas-dup");
@@ -658,19 +658,64 @@ test("a CAS names a hand-entered row and carries the report row's facts in eithe
         valuePaise: 400000, couponPct: 9, maturity: "2030-12-31" }],
       asOf: "2026-08-31",
     });
+    assert.equal(plan.warnings.length, 0);
     store.replaceHoldings("cas-dup", plan.rows, "2026-08-31",
       { caller: "cas duplicate test" });
     const rows = store.listHoldings("cas-dup");
-    assert.equal(rows.length, 1, "the duplicate resolves to one live position");
+    assert.equal(rows.length, 1, "one lot resolves to one live position");
     const row = rows[0];
     assert.equal(row.source, "manual", "the row stays the person's");
     assert.equal(row.adopted_at, "2026-08-31", "the statement is its authority");
     assert.equal(row.quantity, 40, "the file's quantity");
     assert.equal(row.value_paise, 400000, "the file's value");
+    assert.equal(row.purchase_date, "2024-06-06", "the lot's purchase date survives");
     assert.equal(row.frequency, "Monthly Payout", "the report row's facts carry");
     assert.equal(row.rating, "A", "the report row's rating carries");
     assert.equal(row.cost_paise, 200000, "the report row's cost carries");
   }
+});
+
+test("a CAS keeps two different lots and names both purchase dates", async () => {
+  const isin = "INE000000001";
+  const store = makeStore(SQL, null);
+  await store.open();
+  store.createAccount({ id: "cas-lots", label: "Demat", category: "demat" });
+  store.replaceHoldings("cas-lots", [{
+    security_id: isin, label: "10.00% TEST BOND 31 DEC 2030", category: "bond",
+    quantity: 100, cost_paise: 200000, value_paise: 1000000,
+    purchase_date: "2024-06-06", source: "report", rating: "A",
+    frequency: "Monthly Payout", as_of: "2026-11-05",
+  }], "2026-11-05");
+  store.upsertHolding("cas-lots", {
+    security_id: isin, label: "10.00% MANUAL 31 DEC 2030", category: "bond",
+    quantity: 100, cost_paise: 100000, purchase_date: "2024-01-01",
+    rating: "AA", frequency: "Annual",
+  });
+  const existing = store.listHoldings("cas-lots");
+  const plan = casApplyRows({
+    existing,
+    holdings: [{ isin, label: "TEST BOND", kind: "bond", quantity: 40,
+      valuePaise: 400000, couponPct: 9, maturity: "2030-12-31" }],
+    asOf: "2026-08-31",
+  });
+  assert.equal(plan.keptLots, 1, "the report lot is kept");
+  assert.equal(plan.manualKept, 1, "the hand-entered lot is kept");
+  assert.equal(plan.warnings.length, 1);
+  assert.match(plan.warnings[0], /INE000000001/);
+  assert.match(plan.warnings[0], /2 live lots/);
+  assert.match(plan.warnings[0], /row was not applied/);
+  store.replaceHoldings("cas-lots", plan.rows, "2026-08-31",
+    { caller: "cas lot test" });
+  const rows = store.listHoldings("cas-lots");
+  assert.equal(rows.length, 2, "both lots survive the write");
+  const manual = rows.find((row) => row.source === "manual");
+  const report = rows.find((row) => row.source === "report");
+  assert.equal(manual.purchase_date, "2024-01-01");
+  assert.equal(report.purchase_date, "2024-06-06");
+  assert.equal(manual.cost_paise, 100000);
+  assert.equal(report.cost_paise, 200000);
+  assert.equal(rows.some((row) => row.quantity === 40), false,
+    "the statement's total is not put on one lot");
 });
 
 test("holdings replace as a snapshot, not append", async () => {

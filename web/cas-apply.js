@@ -408,6 +408,19 @@ function isinOf(row) {
   return String(row?.security_id || row?.isin || "").toUpperCase().replace(/\s+/g, "");
 }
 
+// Two stored rows are one lot only when both carry the same purchase date and
+// the same cost. A missing date or cost is not proof, so the write keeps both
+// rather than merge two records it cannot show are the same purchase.
+function sameLotIdentity(a, b) {
+  const day = (row) => String(row?.purchase_date || "").slice(0, 10);
+  const cost = (row) => row?.cost_paise;
+  const when = day(a);
+  if (!when || when !== day(b)) return false;
+  if (cost(a) === null || cost(a) === undefined
+    || cost(b) === null || cost(b) === undefined) return false;
+  return Number(cost(a)) === Number(cost(b));
+}
+
 function scaledPaise(value, ratio) {
   if (value === null || value === undefined || value === "") return value ?? null;
   const n = Number(value);
@@ -826,13 +839,16 @@ export function casSafety(parsed = {}, statedTotalPaise = parsed?.printedTotalPa
  * silently delete a holding. When the rows are preserved, `wouldDrop` names the
  * ones a complete replace would remove, so the caller can ask about exactly
  * those instead of a count. A row with a disposal record is history and always
- * survives, whatever the statement says.
+ * survives, whatever the statement says. Two live rows for one ISIN merge only
+ * when they carry the same purchase date and cost; otherwise both are kept with
+ * their own lot facts and the statement's row is not applied.
  * @param {{existing?: Array<object>, holdings?: Array<object>, asOf?: string,
  *   preserveAbsent?: boolean, keepAbsent?: Iterable<string>,
  *   saleIsins?: Iterable<string>}} input
  * @returns {{rows: Array<object>, absent: Array<object>, dropped: Array<object>,
- *   wouldDrop: Array<object>, manualKept: number, keptNewer: number,
- *   keptEvents: number, carried: number}}
+ *   wouldDrop: Array<object>, manualKept: number, keptLots: number,
+ *   keptNewer: number, keptEvents: number, carried: number,
+ *   warnings: Array<string>}}
  */
 export function casApplyRows({ existing = [], holdings = [], asOf = "",
   preserveAbsent = true, keepAbsent = [], saleIsins = [] } = {}) {
@@ -855,12 +871,18 @@ export function casApplyRows({ existing = [], holdings = [], asOf = "",
   // depend on the label.
   const factByIsin = new Map();
   const manualByIsin = new Map();
+  const liveByIsin = new Map();
   for (const old of existing || []) {
     const isin = String(old.security_id || old.isin || "").toUpperCase();
     if (!isin) continue;
     // A disposal is history. It must never shadow the live row for the same
     // ISIN, or a re-import would take the sold record's empty cost as the lot's.
     if (old.disposed_at) continue;
+    if ((Number(old.quantity) || 0) > 0) {
+      const lots = liveByIsin.get(isin) || [];
+      lots.push(old);
+      liveByIsin.set(isin, lots);
+    }
     if (old.source === "manual") {
       if (!manualByIsin.has(isin)) manualByIsin.set(isin, old);
       // The person's row is the fallback record only when no report row exists.
@@ -871,17 +893,57 @@ export function casApplyRows({ existing = [], holdings = [], asOf = "",
   }
   const priced = (row) => !!row && row.cost_paise !== null
     && row.cost_paise !== undefined;
+  const dateOf = (row) => String(row?.purchase_date || "").slice(0, 10);
   const rows = [];
   const stamped = new Set();
+  // One file row cannot be split across two lots. A collision is kept whole
+  // and named once; the parsed row for that ISIN is not applied.
+  const lotCollision = new Set();
+  const preservedLots = new Set();
+  let keptLots = 0;
   let carried = 0;
+  let manualKept = 0;
+  const warnings = [];
   for (const h of holdings || []) {
     const isin = String(h.isin || h.security_id || "").toUpperCase();
     if (isin) stamped.add(isin);
+    if (lotCollision.has(isin)) continue;
+    const liveRows = liveByIsin.get(isin) || [];
+    if (liveRows.length > 1) {
+      const manualLots = liveRows.filter((row) => row.source === "manual");
+      const reportLots = liveRows.filter((row) => row.source !== "manual");
+      const sameLot = liveRows.length === 2 && manualLots.length === 1
+        && reportLots.length === 1
+        && sameLotIdentity(manualLots[0], reportLots[0]);
+      if (!sameLot) {
+        // The statement prints one total for the ISIN. It cannot say how many
+        // units belong to each lot, and a merge would invent that split. Both
+        // rows survive with their own cost and purchase date; the warning names
+        // the ISIN so the person can resolve the duplicate.
+        lotCollision.add(isin);
+        for (const row of liveRows) {
+          if (preservedLots.has(row)) continue;
+          preservedLots.add(row);
+          rows.push({ ...row });
+          if (row.source !== "manual") keptLots += 1;
+        }
+        manualKept += manualLots.length;
+        warnings.push(`${isin}: the statement names ${Number(h.quantity) || 0} units, `
+          + `but this account holds the security in ${liveRows.length} live lots that `
+          + "cannot be shown to be the same lot. The lots are kept and the statement's "
+          + "row was not applied.");
+        continue;
+      }
+    }
     const factRow = factByIsin.get(isin);
     const manualRow = manualByIsin.get(isin);
     // A report row's cost is the broker's record; the hand-entered cost still
     // carries when the report does not print one.
     const old = priced(factRow) ? factRow : (priced(manualRow) ? manualRow : null);
+    // Prefer the date on the lot that carries the cost, then a live lot, then
+    // the other record. A zero-unit history row must not date a live position.
+    const datedLot = [old, ...liveRows, factRow, manualRow]
+      .find((row) => dateOf(row));
     const qty = Number(h.quantity) || 0;
     const oldQty = old ? Number(old.quantity) || 0 : 0;
     // A sale changes the units, not the price per unit, so a debit the statement
@@ -911,7 +973,10 @@ export function casApplyRows({ existing = [], holdings = [], asOf = "",
       cost_paise: h.costPaise ?? carriedCost ?? null,
       value_paise: h.valuePaise,
       value_source: "CAS",
-      purchase_date: carriedCost && old ? old.purchase_date || "" : "",
+      // A purchase date is a lot fact, not part of the cost. It survives even
+      // when no cost is known, or a statement would erase a date it never
+      // contradicted.
+      purchase_date: dateOf(datedLot),
       // The statement prints the coupon and maturity as columns. Store them as
       // facts with the statement's date; where it is silent, keep the older
       // broker term rather than dropping it.
@@ -947,7 +1012,6 @@ export function casApplyRows({ existing = [], holdings = [], asOf = "",
   const absent = [];
   const dropped = [];
   const wouldDrop = [];
-  let manualKept = 0;
   let keptNewer = 0;
   let keptEvents = 0;
   for (const old of existing || []) {
@@ -991,8 +1055,8 @@ export function casApplyRows({ existing = [], holdings = [], asOf = "",
         reason: "not in the complete statement", value_paise: worthPaise(old) });
     }
   }
-  return { rows, absent, dropped, wouldDrop, manualKept, keptNewer, keptEvents,
-    carried };
+  return { rows, absent, dropped, wouldDrop, manualKept, keptLots, keptNewer,
+    keptEvents, carried, warnings };
 }
 
 /**
@@ -1017,9 +1081,9 @@ export function casReplacePlan({ parsed = {}, existing = [], holdings = [], even
   const verdict = safety || casSafety(parsed);
   if (verdict.blocked) {
     return { ok: false, blocked: true, safety: verdict, rows: existing, absent: [],
-      dropped: [], wouldDrop: [], wouldDropPaise: 0, manualKept: 0, keptNewer: 0,
-      keptEvents: 0, carried: 0, preserveAbsent: true, events: [], sold: [],
-      conflicts: [], warnings: [] };
+      dropped: [], wouldDrop: [], wouldDropPaise: 0, manualKept: 0, keptLots: 0,
+      keptNewer: 0, keptEvents: 0, carried: 0, preserveAbsent: true, events: [],
+      sold: [], conflicts: [], warnings: [] };
   }
   const movements = events === null ? (parsed?.transactions || []) : (events || []);
   // Only this target's movements can pin a row it does not name. A sale that
@@ -1079,7 +1143,8 @@ export function casReplacePlan({ parsed = {}, existing = [], holdings = [], even
   }
   if (!movements.length) {
     return { ok: true, blocked: false, safety: verdict, preserveAbsent, ...applied,
-      wouldDrop, wouldDropPaise, events: [], sold: [], conflicts: [], warnings: [] };
+      wouldDrop, wouldDropPaise, events: [], sold: [], conflicts: [],
+      warnings: applied.warnings || [] };
   }
   const result = applyCasEvents(baseRows, movements, { asOf, assetId, accounts, route,
     manualTarget, known: parsed?.holdings || [] });
@@ -1091,7 +1156,7 @@ export function casReplacePlan({ parsed = {}, existing = [], holdings = [], even
     sold: result.sold,
     skipped: result.skipped,
     conflicts: result.conflicts,
-    warnings: result.warnings,
+    warnings: [...(applied.warnings || []), ...(result.warnings || [])],
   };
 }
 

@@ -1748,7 +1748,7 @@ import { detectImportFile, groupBundles, groupResolvedPlans, accountMatches, pla
   IMPORT_REPORT_GUIDE,
   normalizeAccount, parseTradebook, parseTradebookMatrix,
   IMPORT_KINDS as INBOX_KINDS } from "./import-flow.js";
-import { applyHoldingsFile } from "./holdings-file.js";
+import { applyHoldingsFile, holdingsKeptDetail } from "./holdings-file.js";
 import { offersPasswordRetry, passwordFailure, PDF_PASSWORD_WRONG }
   from "./import-password.js";
 import { typeLabel, tail, sourceName, consequence, matchLine, createProposal,
@@ -3578,13 +3578,13 @@ async function importWorkbook(file) {
       const today = new Date().toISOString().slice(0, 10);
       const applied = await applyHoldingsFile({
         store, account: asset, rows: hp.rows, file: name, asOf: today,
-        defaultCategory: hcat === "bonds" ? "bond" : "equity", acceptAsk: false,
+        defaultCategory: hcat === "bonds" ? "bond" : "equity",
+        acceptAsk: false, acceptReportAsks: true,
       });
       const inserted = applied.rows.filter((row) => !row.disposed_at).length;
-      const keptManual = applied.asks.length;
       lines.push({ sheet_index: si, sheet: name, status: "holdings", asset: asset.label,
         rows: hp.rows.length, inserted, duplicates: 0,
-        detail: keptManual ? `${keptManual} hand-entered row${keptManual === 1 ? "" : "s"} kept` : "",
+        detail: holdingsKeptDetail(applied.asks),
         match: "snapshot" });
       reports.push(sheetReport(name, rows,
         { rows: hp.rows, header: hp.headerRow, mapping: [] },
@@ -13327,7 +13327,8 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
       incoming += holdings.length;
       removing += preview.wouldDrop.length;
       removingPaise += preview.wouldDropPaise;
-      staying += preview.absent.length - preview.wouldDrop.length + preview.manualKept;
+      staying += preview.absent.length - preview.wouldDrop.length
+        + preview.manualKept + (preview.keptLots || 0);
       for (const row of preview.wouldDrop) {
         wouldDrop.push({ ...row, account: asset?.label || "" });
       }

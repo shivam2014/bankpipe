@@ -563,18 +563,22 @@ export function makeStore(SQLlib, save) {
       list.push(row);
       manualByIsin.set(isin, list);
     }
-    for (const row of incoming) {
-      // A disposal is history, not a claim on the live row it names.
-      if (row.disposed_at) continue;
-      const isin = String(row.security_id || "").toUpperCase();
-      const candidates = isin ? manualByIsin.get(isin) : null;
-      if (!candidates?.length) continue;
-      const names = candidates.some((prior) =>
+    // A write may carry more than one row for an ISIN: a hand-entered row it
+    // continues, and a report lot kept beside it. The consent rule is that the
+    // hand-entered row must be named somewhere in the write, not that every
+    // row for its ISIN names it.
+    for (const [isin, candidates] of manualByIsin) {
+      const rowsForIsin = incoming.filter((row) => !row.disposed_at
+        && String(row.security_id || "").toUpperCase() === isin);
+      // A write that does not name the ISIN keeps the hand-entered row. Only a
+      // write that names the ISIN must also name the row it replaces.
+      if (!rowsForIsin.length) continue;
+      const named = rowsForIsin.some((row) => candidates.some((prior) =>
         (row.supersedes_id && Number(row.supersedes_id) === Number(prior.id))
         || (row.id && Number(row.id) === Number(prior.id))
         || (row.txn_key && prior.txn_key
-          && String(row.txn_key) === String(prior.txn_key)));
-      if (!names) {
+          && String(row.txn_key) === String(prior.txn_key))));
+      if (!named) {
         throw new Error(`A file row for ${isin} would replace a hand-entered `
           + `holding without consent (${caller}).`);
       }

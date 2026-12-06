@@ -381,6 +381,38 @@ test("a CAS that moves a hand-entered position keeps the row manual and adopts i
   assert.equal(row.adopted_at, "2026-08-31");
 });
 
+test("a complete CAS keeps two different lots instead of collapsing them", () => {
+  const manual = { security_id: ISIN_A, label: "MANUAL BOND", category: "bond",
+    quantity: 100, cost_paise: 100000, purchase_date: "2024-01-01",
+    source: "manual", as_of: "2026-07-31" };
+  const report = { ...existingBroker(), purchase_date: "2024-06-06",
+    cost_paise: 200000 };
+  const parsed = {
+    holdings: [casHolding()],
+    counts: { rows: 1, quarantined: 0 },
+    printedTotalPaise: 400000,
+  };
+  const plan = casReplacePlan({ parsed, existing: [manual, report],
+    holdings: parsed.holdings, asOf: "2026-08-31", confirmed: true });
+  const live = plan.rows.filter((row) => !row.disposed_at);
+  assert.equal(live.length, 2);
+  assert.deepEqual(live.map((row) => row.purchase_date).sort(),
+    ["2024-01-01", "2024-06-06"]);
+  assert.equal(plan.keptLots, 1);
+  assert.equal(plan.warnings.length, 1);
+  assert.match(plan.warnings[0], /2 live lots/);
+});
+
+test("a CAS with no cost keeps the purchase date on the row it continues", () => {
+  const report = { ...existingBroker(), cost_paise: null,
+    purchase_date: "2024-06-06" };
+  const plan = casApplyRows({ existing: [report],
+    holdings: [casHolding({ quantity: 40 })], asOf: "2026-08-31" });
+  const row = plan.rows.find((entry) => !entry.disposed_at);
+  assert.equal(row.cost_paise, null);
+  assert.equal(row.purchase_date, "2024-06-06");
+});
+
 test("an identity-only target contributes no rows to the import", () => {
   const holdingB = { isin: ISIN_B, label: "B BOND", kind: "bond", quantity: 40,
     valuePaise: 400000, account: "1200000000000002" };
