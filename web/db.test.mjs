@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { makeStore, showDeleteAll, verifySealedDb } from "./db.js";
 import { sealBytes } from "./dbatrest.js";
 import { applyCasEvents, casApplyRows, casEventKey } from "./cas-apply.js";
+import { mergeRowsFromPlan, planMerge } from "./import-flow.js";
 import { bondHoldingPatch } from "./bond-holding.js";
 import { bondAnalytics, bondMaturity } from "./bonds.js";
 
@@ -448,6 +449,50 @@ test("a replaced manual lot keeps its manual source", async () => {
   assert.equal(live.quantity, 60);
   assert.equal(live.source, "manual");
   assert.equal(rows.filter((row) => row.disposed_at).length, 1);
+});
+
+test("a broker plan updates a hand-entered lot only when the ask is accepted", async () => {
+  const store = makeStore(SQL, null);
+  await store.open();
+  store.createAccount({ id: "bonds-file", label: "Bonds", category: "bonds" });
+  store.upsertHolding("bonds-file", { security_id: "INE000000001",
+    label: "9.00% TEST BOND 31 Dec 2026", category: "bond", quantity: 8,
+    cost_paise: 150000, value_paise: 700000, purchase_date: "2024-01-01",
+    as_of: "2026-01-01" });
+  const [manual] = store.listHoldings("bonds-file");
+  assert.equal(manual.source, "manual");
+  const plan = planMerge({
+    incoming: { kind: "motilal", label: "Motilal", asOf: "2026-11-12",
+      categories: ["bond"],
+      rows: [{ isin: "INE000000001", label: "9.00% TEST BOND 31 Dec 2026",
+        category: "bond", quantity: 10, valuePaise: 1200000, costPaise: 200000,
+        purchaseDate: "2024-06-06" }] },
+    existing: { identity: { source: "", asOf: "" }, snapshot: { source: "", asOf: "" },
+      flow: { source: "", asOf: "" }, cost: { source: "", asOf: "", manual: false },
+      manualAsOf: "", holdings: [manual] },
+    today: "2026-11-14",
+  });
+  assert.equal(plan.summary.ask, 1);
+  const source = { family: "motilal", label: "Motilal", asOf: "2026-11-12" };
+  store.replaceHoldings("bonds-file",
+    mergeRowsFromPlan([manual], plan, source, false), "2026-11-12");
+  let rows = store.listHoldings("bonds-file");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].quantity, 8);
+  assert.equal(rows[0].cost_paise, 150000);
+  assert.equal(rows[0].source, "manual");
+  assert.equal(rows[0].adopted_at, "");
+
+  const accepted = mergeRowsFromPlan(rows, plan, source, true);
+  const replaced = store.replaceHoldings("bonds-file", accepted, "2026-11-12");
+  assert.equal(replaced.manualSuperseded, 1);
+  rows = store.listHoldings("bonds-file");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].quantity, 10);
+  assert.equal(rows[0].cost_paise, 200000);
+  assert.equal(rows[0].value_paise, 1200000);
+  assert.equal(rows[0].source, "manual");
+  assert.equal(rows[0].adopted_at, "2026-11-12");
 });
 
 test("a CAS plan carries a manual holding's source through replaceHoldings", async () => {

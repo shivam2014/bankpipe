@@ -8486,8 +8486,8 @@ function bpImportAskReason(decisions) {
     (decision.flags || []).includes("sold-conflict")
     || (decision.changes || []).some((change) => change.group === "disposal"));
   return sold
-    ? "Same date, a cost you entered by hand, or a recorded sale."
-    : "Same date, or a cost you entered by hand.";
+    ? "Same date, a cost or holding you entered by hand, or a recorded sale."
+    : "Same date, or a cost or holding you entered by hand.";
 }
 
 function bpImportReceiptRole(receipt) {

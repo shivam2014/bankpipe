@@ -1521,6 +1521,7 @@ function normalizeHolding(row) {
     facePaise: asMoney(row.facePaise ?? row.face_paise),
     purchaseDate: parseDate(row.purchaseDate ?? row.purchase_date ?? ""),
     asOf: parseDate(row.asOf ?? row.as_of ?? ""),
+    adoptedAt: parseDate(row.adoptedAt ?? row.adopted_at ?? ""),
     source: String(row.source || ""),
     valueSource: String(row.valueSource ?? row.value_source ?? ""),
     couponPct: asNumber(row.couponPct || row.coupon_pct),
@@ -2247,15 +2248,17 @@ export function planMerge({ incoming, existing = {}, today = isoToday() } = {}) 
   }
   if (sameDate) warnings.push("Same date as the data on file. Review each difference first.");
 
-  // The cost group: broker terms belong to the latest broker report. Manual
-  // cost is never overwritten silently.
+  // The cost group: broker terms belong to the latest broker report. A cost
+  // entered by hand is never overwritten silently until a person accepts a file
+  // as that row's authority; after adoption the normal dated rule applies.
   const costExisting = existing.cost || {};
   const costDate = costExisting.asOf || (costExisting.manual ? existing.manualAsOf || "" : "");
   const incomingCarriesCost = inRows.some((row) => row.costPaise !== null
     || row.purchaseDate || row.couponPct !== null || row.maturity || row.frequency
     || row.facePaise !== null);
   const costIsCas = incoming?.kind === "cas";
-  const manualExisting = costExisting.manual || oldRows.some((row) => row.source === "manual");
+  const manualExisting = costExisting.manual
+    || oldRows.some((row) => row.source === "manual" && !row.disposed_at && !row.adoptedAt);
   let costMode = "keep";
   if (incomingCarriesCost && !identityOnly && !unsafeDate) {
     if (incoming?.manual?.asOf) {
@@ -2712,6 +2715,18 @@ export function planMerge({ incoming, existing = {}, today = isoToday() } = {}) 
       }
       costCarried += 1;
     }
+    // A holding entered by hand is the person's record until they accept a file
+    // as its authority. The first file that would replace a fact it holds asks,
+    // and accepting is what adopts the row. Filling an empty field is not a
+    // replacement; a file that never names the row never reaches this loop.
+    if (old.source === "manual" && !old.adoptedAt) {
+      const overwrites = changes.filter((change) => change.from !== null
+        && change.from !== undefined && change.from !== "");
+      if (overwrites.length) {
+        for (const change of overwrites) change.requiresConfirm = true;
+        next.adoptedAt = incomingState.date || "";
+      }
+    }
     const needsConfirm = changes.some((change) => change.requiresConfirm);
     if (needsConfirm) {
       ask += 1;
@@ -2842,6 +2857,7 @@ function importHoldingRow(next, source = {}, manual) {
     // A buy from a flow source is not a snapshot: it has no custody date to
     // claim. The row keeps the account's custody date when it already has one.
     as_of: next.noSnapshotDate ? "" : (next.asOf || source.asOf || ""),
+    adopted_at: next.adoptedAt || next.adopted_at || "",
     no_snapshot_date: next.noSnapshotDate ? 1 : undefined,
     rating_at_purchase: next.rating_at_purchase || "",
   };
@@ -2914,21 +2930,39 @@ export function mergeRowsFromPlan(holdings, plan, source = {}, acceptAsk = false
       ? marker : null;
   };
   for (const holding of holdings || []) {
-    if (holding.source === "manual") continue;
+    const priorManual = holding.source === "manual" ? holding : null;
+    // A flow names a bond, not the custody position. It keeps its own rule and
+    // never rewrites a row the person entered by hand.
+    if (plan?.flow && priorManual) continue;
     if (holding.disposed_at) {
       const recovery = recoveryOf(holding);
+      // A disposal the file does not price is history the store keeps; writing
+      // it back would only churn the row. A recovery is new data and is written.
+      if (priorManual && !recovery) continue;
       push(recovery ? { ...holding, disposed_cost_paise: recovery.costPaise } : holding);
       continue;
     }
     const decision = decisionFor(holding);
     if (!decision || decision.action === "keep" || decision.action === "skip"
       || decision.action === "manual") {
-      push(holding);
+      // The store preserves a manual row that this plan does not write; a report
+      // row is the snapshot and is always carried forward.
+      if (!priorManual) push(holding);
       continue;
     }
-    if (decision.action === "ask" && !acceptAsk) { push(holding); continue; }
+    if (decision.action === "ask" && !acceptAsk) {
+      if (!priorManual) push(holding);
+      continue;
+    }
     const nextRow = importHoldingRow(decision.next, source,
       manual.get(upper(holding.security_id || "")));
+    if (priorManual) {
+      // The file now supplies the facts, but the row started in the person's
+      // hands. The source says so for good; the adoption date says the file is
+      // allowed to keep them current.
+      nextRow.source = "manual";
+      if (priorManual.id) nextRow.supersedes_id = priorManual.id;
+    }
     // A cost, term or buy fill does not restate the position, so the row keeps
     // the date of the snapshot it already belonged to. Only a custody change
     // stamps a new snapshot date.
@@ -3111,6 +3145,9 @@ export function planNetChange(before = [], after = []) {
   }
   for (const [key, row] of old) {
     if (seen.has(key)) continue;
+    // A hand-entered row the plan does not write is preserved by the store, so
+    // it is not a removal from the account.
+    if (row.source === "manual") continue;
     const bond = bondRowKey(row);
     if (bond && seenBond.has(bond)) continue;
     net.removed += 1;

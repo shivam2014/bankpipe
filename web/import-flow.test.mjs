@@ -6,7 +6,7 @@ import { detectImportFile, snapshotAsOf, compareAsOf, parseTradebook,
   accountFieldState, normalizeAccount, mergeRowsFromPlan, planStateAfter,
   planImportChains, movementGate, statementAccounts, movementAccountGap,
   importWarningDigest, dedupeImportFiles, duplicateFileLabel, brokerDematAccounts,
-  importNoWorkCopy, nextAccountMeta, importAccountSummary,
+  importNoWorkCopy, nextAccountMeta, importAccountSummary, planNetChange,
   applyBrokerStatement } from "./import-flow.js";
 import { casReplacePlan } from "./cas-apply.js";
 import { casRoute } from "./cas.js";
@@ -1318,6 +1318,119 @@ test("two hand-entered lots with one ISIN are left alone, never collapsed", () =
   const rows = mergeRowsFromPlan([first, second], plan,
     { family: "motilal", label: "Motilal", asOf: "2026-11-12" }, true);
   assert.equal(rows.length, 0, "neither lot is written by this file");
+});
+
+test("a broker file asks before it overwrites a hand-entered holding", () => {
+  const manual = holding({ source: "manual", quantity: 8, cost_paise: 150000,
+    value_paise: 700000, purchase_date: "2024-01-01", as_of: "2026-01-01" });
+  const plan = planMerge({
+    incoming: incoming({ rows: [{ isin: isin(1),
+      label: "9.00% TEST BOND 31 Dec 2026", category: "bond", quantity: 10,
+      valuePaise: 1200000, costPaise: 200000, purchaseDate: "2024-06-06" }] }),
+    existing: existingAccount({ holdings: [manual] }),
+    today: "2026-11-14",
+  });
+  assert.equal(plan.summary.ask, 1);
+  const decision = plan.decisions.find((item) => item.action === "ask");
+  for (const field of ["quantity", "value", "cost"]) {
+    const change = decision.changes.find((item) => item.field === field);
+    assert.equal(change.requiresConfirm, true, `${field} needs confirmation`);
+  }
+  assert.equal(decision.next.adoptedAt, "2026-11-12");
+  const source = { family: "motilal", label: "Motilal", asOf: "2026-11-12" };
+  assert.equal(mergeRowsFromPlan([manual], plan, source, false).length, 0,
+    "declined: the store keeps the hand-entered row");
+  const written = mergeRowsFromPlan([manual], plan, source, true);
+  assert.equal(written.length, 1);
+  assert.equal(written[0].quantity, 10);
+  assert.equal(written[0].value_paise, 1200000);
+  assert.equal(written[0].cost_paise, 200000);
+  assert.equal(written[0].source, "manual");
+  assert.equal(written[0].adopted_at, "2026-11-12");
+});
+
+test("a file that does not name a hand-entered row never touches it", () => {
+  const manual = holding({ source: "manual", quantity: 8, cost_paise: 150000,
+    as_of: "2026-01-01" });
+  const plan = planMerge({
+    incoming: incoming({ rows: [{ isin: isin(2), label: "8.00% OTHER BOND",
+      category: "bond", quantity: 5, valuePaise: 500000, costPaise: 0,
+      purchaseDate: "2024-02-02" }] }),
+    existing: existingAccount({ holdings: [manual] }),
+    today: "2026-11-14",
+  });
+  assert.equal(plan.absent[0].action, "manual");
+  assert.equal(plan.absent[0].isin, isin(1));
+  const written = mergeRowsFromPlan([manual], plan,
+    { family: "motilal", label: "Motilal", asOf: "2026-11-12" }, false);
+  assert.deepEqual(written.map((row) => row.security_id), [isin(2)]);
+  assert.equal(planNetChange([manual], written).removed, 0,
+    "the store preserves the manual row, so it is not a removal");
+});
+
+test("a hand-entered cost conflict asks once, then acceptance writes it", () => {
+  const manual = holding({ source: "manual", quantity: 10, cost_paise: 150000,
+    purchase_date: "2024-01-01", as_of: "2026-01-01" });
+  const plan = planMerge({
+    incoming: incoming({ rows: [{ isin: isin(1),
+      label: "9.00% TEST BOND 31 Dec 2026", category: "bond", quantity: 10,
+      valuePaise: null, costPaise: 200000, purchaseDate: "2024-06-06" }] }),
+    existing: existingAccount({ holdings: [manual] }),
+    today: "2026-11-14",
+  });
+  assert.equal(plan.summary.ask, 1);
+  const decision = plan.decisions[0];
+  assert.equal(decision.next.costPaise, 200000);
+  assert.equal(decision.next.purchaseDate, "2024-06-06");
+  const source = { family: "motilal", label: "Motilal", asOf: "2026-11-12" };
+  assert.equal(mergeRowsFromPlan([manual], plan, source, false).length, 0);
+  const written = mergeRowsFromPlan([manual], plan, source, true);
+  assert.equal(written[0].cost_paise, 200000);
+  assert.equal(written[0].purchase_date, "2024-06-06");
+  assert.equal(written[0].source, "manual");
+  assert.equal(written[0].adopted_at, "2026-11-12");
+});
+
+test("a newer file updates an adopted hand-entered row without asking again", () => {
+  const manual = holding({ source: "manual", quantity: 10, cost_paise: 200000,
+    value_paise: 1200000, purchase_date: "2024-06-06", as_of: "2026-11-12",
+    adopted_at: "2026-11-12" });
+  const plan = planMerge({
+    incoming: incoming({ asOf: "2026-11-20", rows: [{ isin: isin(1),
+      label: "9.00% TEST BOND 31 Dec 2026", category: "bond", quantity: 12,
+      valuePaise: 1400000, costPaise: null, purchaseDate: "2024-06-06" }] }),
+    existing: existingAccount({
+      snapshot: { source: "motilal", asOf: "2026-11-12" },
+      holdings: [manual],
+    }),
+    today: "2026-11-21",
+  });
+  assert.equal(plan.summary.ask, 0);
+  const written = mergeRowsFromPlan([manual], plan,
+    { family: "motilal", label: "Motilal", asOf: "2026-11-20" }, false);
+  assert.equal(written.length, 1);
+  assert.equal(written[0].quantity, 12);
+  assert.equal(written[0].value_paise, 1400000);
+  assert.equal(written[0].source, "manual");
+  assert.equal(written[0].adopted_at, "2026-11-12");
+});
+
+test("filling an empty value does not adopt a hand-entered row", () => {
+  const manual = holding({ source: "manual", quantity: 10, cost_paise: 150000,
+    value_paise: null, purchase_date: "2024-01-01", as_of: "2026-01-01" });
+  const plan = planMerge({
+    incoming: incoming({ rows: [{ isin: isin(1),
+      label: "9.00% TEST BOND 31 Dec 2026", category: "bond", quantity: 10,
+      valuePaise: 1200000, costPaise: 150000, purchaseDate: "2024-01-01" }] }),
+    existing: existingAccount({ holdings: [manual] }),
+    today: "2026-11-14",
+  });
+  assert.equal(plan.summary.ask, 0);
+  const written = mergeRowsFromPlan([manual], plan,
+    { family: "motilal", label: "Motilal", asOf: "2026-11-12" }, false);
+  assert.equal(written[0].value_paise, 1200000);
+  assert.equal(written[0].source, "manual");
+  assert.equal(written[0].adopted_at, "");
 });
 
 test("a broker-only account is created from a file with no CAS identity", () => {

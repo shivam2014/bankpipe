@@ -175,7 +175,10 @@ function migrate(conn) {
     // empty: they keep reading the label exactly as before.
     ["coupon_pct", "REAL"], ["coupon_source", "TEXT"], ["coupon_as_of", "TEXT"],
     ["maturity", "TEXT"], ["maturity_source", "TEXT"], ["maturity_as_of", "TEXT"],
-    ["face_source", "TEXT"], ["face_as_of", "TEXT"]]) {
+    ["face_source", "TEXT"], ["face_as_of", "TEXT"],
+    // A row a person entered by hand stays manual after a file updates it. The
+    // day the person first accepted a file as its authority is the adoption.
+    ["adopted_at", "TEXT"]]) {
     if (!hhave.has(name)) conn.run(`ALTER TABLE holding ADD COLUMN ${name} ${type}`);
   }
   // The workbook put the credit rating in category. Move it to rating once;
@@ -576,8 +579,11 @@ export function makeStore(SQLlib, save) {
       return { ...row, [key]: prior[key], [sourceKey]: prior[sourceKey] || "",
         [asOfKey]: prior[asOfKey] || "" };
     };
-    const superseded = manual.filter((m) => m.security_id
-      && reportIsins.has(String(m.security_id).toUpperCase()));
+    const supersededIds = new Set((rows || [])
+      .map((row) => Number(row.supersedes_id))
+      .filter(Boolean));
+    const superseded = manual.filter((m) => supersededIds.has(Number(m.id))
+      || (m.security_id && reportIsins.has(String(m.security_id).toUpperCase())));
     for (const m of superseded) conn.run("DELETE FROM holding WHERE id=?", [m.id]);
     conn.run("DELETE FROM holding WHERE asset_id=? AND (source IS NULL OR source<>'manual')",
       [assetId]);
@@ -613,8 +619,8 @@ export function makeStore(SQLlib, save) {
         + "disposed_type,disposed_source,disposed_reason,disposed_cost_paise,"
         + "coupon_pct,coupon_source,coupon_as_of,maturity,maturity_source,maturity_as_of,"
         + "face_source,face_as_of,"
-        + "source_row,as_of,txn_key,source) VALUES("
-        + Array(43).fill("?").join(",") + ")",
+        + "source_row,as_of,adopted_at,txn_key,source) VALUES("
+        + Array(44).fill("?").join(",") + ")",
         [assetId, r.security_id || "", r.label || "", r.issuer || "", r.category || "",
          r.rating || "", r.frequency || "",
          r.yield_bps === undefined ? null : r.yield_bps,
@@ -642,6 +648,7 @@ export function makeStore(SQLlib, save) {
          r.source_row || 0,
          // A flow row never borrows the report's date as a custody date.
          r.no_snapshot_date ? "" : (r.as_of || asOf || ""),
+         r.adopted_at || r.adoptedAt || "",
          key, r.source || "report"]);
       inserted++;
     }
@@ -851,7 +858,7 @@ export function makeStore(SQLlib, save) {
     + " coupon_pct, coupon_source, coupon_as_of,"
     + " maturity, maturity_source, maturity_as_of,"
     + " face_source, face_as_of,"
-    + " source_row, source FROM holding WHERE asset_id=? ORDER BY label", [assetId]);
+    + " source_row, adopted_at, source FROM holding WHERE asset_id=? ORDER BY label", [assetId]);
   // The columns a holding write may set, in insert order. An update writes only
   // the ones the caller names: a column absent from the object keeps its stored
   // value, so an edit form with no control for a field cannot wipe it. A caller
@@ -864,7 +871,7 @@ export function makeStore(SQLlib, save) {
     "returned_record_date", "returned_source",
     "coupon_pct", "coupon_source", "coupon_as_of",
     "maturity", "maturity_source", "maturity_as_of",
-    "face_source", "face_as_of"];
+    "face_source", "face_as_of", "adopted_at"];
   const HOLDING_NUMBERS = new Set(["yield_bps", "payout_paise", "quantity",
     "cost_paise", "value_paise", "face_paise", "future_interest_paise",
     "future_principal_paise", "returned_paise", "coupon_pct"]);
