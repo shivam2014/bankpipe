@@ -166,12 +166,15 @@ test("the snapshot date follows the newest statement, not the last changed row",
 
 // A, B, C with one demat and controlled dates. The real statements only fixed
 // the column shapes; these dates are the case's own.
+// DigiFinn is a flow source: its first row is the buy the case dates, the
+// second is a lot already inside the position the case starts from.
 const dfBundle = (asOf, units) => ({
   family: "digifinn", asOf, accountKey: "TEST1", broker: "DigiFinn",
   label: "DigiFinn portfolio",
   rows: [1, 2].map((n) => ({ isin: isin(n), label: `TEST BOND ${n}`,
     category: "bond", quantity: n === 1 ? units : 20,
-    valuePaise: null, costPaise: 50000 * n, purchaseDate: "2024-06-06" })),
+    valuePaise: null, costPaise: 50000 * n,
+    purchaseDate: n === 1 ? asOf : "2024-06-06" })),
 });
 const casAt = (asOf, firstQty) => ({
   family: "cas", asOf, accountKey: BO, label: "CDSL CAS",
@@ -197,15 +200,66 @@ test("A: a CAS after a DigiFinn buy takes the position and keeps the cost", asyn
   assert.equal(row.value_paise, 100000, "the CAS supplies the value");
 });
 
-test("B: a buys-only report adds the delta, not the position",
-  { todo: "a DigiFinn transaction is merged as a snapshot today" }, async () => {
-    const store = await emptyStore();
-    await writeCas(store, casAt("2026-10-31", 10));
-    // Three units bought on 4 November: a flow, not a holding of three.
-    await writeBroker(store, dfBundle("2026-11-04", 3));
-    const row = (await listHoldings("d1")).find((item) => item.security_id === isin(1));
-    assert.equal(row.quantity, 13, "10 held on 31 October plus 3 bought after");
-  });
+test("B: a buys-only report adds the delta, not the position", async () => {
+  const store = await emptyStore();
+  await writeCas(store, casAt("2026-10-31", 10));
+  // Three units bought on 4 November: a flow, not a holding of three.
+  await writeBroker(store, dfBundle("2026-11-04", 3));
+  const row = (await listHoldings("d1")).find((item) => item.security_id === isin(1));
+  assert.equal(row.quantity, 13, "10 held on 31 October plus 3 bought after");
+});
+
+test("a DigiFinn portfolio alone is a provisional buy-only base", async () => {
+  const store = await emptyStore();
+  await writeBroker(store, dfBundle("2026-11-04", 3));
+  const account = (await listAccounts()).find((item) => item.id === "d1");
+  const meta = JSON.parse(account.meta || "{}");
+  assert.equal(meta.holdings_as_of, undefined, "a flow report does not date a position");
+  assert.equal(meta.holdings_source, undefined, "a flow report is not a custody source");
+  assert.equal(meta.holdings_provisional, "1", "the base is marked as a buy-only estimate");
+  const row = (await listHoldings("d1")).find((item) => item.security_id === isin(1));
+  assert.equal(row.quantity, 3);
+  assert.equal(row.as_of, "", "the buy row carries no custody date");
+  // A later buy updates the provisional row. It still has no custody date.
+  await writeBroker(store, dfBundle("2026-11-10", 2));
+  const later = (await listHoldings("d1")).find((item) => item.security_id === isin(1));
+  assert.equal(later.quantity, 5);
+  assert.equal(later.as_of, "", "a later buy does not stamp the estimate as custody");
+});
+
+test("a custody statement replaces a provisional base whatever its date", async () => {
+  const store = await emptyStore();
+  await writeBroker(store, dfBundle("2026-11-04", 3));
+  // Older than the buy it is replacing: an estimate is not proof.
+  await writeCas(store, casAt("2026-10-31", 8));
+  const account = (await listAccounts()).find((item) => item.id === "d1");
+  const meta = JSON.parse(account.meta || "{}");
+  assert.equal(meta.holdings_source, "cas");
+  assert.equal(meta.holdings_as_of, "2026-10-31");
+  assert.equal(meta.holdings_provisional, undefined);
+  assert.equal(meta.flow_as_of, "2026-10-31",
+    "the flow watermark moves back to the custody date");
+  const row = (await listHoldings("d1")).find((item) => item.security_id === isin(1));
+  assert.equal(row.quantity, 8, "the depository statement owns the position");
+  // The buy dated after the statement is a flow on top of it, not a buy the
+  // statement already counted.
+  await writeBroker(store, dfBundle("2026-11-04", 3));
+  const after = (await listHoldings("d1")).find((item) => item.security_id === isin(1));
+  assert.equal(after.quantity, 11, "8 held on 31 October plus the 4 November buy");
+});
+
+test("a correction made to a provisional row survives a repeat import", async () => {
+  const store = await emptyStore();
+  await writeBroker(store, dfBundle("2026-11-04", 3));
+  const rows = await listHoldings("d1");
+  const corrected = rows.map((row) => row.security_id === isin(1)
+    ? { ...row, quantity: 2 } : row);
+  await replaceHoldings("d1", corrected, "");
+  const again = await writeBroker(store, dfBundle("2026-11-04", 3));
+  assert.equal(again.wrote, false, "the same buy is not added twice");
+  const row = (await listHoldings("d1")).find((item) => item.security_id === isin(1));
+  assert.equal(row.quantity, 2, "the person's sell stays in the record");
+});
 
 test("C: dated gap trades are applied, and a bare snapshot is adopted", async () => {
   const base = {

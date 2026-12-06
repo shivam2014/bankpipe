@@ -411,8 +411,12 @@ export function parseTransactionReport(text, fileName = "") {
       error: `${tableWhere(where)}: ${unidentified} row${unidentified === 1 ? " has" : "s have"} `
         + "no readable ISIN or transaction type, so no trade could be identified." };
   }
-  return { kind: "transactions", fileName, rows: out, skipped, cancelled,
-    ambiguousDates, error: null };
+  return { kind: "transactions", fileName,
+    // The demat is printed in the preamble, above the table. It is the account
+    // the settled trades belong to, so the import can place the file without a
+    // second report naming it.
+    demat: dematFrom(rows, header.index),
+    rows: out, skipped, cancelled, ambiguousDates, error: null };
 }
 
 export function parseReportFile(text, fileName = "") {

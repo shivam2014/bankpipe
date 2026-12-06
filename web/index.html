@@ -7408,16 +7408,19 @@ function bpImportAccountRow(id) {
   return (bpImportInboxState().accountRows || []).find((row) => row.account.id === id) || null;
 }
 
-function bpImportPlanFor(bundle, accountRow, rows, identity) {
+function bpImportPlanFor(bundle, accountRow, rows, identity, trades = []) {
   const state = accountRow
     ? { ...accountFieldState(accountRow.account, accountRow.holdings), holdings: accountRow.holdings }
     : { identity: { source: "", asOf: "" }, snapshot: { source: "", asOf: "" },
+      flow: { source: "", asOf: "" },
       cost: { source: "", asOf: "", manual: false }, holdings: [] };
   return planMerge({
     incoming: {
       kind: bundle.family, label: bpImportBundleLabel(bundle), asOf: bundle.asOf || "",
+      portfolioAsOf: bundle.portfolioAsOf || "",
       identity, categories: [...new Set((rows || []).map((row) => row.category).filter(Boolean))],
       rows: rows || [],
+      trades: trades || [],
     },
     existing: state,
     today: new Date().toISOString().slice(0, 10),
@@ -7500,7 +7503,7 @@ function bpImportResolveBroker(bundle) {
   const identity = bundle.accountKey
     ? { kind: bundle.accountKind || "bo", value: bundle.accountKey } : null;
   bundle.plan = bpImportPlanFor(bundle, targetId ? bpImportAccountRow(targetId) : null,
-    bundle.rows, identity);
+    bundle.rows, identity, bundle.trades);
   const dateBlocked = ["invalid", "future"].includes(bundle.plan?.incomingDateState);
   bundle.ready = !!(bundle.plan && !dateBlocked
     && (bundle.plan.summary.ask === 0 || bundle.acceptAsk)
@@ -7873,10 +7876,12 @@ function bpImportBrokerContribution(bundle, attributed) {
     family: bundle.family,
     label: bpImportBundleLabel(bundle),
     asOf: bundle.asOf || "",
+    portfolioAsOf: bundle.portfolioAsOf || "",
     accountKey: bundle.accountKey || "",
     identity: bundle.accountKey
       ? { kind: bundle.accountKind || "bo", value: bundle.accountKey } : null,
     rows: bundle.rows || [],
+    trades: bundle.trades || [],
     attributed: !!attributed,
   };
 }
@@ -8150,7 +8155,7 @@ async function bpImportInboxPrepare(force = false) {
       kind: entry.kind, name: entry.name, asOf: entry.asOf,
       asOfSource: entry.asOfSource,
       accountKey: entry.accountKey, accountKind: entry.accountKind,
-      rows: entry.rows, trades: entry.parsed?.rows || [],
+      rows: entry.rows, trades: entry.trades || [],
       firstBuyByIsin: entry.firstBuyByIsin,
       termsByIsin: entry.termsByIsin, termsByLabel: entry.termsByLabel,
       parsed: entry.parsed, accounts: entry.casAccounts, file: entry.file,
@@ -8680,12 +8685,16 @@ function bpImportPlanHtml(plan) {
   const title = bpImportBundleLabel(bundle);
   const kicker = bundle.family === "cas"
     ? "Depository statement"
-    : bundle.base ? "Broker holdings report" : "Broker tradebook";
+    : bundle.family === "digifinn" ? "Flow and cost source"
+      : bundle.base ? "Broker holdings report" : "Broker tradebook";
   const where = bundle.family === "cas" ? bpImportCasAccountsHtml(bundle) : bpImportMatchHtml(bundle);
   // Only an unanswered account question belongs in the card's first read. A
   // chosen account stays behind More, where it can still be changed.
   const showWhere = plan.needsChoice || !bundle.targetId;
-  const countText = bpImportCategoryText(bundle.rows);
+  const buys = (bundle.trades || []).filter((trade) =>
+    Number(trade.quantity) > 0 || /buy|purchase/i.test(String(trade.type || ""))).length;
+  const countText = bpImportCategoryText(bundle.rows)
+    || (buys ? `${buys} dated buy${buys === 1 ? "" : "s"}` : "");
   // ICICI prints no snapshot date, so the date is the day the file was
   // downloaded. Say that rather than "as on", which would claim the file said it.
   const dayCopy = bundle.base?.asOfSource === "download"
@@ -9989,6 +9998,15 @@ async function bpImportInboxReadOne(entry) {
         entry.parsed = parsed;
         entry.kind = detected.kind;
         entry.broker = "digifinn";
+        // The preamble names the demat. The trades carry their own dates, so
+        // this file can attach to its account without a portfolio beside it.
+        entry.accountKey = parsed.demat || "";
+        entry.accountKind = parsed.demat ? "bo" : "";
+        entry.trades = parsed.rows.map((row) => ({
+          isin: row.isin, label: row.label, date: row.date, type: row.type,
+          quantity: row.quantity, pricePaise: row.price_paise,
+          costPaise: row.value_paise, category: "bond",
+        }));
         entry.firstBuyByIsin = {};
         for (const row of parsed.rows) {
           if (!/buy/i.test(row.type) || !row.date) continue;
@@ -10037,6 +10055,7 @@ async function bpImportInboxReadOne(entry) {
         entry.parsed = parsed;
         entry.kind = detected.kind;
         entry.broker = "zerodha";
+        entry.trades = parsed.rows;
         entry.firstBuyByIsin = parsed.firstBuyByIsin;
         entry.firstBuyBySymbol = parsed.firstBuyBySymbol;
       } else if (detected.kind === "icici-holdings") {
@@ -10089,6 +10108,7 @@ async function bpImportInboxReadOne(entry) {
         entry.parsed = parsed;
         entry.kind = detected.kind;
         entry.broker = "zerodha";
+        entry.trades = parsed.rows;
         entry.firstBuyByIsin = parsed.firstBuyByIsin;
         entry.firstBuyBySymbol = parsed.firstBuyBySymbol;
       } else {
@@ -10437,7 +10457,7 @@ async function bpImportApplyBroker(bundle, opts = {}) {
   // account would be created. The write check runs before any account exists,
   // so a file with nothing to write can never leave a new account behind.
   let plan = bpImportPlanFor(bundle, account ? { account, holdings } : null,
-    bundle.rows, identity);
+    bundle.rows, identity, bundle.trades);
   if (["invalid", "future"].includes(plan.incomingDateState)) {
     bpImportInboxStatus("The file's date needs checking before it can be imported.", "bad");
     return { ok: false };
@@ -10473,7 +10493,8 @@ async function bpImportApplyBroker(bundle, opts = {}) {
     account = (await store.listAccounts()).find((item) => item.id === targetId);
     if (!account) throw new Error("That account is no longer here.");
     holdings = await store.listHoldings(targetId);
-    plan = bpImportPlanFor(bundle, { account, holdings }, bundle.rows, identity);
+    plan = bpImportPlanFor(bundle, { account, holdings }, bundle.rows, identity,
+      bundle.trades);
     meta = metaOf(account);
     aliasMissing = !!bundle.accountKey && (
       bundle.family === "motilal" ? String(meta.ucid || "") !== bundle.accountKey
@@ -10489,12 +10510,23 @@ async function bpImportApplyBroker(bundle, opts = {}) {
     return { ok: false };
   }
   try { await store.snapshotDb("Before broker import"); } catch (e) {}
-  await store.replaceHoldings(targetId, rows, bundle.asOf || "");
+  // A DigiFinn row never borrows the report date as a custody date. A flow row
+  // carries no date, and the rows that already had one keep it.
+  const stampAsOf = bundle.family === "digifinn" ? "" : (bundle.asOf || "");
+  await store.replaceHoldings(targetId, rows, stampAsOf);
   await bpImportUpdateAccountMeta(targetId, bundle, plan, account);
+  // Say on the receipt that a DigiFinn-only position is an estimate. The
+  // account row and the portfolio page carry the same words.
+  const custody = meta.holdings_source && meta.holdings_source !== "digifinn";
+  const provisional = bundle.family === "digifinn" && !custody
+    && meta.identity_source !== "cas";
   return { ok: true, accountId: targetId, total: writes,
     added: net.added, updated: net.updated, history: net.history,
     soldCost: net.soldCost, filled: 0, accounts: 1,
     created: createdAccount ? 1 : 0,
+    facts: provisional
+      ? ["Buy-only estimate: a custody statement has not confirmed these holdings"]
+      : [],
     label: account.label || bpImportBrokerOnlyLabel(bundle) };
 }
 

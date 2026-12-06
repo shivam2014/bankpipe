@@ -54,7 +54,8 @@ export const IMPORT_KINDS = {
   "digifinn-investment": { label: "DigiFinn investment report", family: "digifinn",
     base: false, fallbackBase: true,
     broker: "digifinn", where: "DigiFinn → Reports & Documents → Investment Report" },
-  "digifinn-transactions": { label: "DigiFinn transactions report", family: "digifinn", base: false,
+  "digifinn-transactions": { label: "DigiFinn transactions report", family: "digifinn",
+    base: false, fallbackBase: true,
     broker: "digifinn", where: "DigiFinn → Reports & Documents → Transactions" },
   "digifinn-payouts": { label: "DigiFinn upcoming payouts", family: "digifinn", base: false,
     broker: "digifinn", where: "DigiFinn → Reports & Documents → Upcoming Payouts" },
@@ -74,7 +75,8 @@ const KIND_RANK = {
 const baseKind = (kind) => !!IMPORT_KINDS[kind]?.base;
 export const isBaseImportKind = baseKind;
 // A fallback base is enrichment while a holdings report is present and the
-// base only when none is. Its rows carry bond terms but no ISIN or units.
+// base only when none is. The investment report carries terms but no ISIN or
+// units; the transactions report carries dated buys but no holding rows.
 const fallbackBaseKind = (kind) => !!IMPORT_KINDS[kind]?.fallbackBase;
 export const isFallbackImportKind = fallbackBaseKind;
 
@@ -369,7 +371,7 @@ function parseTradebookRows(rows, source = {}) {
 
 const OPTIONAL_ADDS = {
   "digifinn-investment": "Adds coupon, maturity and yield",
-  "digifinn-transactions": "Adds buy and sell history; fills a first purchase date",
+  "digifinn-transactions": "Adds buys at their trade dates; fills a first purchase date",
   "digifinn-payouts": "Adds the next payout, frequency and part redemptions",
   "digifinn-cashflow": "Adds the full future payout and principal schedule",
   "zerodha-tradebook": "Fills first purchase dates; never changes quantity",
@@ -528,6 +530,16 @@ export function dedupeImportFiles(files = []) {
  * kind before merging, so dropping the same set in another order gives the same
  * plan.
  */
+// The bundle key compares the account, not its spelling. A demat printed with
+// spaces or dashes is the same demat; a client code is not a BO ID and stays
+// exactly as printed.
+function bundleAccountKey(family, file) {
+  const raw = String(file?.accountKey || "");
+  const kind = String(file?.accountKind || "");
+  const knownBo = kind === "bo" || (!kind && boId(raw).kind === "bo");
+  return `${family}:${knownBo ? (boId(raw).boId || raw) : raw}`;
+}
+
 export function groupBundles(files = []) {
   const list = dedupeImportFiles(files).filter((file) => IMPORT_KINDS[file?.kind]?.family
     && IMPORT_KINDS[file.kind].family !== "bank");
@@ -546,7 +558,7 @@ export function groupBundles(files = []) {
   };
   for (const file of [...bases].sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")))) {
     const family = IMPORT_KINDS[file.kind].family;
-    const key = `${family}:${file.accountKey || "unknown"}`;
+    const key = file.accountKey ? bundleAccountKey(family, file) : `${family}:unknown`;
     const bundle = ensure(key, { ...file, family });
     bundle.files.push(file);
     bundle.accountKey = bundle.accountKey || file.accountKey || "";
@@ -556,22 +568,43 @@ export function groupBundles(files = []) {
   for (const file of sortedOptional) {
     const family = IMPORT_KINDS[file.kind].family;
     const own = file.accountKey
-      ? bundles.get(`${family}:${file.accountKey}`) : null;
+      ? bundles.get(bundleAccountKey(family, file)) : null;
     const sameFamily = [...bundles.values()].filter((bundle) => bundle.family === family);
-    const target = own || (sameFamily.length === 1 ? sameFamily[0] : null);
+    // A file that names an account reaches that account and no other. A named
+    // file may still join the one report that names no account, because that
+    // report does not contradict it and the file supplies the identity. With
+    // two staged accounts and no key, there is no safe owner.
+    const unnamed = sameFamily.filter((bundle) => !bundle.accountKey);
+    const target = own
+      || (!file.accountKey && sameFamily.length === 1 ? sameFamily[0] : null)
+      || (file.accountKey && sameFamily.length === 1 && unnamed.length === 1
+        ? unnamed[0] : null);
     if (target) {
       target.files.push(file);
       target.optional.push(file);
+      if (!target.accountKey && file.accountKey) {
+        target.accountKey = file.accountKey;
+        target.accountKind = file.accountKind || "";
+      }
       continue;
     }
-    const key = `${family}:optional:${file.name || file.kind}`;
-    const bundle = ensure(key, { ...file, family, accountKey: "" });
+    const key = file.accountKey ? bundleAccountKey(family, file)
+      : `${family}:optional:${file.name || file.kind}`;
+    const bundle = ensure(key, { ...file, family,
+      accountKey: file.accountKey || "", accountKind: file.accountKind || "" });
     bundle.files.push(file);
     bundle.optional.push(file);
-    if (!fallbackBaseKind(file.kind)) {
-      bundle.warnings.push(sameFamily.length > 1
-        ? `This ${IMPORT_KINDS[file.kind].label.toLowerCase()} names no account and two accounts use ${IMPORT_KINDS[family]?.label || family} files. Add it to the right account.`
-        : `Add the ${IMPORT_KINDS[family]?.label || family} holdings report first.`);
+    if (!file.accountKey && sameFamily.length > 1) {
+      // Two staged accounts and no demat on the file: there is no safe owner.
+      // A fallback base must not turn this into a third account.
+      bundle.ambiguousAccount = true;
+      file.ambiguousAccount = true;
+      bundle.warnings.push(`This ${IMPORT_KINDS[file.kind].label.toLowerCase()} `
+        + `names no account and ${sameFamily.length} accounts use `
+        + `${IMPORT_KINDS[family]?.label || family} files. Add it to the right account.`);
+    } else if (!fallbackBaseKind(file.kind)) {
+      bundle.warnings.push(`Add the ${IMPORT_KINDS[family]?.label || family} `
+        + "holdings report first.");
     }
   }
   const out = [];
@@ -585,18 +618,42 @@ export function groupBundles(files = []) {
     // It is an enrichment when a holdings report is present and the base when
     // none is, so a person who brings only it still gets the bonds.
     if (!base) {
-      const fallback = optionals.find((file) => fallbackBaseKind(file.kind)
-        && (file.rows || []).length);
+      const fallbacks = optionals.filter((file) => fallbackBaseKind(file.kind)
+        && !file.ambiguousAccount
+        && ((file.rows || []).length || (file.trades || []).length));
+      // A file with holdings rows is the stronger base: the investment report
+      // pairs each bond by name, while a transactions report names its demat
+      // and carries dated buys but no holding rows.
+      fallbacks.sort((a, b) => (((b.rows || []).length > 0) - ((a.rows || []).length > 0))
+        || String(a.name || "").localeCompare(String(b.name || "")));
+      const fallback = fallbacks[0];
       if (fallback) {
         base = fallback;
         optionals = optionals.filter((file) => file !== fallback);
         bundle.warnings = bundle.warnings.filter((line) =>
           !/^Add the .* holdings report first\.$/.test(line));
-        bundle.warnings.push("This file has no ISIN or units. Its bonds import without "
-          + "them; a later holdings report pairs with each bond by name.");
+        bundle.warnings.push(fallback.kind === "digifinn-transactions"
+          ? "This report adds dated buys. It does not claim a holdings date."
+          : "This file has no ISIN or units. Its bonds import without "
+            + "them; a later holdings report pairs with each bond by name.");
       }
     }
     const rows = base ? enrichRows(base.rows || [], optionals) : [];
+    const tradeFiles = [base, ...optionals].filter((file) => (file?.trades || []).length);
+    const seenTrades = new Set();
+    bundle.trades = [];
+    for (const file of tradeFiles) {
+      for (const [index, trade] of (file.trades || []).entries()) {
+        // Two buys of one ISIN on one day are two trades. The row position is
+        // part of the key so only the same row supplied twice is folded.
+        const key = [file.name || "", index, upper(trade.isin),
+          String(trade.date || ""), norm(trade.type),
+          String(trade.quantity ?? ""), String(trade.costPaise ?? trade.valuePaise ?? "")].join("|");
+        if (seenTrades.has(key)) continue;
+        seenTrades.add(key);
+        bundle.trades.push({ ...trade, sourceName: file.name || "" });
+      }
+    }
     if (!base) bundle.warnings.push("No holdings report in this set, so there is nothing to import yet.");
     if (filesInBundle.filter((file) => baseKind(file.kind)).length > 1) {
       bundle.warnings.push("More than one holdings snapshot is in this set. The first file by name is used; remove the extra one if it is the wrong account.");
@@ -615,11 +672,16 @@ export function groupBundles(files = []) {
     bundle.optional = optionals;
     bundle.rows = rows;
     bundle.asOf = base?.asOf || "";
+    // Only a portfolio report's date is the end of a buy list. The investment
+    // report's date is when its terms were stated, not when the buys stopped.
+    bundle.portfolioAsOf = base?.kind === "digifinn-portfolio"
+      ? (base.asOf || "") : "";
     // A CAS can carry only movements: a bond bought and sold inside the period
     // never prints in a holdings table. The sale is still the import.
     const hasMovements = base?.kind === "cas" && (base?.parsed?.transactions || []).length > 0;
-    bundle.ready = !!(base && (rows.length || hasMovements));
+    bundle.ready = !!(base && (rows.length || hasMovements || bundle.trades.length));
     bundle.rowCount = rows.length;
+    bundle.tradeCount = bundle.trades.length;
     bundle.isinCount = new Set(rows.map(rowIsin).filter(Boolean)).size;
     bundle.accountKey = bundle.accountKey || base?.accountKey || "";
     bundle.accountKind = bundle.accountKind || base?.accountKind || "";
@@ -1119,8 +1181,20 @@ function storedIdentityValue(account, source, meta) {
 export function accountFieldState(account, holdings = []) {
   const meta = safeMeta(account);
   const rowDates = (holdings || []).map((row) => parseDate(row.as_of || "")).filter(Boolean).sort();
-  const snapshotAsOf = parseDate(meta.holdings_as_of || "") || rowDates[rowDates.length - 1] || "";
-  const snapshotSource = meta.holdings_source || (snapshotAsOf ? "report" : "");
+  const storedSnapshotAsOf = parseDate(meta.holdings_as_of || "") || rowDates[rowDates.length - 1] || "";
+  const storedSnapshotSource = meta.holdings_source || (storedSnapshotAsOf ? "report" : "");
+  // A DigiFinn-only account is a buy-only estimate, not a custody statement.
+  // Its row dates and the value dates a person edits in are not proof of what
+  // the demat held, so they cannot date a snapshot. A real report replaces the
+  // estimate whatever its date.
+  const storedSource = String(meta.holdings_source || "");
+  // A record written before this rule may still say DigiFinn held the account.
+  // It is the same buy-only estimate, so it is read the same way.
+  const provisional = storedSource === "digifinn"
+    || ((meta.holdings_provisional === "1" || meta.holdings_provisional === true)
+      && !storedSource);
+  const snapshotAsOf = provisional ? "" : storedSnapshotAsOf;
+  const snapshotSource = provisional ? "" : storedSnapshotSource;
   const identitySource = meta.identity_source || (snapshotSource === "cas" ? "cas" : "");
   const identityAsOf = parseDate(meta.identity_as_of || "")
     || (identitySource === "cas" ? snapshotAsOf : "");
@@ -1128,6 +1202,9 @@ export function accountFieldState(account, holdings = []) {
     identity: { source: identitySource, asOf: identityAsOf,
       value: storedIdentityValue(account, identitySource, meta) },
     snapshot: { source: snapshotSource, asOf: snapshotAsOf },
+    flow: { source: String(meta.flow_source || ""),
+      asOf: parseDate(meta.flow_as_of || "") },
+    provisional,
     cost: {
       source: meta.cost_source || meta.broker_source || "",
       asOf: parseDate(meta.cost_as_of || ""),
@@ -1188,12 +1265,18 @@ export function importAccountSummary(account, holdings = [],
   // only history has positions, just none of them current.
   let label = count > 0 ? "Holdings" : rows.length ? "No current holdings" : "No holdings yet";
   let kind = "";
-  if (brokerOnly) { label = "Broker-only"; kind = "warn"; }
+  // A buy-only estimate is a position the person can work in, but no custody
+  // statement has confirmed it. Say so before the broker-only wording.
+  if (state.provisional) { label = "Buy-only estimate"; kind = "warn"; }
+  else if (brokerOnly) { label = "Broker-only"; kind = "warn"; }
   else if (casAsOf) { label = "CAS verified"; kind = "good"; }
-  if (brokerAsOf && casAsOf && brokerAsOf > casAsOf) { label = "Newer broker data"; kind = "warn"; }
+  if (!state.provisional && brokerAsOf && casAsOf && brokerAsOf > casAsOf) {
+    label = "Newer broker data"; kind = "warn";
+  }
   const countText = [count > 0 ? `${count} holding${count === 1 ? "" : "s"}` : "",
     matured > 0 ? `${matured} matured` : ""].filter(Boolean).join(" · ");
-  return { label, kind, brokerOnly, brokerAsOf, casAsOf, count, matured, countText,
+  return { label, kind, brokerOnly, provisional: state.provisional,
+    brokerAsOf, casAsOf, count, matured, countText,
     dates: [casAsOf ? `CAS ${formatDate(casAsOf)}` : "",
       brokerAsOf ? `Broker ${formatDate(brokerAsOf)}` : ""].filter(Boolean).join(" · ") };
 }
@@ -1259,6 +1342,10 @@ export function importAccountGaps(account, holdings = [],
     .filter((position) => position.active).map((position) => position.row);
   if (!live.length) return { manual, gaps: [] };
   const gaps = [];
+  if (state.provisional) {
+    gaps.push({ kind: "custody",
+      text: "Buy-only estimate: no custody statement has confirmed these holdings" });
+  }
   const missing = live.map((row) => bondInputsMissing(row));
   const uncosted = missing.filter((input) => input.noCost).length;
   const plural = (count) => (count === 1 ? "" : "s");
@@ -1637,6 +1724,404 @@ function soldCostFor({ sold, row, live = 0, source = "" } = {}) {
   return out;
 }
 
+const maxDay = (...days) => days
+  .map((day) => String(day || "").slice(0, 10)).filter(Boolean).sort().pop() || "";
+const minDay = (...days) => days
+  .map((day) => String(day || "").slice(0, 10)).filter(Boolean).sort()[0] || "";
+
+/** The identity a file carries, compared with the one on the account. */
+function identityChangeFor(incoming, existing = {}) {
+  const identity = incoming?.identity;
+  if (!identity?.value) return null;
+  const current = existing.identity || {};
+  const from = String(current.value || "");
+  const to = String(identity.value || "");
+  // The stored key is the evidence. An unchanged key is not an alias, even
+  // when the family's spelling of it differs in case or spacing.
+  const same = upper(from) === upper(to);
+  if (!current.source) return { action: "attach", value: identity.value, kind: identity.kind };
+  if (incoming.kind === "cas" && current.source !== "cas") {
+    return { action: "replace", from, value: identity.value, kind: identity.kind };
+  }
+  if (incoming.kind === "cas" && current.source === "cas" && !same) {
+    return { action: "replace", from, value: identity.value, kind: identity.kind };
+  }
+  if (current.source !== "cas" && incoming.kind !== "cas" && !same) {
+    return { action: "alias", from, value: identity.value, kind: identity.kind };
+  }
+  return null;
+}
+
+// A trade's sign is its direction. DigiFinn prints BUY or SELL in a word; a
+// caller that already signed the quantity keeps that sign.
+function signedTradeQuantity(trade) {
+  const quantity = asNumber(trade?.quantity);
+  if (quantity === null) return null;
+  const type = String(trade?.type || "").trim().toLowerCase();
+  if (!type) return quantity;
+  if (/sell|sale|redemption|switch\s*out|transfer\s*out/.test(type)) return -Math.abs(quantity);
+  if (/buy|purchase|switch\s*in|transfer\s*in/.test(type)) return Math.abs(quantity);
+  return quantity;
+}
+
+function tradeCostPaise(trade) {
+  const total = asMoney(trade?.costPaise ?? trade?.cost_paise
+    ?? trade?.valuePaise ?? trade?.value_paise);
+  if (total !== null) return total;
+  const price = asMoney(trade?.pricePaise ?? trade?.price_paise);
+  const quantity = Math.abs(asNumber(trade?.quantity) ?? 0);
+  return price !== null && quantity ? Math.round(price * quantity) : null;
+}
+
+const FLOW_TERMS = ["couponPct", "maturity", "facePaise", "frequency", "yieldPct",
+  "interestDate", "payoutPaise", "futureInterestPaise", "futurePrincipalPaise", "issuer"];
+const hasFlowTerms = (row) => FLOW_TERMS.some((field) =>
+  row?.[field] !== null && row?.[field] !== undefined && row?.[field] !== "");
+
+/**
+ * A flow report adds buys where they happened. It never states a position: a
+ * lot dated after the position on file is a new buy, a lot dated on or before
+ * it is already inside that position, and the account keeps the date and the
+ * source of its custody statement. A buy with no position behind it seeds the
+ * rows, still without claiming a custody date.
+ *
+ * A transaction report is the other half of the same flow. Its trades are
+ * filtered from the later of the portfolio's own date and the position on
+ * file, so a buy both files name is added once.
+ */
+function planFlow({ incoming, existing = {}, today = isoToday() } = {}) {
+  const now = isoToday(today);
+  const incomingState = snapshotAsOf(incoming?.asOf, { today: now });
+  const sourceName = incoming?.label || incoming?.kind || "DigiFinn";
+  const oldRows = (existing.holdings || []).map(normalizeHolding);
+  const inRows = (incoming?.rows || []).map(normalizeIncoming)
+    .filter((row) => row.isin || row.label);
+  const tradeRows = (incoming?.trades || []).filter((trade) =>
+    trade && (trade.isin || trade.label));
+  // A custody date is the floor for a lot. A flow watermark and a portfolio
+  // date are the floor for a trade, which is how the two DigiFinn files avoid
+  // counting the same buy twice.
+  const custodyAsOf = existing.snapshot?.source === "digifinn"
+    ? "" : String(existing.snapshot?.asOf || "").slice(0, 10);
+  const appliedAsOf = maxDay(existing.flow?.asOf, custodyAsOf);
+  const lotFloor = appliedAsOf;
+  // A portfolio report's own date is the last date its buy list covers. A
+  // transaction dated on or before it is already in that list. The investment
+  // report states terms, not a buy boundary, so it contributes no date here.
+  const portfolioAsOf = incoming?.portfolioAsOf !== undefined
+    ? (parseDate(incoming.portfolioAsOf) || "")
+    : (inRows.some((row) => row.quantity !== null) ? incomingState.date : "");
+  const tradeFloor = maxDay(appliedAsOf, portfolioAsOf);
+  const warnings = [];
+  const oldByIsin = new Map();
+  const oldByBond = new Map();
+  const oldTaken = new Set();
+  for (const row of oldRows) {
+    if (row.disposed_at) continue;
+    if (row.isin && !oldByIsin.has(row.isin)) oldByIsin.set(row.isin, row);
+    const bond = bondRowKey(row);
+    if (!bond) continue;
+    const list = oldByBond.get(bond) || [];
+    list.push(row);
+    oldByBond.set(bond, list);
+  }
+  const pickOld = (row) => {
+    if (row.isin) {
+      const exact = oldByIsin.get(row.isin);
+      if (exact && !oldTaken.has(exact)) {
+        oldTaken.add(exact);
+        return { old: exact, ambiguous: 0 };
+      }
+    }
+    const bond = bondRowKey(row);
+    if (!bond) return { old: null, ambiguous: 0 };
+    let candidates = (oldByBond.get(bond) || []).filter((old) => !oldTaken.has(old));
+    // An ISIN row only upgrades a row that has no ISIN. Two stores that both
+    // name an ISIN are two facts, never one.
+    if (row.isin) candidates = candidates.filter((old) => !old.isin);
+    if (candidates.length > 1 && row.purchaseDate) {
+      const sameDate = candidates.filter((old) => old.purchaseDate === row.purchaseDate);
+      if (sameDate.length === 1) candidates = sameDate;
+    }
+    if (candidates.length > 1 && row.costPaise !== null) {
+      const sameCost = candidates.filter((old) => old.costPaise !== null
+        && !moneyDifferent(old.costPaise, row.costPaise));
+      if (sameCost.length === 1) candidates = sameCost;
+    }
+    if (candidates.length === 1) {
+      oldTaken.add(candidates[0]);
+      return { old: candidates[0], ambiguous: 0 };
+    }
+    return { old: null, ambiguous: candidates.length };
+  };
+  const flowByKey = new Map();
+  const itemFor = (row) => {
+    const bond = bondRowKey(row);
+    const key = row.isin ? `i:${row.isin}` : bond ? `b:${bond}` : "";
+    if (!key) return null;
+    if (flowByKey.has(key)) return flowByKey.get(key);
+    const match = pickOld(row);
+    if (match.ambiguous > 1) {
+      warnings.push(`${row.label || row.isin}: ${match.ambiguous} stored rows share this `
+        + "bond's name, so the app did not merge them.");
+    }
+    const item = {
+      key, old: match.old, ambiguous: match.ambiguous,
+      quantity: match.old ? match.old.quantity : null,
+      costPaise: match.old ? match.old.costPaise : null,
+      purchaseDate: match.old ? match.old.purchaseDate : "",
+      template: null, terms: [], appliedQuantity: 0, dates: [],
+    };
+    flowByKey.set(key, item);
+    return item;
+  };
+  let skipped = 0;
+  let undatedSkipped = 0;
+  for (const row of inRows) {
+    const item = itemFor(row);
+    if (!item) { skipped += 1; continue; }
+    if (!item.template) item.template = row;
+    item.terms.push(row);
+    if (row.quantity === null) {
+      if (item.costPaise === null && row.costPaise !== null) item.costPaise = row.costPaise;
+      continue;
+    }
+    const quantity = Number(row.quantity);
+    if (!Number.isFinite(quantity) || quantity === 0) { skipped += 1; continue; }
+    const date = row.purchaseDate || incomingState.date || "";
+    const applies = !lotFloor || !date || date > lotFloor;
+    if (!applies) {
+      // The position on file already includes this lot. Its cost may still be
+      // missing, and the unit count is not touched.
+      if (item.costPaise === null && row.costPaise !== null) item.costPaise = row.costPaise;
+      if (!date) undatedSkipped += 1;
+      skipped += 1;
+      continue;
+    }
+    if (quantity > 0) {
+      if (item.quantity === null) {
+        // A cost-only row from the Investment Report already carries this
+        // buy's money. The portfolio adds the units, not the cost again.
+        item.quantity = quantity;
+        if (item.costPaise === null) item.costPaise = row.costPaise;
+      } else {
+        item.quantity += quantity;
+        if (row.costPaise !== null) item.costPaise = (item.costPaise ?? 0) + row.costPaise;
+      }
+      item.appliedQuantity += quantity;
+    } else {
+      const held = item.quantity ?? 0;
+      const sold = Math.min(Math.abs(quantity), held);
+      if (sold <= 0) { skipped += 1; continue; }
+      item.quantity = held - sold;
+      item.appliedQuantity -= sold;
+    }
+    if (date) item.dates.push(date);
+    item.purchaseDate = minDay(item.purchaseDate, date, row.purchaseDate);
+  }
+  for (const trade of tradeRows) {
+    const quantity = signedTradeQuantity(trade);
+    if (quantity === null || quantity === 0) { skipped += 1; continue; }
+    const date = parseDate(trade.date) || "";
+    if (!date) { skipped += 1; continue; }
+    if (tradeFloor && date <= tradeFloor) { skipped += 1; continue; }
+    const item = itemFor({
+      isin: upper(trade.isin), label: trade.label || "",
+      category: trade.category || "bond",
+    });
+    if (!item) { skipped += 1; continue; }
+    if (!item.template) {
+      item.template = { isin: upper(trade.isin), label: trade.label || upper(trade.isin),
+        category: trade.category || "bond" };
+    }
+    if (quantity > 0) {
+      const cost = tradeCostPaise(trade);
+      if (item.quantity === null) {
+        item.quantity = quantity;
+        if (item.costPaise === null) item.costPaise = cost;
+      } else {
+        item.quantity += quantity;
+        if (cost !== null) item.costPaise = (item.costPaise ?? 0) + cost;
+      }
+      item.appliedQuantity += quantity;
+    } else {
+      const held = item.quantity ?? 0;
+      const sold = Math.min(Math.abs(quantity), held);
+      if (sold <= 0) { skipped += 1; continue; }
+      item.quantity = held - sold;
+      item.appliedQuantity -= sold;
+      // The units that left carry their share of the cost with them.
+      if (held > 0 && item.costPaise !== null) {
+        item.costPaise = Math.round(item.costPaise * item.quantity / held);
+      }
+    }
+    item.dates.push(date);
+    item.purchaseDate = minDay(item.purchaseDate, date);
+  }
+
+  const decisions = [];
+  let added = 0, updated = 0, kept = 0;
+  const fillTermForOld = (next, row, changes) => {
+    const asOf = row.purchaseDate || incomingState.date || "";
+    const put = (field, sourceField, asOfField, newValue, same) => {
+      if (newValue === null || newValue === undefined || newValue === "") return;
+      const oldValue = next[field];
+      const hasOld = oldValue !== null && oldValue !== undefined && oldValue !== "";
+      const equals = same ? same(oldValue, newValue)
+        : String(oldValue ?? "") === String(newValue ?? "");
+      if (equals) {
+        // A report confirms a value the label only guessed. Its source moves up
+        // without the value changing.
+        if (hasOld && termSourceRank(next[sourceField]) === 1) {
+          next[sourceField] = sourceName;
+          next[asOfField] = asOf;
+        }
+        return;
+      }
+      if (hasOld && termSourceRank(next[sourceField]) !== 1) return;
+      next[field] = newValue;
+      next[sourceField] = sourceName;
+      next[asOfField] = asOf;
+      changes.push(fieldChange("cost", field, oldValue, newValue, sourceName, asOf));
+    };
+    put("couponPct", "couponSource", "couponAsOf", row.couponPct,
+      (a, b) => Math.abs(Number(a) - Number(b)) < 1e-9);
+    put("maturity", "maturitySource", "maturityAsOf", row.maturity,
+      (a, b) => String(a || "").slice(0, 10) === String(b || "").slice(0, 10));
+    put("facePaise", "faceSource", "faceAsOf", row.facePaise,
+      (a, b) => !moneyDifferent(a, b));
+    const putPlain = (field, newValue, same) => {
+      const oldValue = next[field];
+      if (newValue === null || newValue === undefined || newValue === "") return;
+      if (oldValue !== null && oldValue !== undefined && oldValue !== "") return;
+      if (same && same(oldValue, newValue)) return;
+      next[field] = newValue;
+      changes.push(fieldChange("cost", field, oldValue, newValue, sourceName, asOf));
+    };
+    putPlain("frequency", row.frequency);
+    putPlain("yieldPct", row.yieldPct);
+    putPlain("interestDate", row.interestDate);
+    putPlain("payoutPaise", row.payoutPaise);
+    putPlain("futureInterestPaise", row.futureInterestPaise);
+    putPlain("futurePrincipalPaise", row.futurePrincipalPaise);
+    putPlain("issuer", row.issuer);
+    if (row.isin && !next.isin) next.isin = row.isin;
+    if (row.label && !next.label) {
+      const previousLabel = next.label;
+      next.label = row.label;
+      changes.push(fieldChange("label", "label", previousLabel, row.label,
+        sourceName, asOf));
+    }
+  };
+  const fillShared = (next, row) => {
+    for (const field of ["couponPct", "maturity", "facePaise", "frequency", "yieldPct",
+      "interestDate", "payoutPaise", "futureInterestPaise", "futurePrincipalPaise",
+      "issuer", "purchaseDate"]) {
+      const value = row[field];
+      if (value === null || value === undefined || value === "") continue;
+      if (next[field] === null || next[field] === undefined || next[field] === "") {
+        next[field] = value;
+      }
+    }
+    if (row.couponPct !== null) next.couponSource = next.couponSource || sourceName;
+    if (row.maturity) next.maturitySource = next.maturitySource
+      || (row.maturitySource === "label" ? "label" : sourceName);
+  };
+  for (const item of flowByKey.values()) {
+    const template = item.template || item.old;
+    if (!template) continue;
+    if (!item.old) {
+      if (item.quantity === null && item.costPaise === null && !hasFlowTerms(template)
+        && !item.terms.some(hasFlowTerms)) {
+        skipped += 1;
+        continue;
+      }
+      const next = {
+        ...template,
+        quantity: item.quantity,
+        costPaise: item.costPaise,
+        purchaseDate: item.purchaseDate || template.purchaseDate || "",
+        asOf: "",
+        noSnapshotDate: true,
+      };
+      for (const row of item.terms) fillShared(next, row);
+      added += 1;
+      decisions.push({
+        isin: next.isin || "", label: next.label || "", action: "add", existing: null,
+        next, changes: [], flags: [
+          ...(item.ambiguous > 1 ? ["ambiguous-name"] : []),
+          ...(item.quantity !== null ? ["flow"] : []),
+        ],
+        reason: item.quantity !== null ? "a dated buy" : "cost and terms from DigiFinn",
+      });
+      continue;
+    }
+    const next = { ...item.old };
+    // A row that never had a custody date must not borrow the report's date
+    // when a later buy changes its units.
+    if (!item.old.asOf) next.noSnapshotDate = true;
+    const changes = [];
+    if (item.quantity !== null && quantityDifferent(item.old.quantity, item.quantity)) {
+      next.quantity = item.quantity;
+      changes.push({
+        ...fieldChange("snapshot", "quantity", item.old.quantity, item.quantity,
+          sourceName, item.dates[item.dates.length - 1] || incomingState.date),
+        flow: true,
+      });
+    }
+    if (item.costPaise !== null && moneyDifferent(item.old.costPaise, item.costPaise)) {
+      next.costPaise = item.costPaise;
+      changes.push(fieldChange("cost", "cost", item.old.costPaise, item.costPaise,
+        sourceName, item.purchaseDate || incomingState.date));
+    }
+    if (item.purchaseDate && !item.old.purchaseDate) {
+      next.purchaseDate = item.purchaseDate;
+      changes.push(fieldChange("cost", "purchase", item.old.purchaseDate,
+        item.purchaseDate, sourceName, item.purchaseDate));
+    }
+    for (const row of item.terms) fillTermForOld(next, row, changes);
+    if (changes.length) {
+      updated += 1;
+      decisions.push({
+        isin: item.old.isin || next.isin || "", label: item.old.label || next.label || "",
+        action: "update", existing: item.old, next, changes,
+        flags: item.appliedQuantity ? ["flow"] : [],
+        reason: item.appliedQuantity ? "a dated buy" : "DigiFinn cost and terms",
+      });
+    } else {
+      kept += 1;
+    }
+  }
+  if (undatedSkipped) {
+    warnings.push(`${undatedSkipped} buy${undatedSkipped === 1 ? " had" : "s had"} no date `
+      + `and the account already holds a dated position, so ${undatedSkipped === 1 ? "it was" : "they were"} not added.`);
+  }
+  if (incomingState.state === "invalid") {
+    warnings.push("The report's date cannot be read. Dated data stays.");
+  } else if (incomingState.state === "future") {
+    warnings.push(`The report is dated ${incomingState.date}, in the future. Check it before importing.`);
+  } else if (incomingState.state === "undated"
+    && !inRows.some((row) => row.purchaseDate)
+    && !tradeRows.some((trade) => parseDate(trade.date))) {
+    warnings.push(inRows.some((row) => row.quantity !== null)
+      ? "No date on the report: buys cannot be placed before a position on file."
+      : "No date on the report: empty fields fill and cost records add.");
+  }
+  const flowAsOf = maxDay(...[...flowByKey.values()]
+    .flatMap((item) => item.dates));
+  return {
+    incomingAsOf: incomingState.date, incomingDateState: incomingState.state,
+    relation: "flow", identityOnly: false, sameDate: false,
+    identityChange: identityChangeFor(incoming, existing),
+    decisions, absent: [],
+    summary: { added, updated, kept, ask: 0, flagged: 0, skipped,
+      manualOnly: 0, history: 0 },
+    warnings, flags: [], blocking: incomingState.state === "invalid"
+      || incomingState.state === "future",
+    flow: true, flowAsOf,
+  };
+}
+
 /**
  * What one incoming holdings file does to one account, field group by field
  * group. The result is data, not a write: the page renders it and the apply
@@ -1644,6 +2129,9 @@ function soldCostFor({ sold, row, live = 0, source = "" } = {}) {
  */
 export function planMerge({ incoming, existing = {}, today = isoToday() } = {}) {
   const now = isoToday(today);
+  if (incoming?.kind === "digifinn" || incoming?.flow === true) {
+    return planFlow({ incoming, existing, today: now });
+  }
   const incomingState = snapshotAsOf(incoming?.asOf, { today: now });
   const oldRows = (existing.holdings || []).map(normalizeHolding);
   const inRows = (incoming?.rows || []).map(normalizeIncoming).filter((row) => row.isin || row.label);
@@ -1708,11 +2196,15 @@ export function planMerge({ incoming, existing = {}, today = isoToday() } = {}) 
   const categories = new Set(incoming?.categories?.length
     ? incoming.categories.map((category) => String(category).toLowerCase())
     : inRows.map((row) => row.category).filter(Boolean));
-  const cmp = compareAsOf(incomingState.raw, existing.snapshot?.asOf || "", { today: now });
+  // A DigiFinn snapshot is a buy-only estimate, never custody. A real report
+  // replaces it whatever its date.
+  const custodyState = existing.snapshot?.source === "digifinn"
+    ? { source: "", asOf: "" } : (existing.snapshot || {});
+  const cmp = compareAsOf(incomingState.raw, custodyState.asOf || "", { today: now });
   const relation = cmp.relation;
   const unsafeDate = incomingState.state === "invalid" || incomingState.state === "future";
-  const existingSource = String(existing.snapshot?.source || "");
-  const hasExistingSnapshot = !!(existing.snapshot?.asOf);
+  const existingSource = String(custodyState.source || "");
+  const hasExistingSnapshot = !!(custodyState.asOf);
   // The depository is the authority for what is held at the statement's date,
   // not for a later one. An older CAS than the snapshot on file therefore
   // attaches identity and fills empty fields; a newer broker's quantity, value
@@ -1723,10 +2215,10 @@ export function planMerge({ incoming, existing = {}, today = isoToday() } = {}) 
   const olderWithData = hasExistingSnapshot && relation === "older" && oldRows.length > 0;
   const undatedWithData = hasExistingSnapshot && relation === "undated" && oldRows.length > 0;
   const canTakeSnapshot = !unsafeDate && !identityOnly && !olderWithData && !undatedWithData
-    && snapshotDecision({ relation, incomingState: incomingState.state, existing: existing.snapshot }).take;
+    && snapshotDecision({ relation, incomingState: incomingState.state, existing: custodyState }).take;
   const canAdd = !unsafeDate && !identityOnly && !olderWithData && !undatedWithData;
   const snapshotTake = snapshotDecision({
-    relation, incomingState: incomingState.state, existing: existing.snapshot,
+    relation, incomingState: incomingState.state, existing: custodyState,
   });
   const snapshotChangeAllowed = snapshotTake.take;
   const sameDate = relation === "same";
@@ -2253,27 +2745,7 @@ export function planMerge({ incoming, existing = {}, today = isoToday() } = {}) 
   return {
     incomingAsOf: incomingState.date, incomingDateState: incomingState.state,
     relation, identityOnly, sameDate,
-    identityChange: (() => {
-      const identity = incoming?.identity;
-      if (!identity?.value) return null;
-      const current = existing.identity || {};
-      const from = String(current.value || "");
-      const to = String(identity.value || "");
-      // The stored key is the evidence. An unchanged key is not an alias, even
-      // when the family's spelling of it differs in case or spacing.
-      const same = upper(from) === upper(to);
-      if (!current.source) return { action: "attach", value: identity.value, kind: identity.kind };
-      if (incoming.kind === "cas" && current.source !== "cas") {
-        return { action: "replace", from, value: identity.value, kind: identity.kind };
-      }
-      if (incoming.kind === "cas" && current.source === "cas" && !same) {
-        return { action: "replace", from, value: identity.value, kind: identity.kind };
-      }
-      if (current.source !== "cas" && incoming.kind !== "cas" && !same) {
-        return { action: "alias", from, value: identity.value, kind: identity.kind };
-      }
-      return null;
-    })(),
+    identityChange: identityChangeFor(incoming, existing),
     decisions, absent,
     summary: { added, updated, kept, ask, flagged, skipped, manualOnly,
       history: decisions.filter((decision) => decision.action === "history").length },
@@ -2337,7 +2809,10 @@ function importHoldingRow(next, source = {}, manual) {
     face_as_of: termAsOf(next.facePaise ?? next.face_paise, next.faceAsOf),
     txn_key: next.txn_key || "",
     source_row: next.sourceRow || next.source_row || 0,
-    as_of: next.asOf || source.asOf || "",
+    // A buy from a flow source is not a snapshot: it has no custody date to
+    // claim. The row keeps the account's custody date when it already has one.
+    as_of: next.noSnapshotDate ? "" : (next.asOf || source.asOf || ""),
+    no_snapshot_date: next.noSnapshotDate ? 1 : undefined,
     rating_at_purchase: next.rating_at_purchase || "",
   };
 }
@@ -2424,9 +2899,11 @@ export function mergeRowsFromPlan(holdings, plan, source = {}, acceptAsk = false
     if (decision.action === "ask" && !acceptAsk) { push(holding); continue; }
     const nextRow = importHoldingRow(decision.next, source,
       manual.get(upper(holding.security_id || "")));
-    // A cost or term fill does not restate the position, so the row keeps the
-    // date of the snapshot it already belonged to.
-    if (!(decision.changes || []).some((change) => change.group === "snapshot")) {
+    // A cost, term or buy fill does not restate the position, so the row keeps
+    // the date of the snapshot it already belonged to. Only a custody change
+    // stamps a new snapshot date.
+    if (!(decision.changes || []).some((change) =>
+      change.group === "snapshot" && !change.flow)) {
       nextRow.as_of = holding.as_of || nextRow.as_of;
     }
     push(nextRow);
@@ -2462,11 +2939,27 @@ export function planStateAfter(state = {}, receipt = null, source = {}) {
   const next = {
     identity: { ...(state.identity || {}) },
     snapshot: { ...(state.snapshot || {}) },
+    flow: { ...(state.flow || {}) },
     cost: { ...(state.cost || {}) },
     manualAsOf: state.manualAsOf || "",
     holdings: state.holdings || [],
   };
   const changes = (receipt?.decisions || []).flatMap((decision) => decision.changes || []);
+  // A flow source adds buys and costs. It never owns the snapshot or its date,
+  // so the next file in the chain still reads the custody statement's date.
+  if (family === "digifinn") {
+    const flowAsOf = String(receipt?.flowAsOf || "").slice(0, 10);
+    if (flowAsOf) next.flow = { source: family, asOf: maxDay(next.flow.asOf, flowAsOf) };
+    if (changes.some((change) => change.group === "cost")) {
+      next.cost = { ...next.cost, source: family, asOf: flowAsOf || asOf };
+    }
+    if (source.accountKey
+      && (!next.identity.source || next.identity.source === family)) {
+      next.identity = { source: family, asOf: asOf || next.identity.asOf || "",
+        value: source.accountKey };
+    }
+    return next;
+  }
   const snapshotChanged = cas || !next.snapshot.asOf
     || (receipt?.summary?.added || 0) > 0
     || (receipt?.summary?.history || 0) > 0
@@ -2475,6 +2968,13 @@ export function planStateAfter(state = {}, receipt = null, source = {}) {
   // A maturity or coupon it fills is a field, not a claim on the broker's cost.
   const costChanged = !cas && changes.some((change) => change.group === "cost");
   if (snapshotChanged) next.snapshot = { source: cas ? "cas" : family, asOf };
+  // A custody statement that owns the position moves the flow watermark back
+  // to its date, so C, a later file in the same chain, can add the buys after
+  // that date again. An identity-only statement owns nothing.
+  if (snapshotChanged && !receipt?.identityOnly && asOf
+    && (next.flow.source || next.flow.asOf)) {
+    next.flow = { ...next.flow, asOf };
+  }
   if (costChanged) next.cost = { ...next.cost, source: family, asOf };
   if (cas) {
     next.identity = { source: "cas", asOf: asOf || next.identity.asOf || "",
@@ -2490,6 +2990,7 @@ export function planStateAfter(state = {}, receipt = null, source = {}) {
 const EMPTY_FIELD_STATE = {
   identity: { source: "", asOf: "", value: "" },
   snapshot: { source: "", asOf: "" },
+  flow: { source: "", asOf: "" },
   cost: { source: "", asOf: "", manual: false },
   manualAsOf: "",
   holdings: [],
@@ -2606,7 +3107,8 @@ export function planImportChains({ chains = [], today = isoToday(), acceptAsk = 
       ? { ...accountFieldState(chain.account, chain.holdings || []),
           holdings: chain.holdings || [] }
       : { ...EMPTY_FIELD_STATE, identity: { ...EMPTY_FIELD_STATE.identity },
-          snapshot: { ...EMPTY_FIELD_STATE.snapshot }, cost: { ...EMPTY_FIELD_STATE.cost } };
+          snapshot: { ...EMPTY_FIELD_STATE.snapshot },
+          flow: { ...EMPTY_FIELD_STATE.flow }, cost: { ...EMPTY_FIELD_STATE.cost } };
     const receipts = [];
     for (const contribution of chain.contributions || []) {
       const plan = contribution.plan || planMerge({
@@ -2614,10 +3116,12 @@ export function planImportChains({ chains = [], today = isoToday(), acceptAsk = 
           kind: contribution.family || "",
           label: contribution.label || "",
           asOf: contribution.asOf || "",
+          portfolioAsOf: contribution.portfolioAsOf || "",
           identity: contribution.identity || null,
           categories: [...new Set((contribution.rows || [])
             .map((row) => row.category).filter(Boolean))],
           rows: contribution.rows || [],
+          trades: contribution.trades || [],
         },
         existing: state,
         today,
@@ -2644,21 +3148,60 @@ export function planImportChains({ chains = [], today = isoToday(), acceptAsk = 
  * not used. Only a statement with no trade view adopts its snapshot instead.
  */
 export function applyBrokerStatement({ incoming = {}, existing = {}, today } = {}) {
-  const start = String(existing.snapshot?.asOf || "").slice(0, 10);
-  const trades = (incoming.trades || []).filter((trade) =>
-    trade && trade.date && trade.isin
-    && (!start || String(trade.date).slice(0, 10) > start));
+  // A flow report's own date is the last date its buy list covers, so a trade
+  // from a second file on or before it is already in that list. A custody
+  // statement's date is the position it states.
+  const flow = incoming.flow === true || incoming.kind === "digifinn";
+  const portfolioAsOf = flow
+    ? (parseDate(incoming.portfolioAsOf ?? incoming.asOf) || "") : "";
+  const custodyAsOf = existing.snapshot?.source === "digifinn"
+    ? "" : existing.snapshot?.asOf;
+  const start = maxDay(custodyAsOf, existing.flow?.asOf, portfolioAsOf);
+  const view = Array.isArray(incoming.trades) ? incoming.trades : [];
   const holdings = (existing.holdings || []).map((row) => ({ ...row }));
-  if (trades.length) {
-    for (const trade of trades) {
-      const key = String(trade.isin).toUpperCase();
-      const row = holdings.find((item) =>
-        String(item.security_id || "").toUpperCase() === key);
-      if (!row) continue;
-      row.quantity = Number(row.quantity || 0) + Number(trade.quantity || 0);
-      row.as_of = String(trade.date).slice(0, 10);
+  let applied = 0;
+  let lastDate = "";
+  for (const trade of view) {
+    if (!trade || !trade.date || !trade.isin) continue;
+    const day = String(trade.date).slice(0, 10);
+    if (start && day <= start) continue;
+    const quantity = signedTradeQuantity(trade);
+    if (quantity === null || quantity === 0) continue;
+    const key = upper(trade.isin);
+    let row = holdings.find((item) => upper(item.security_id || item.isin) === key);
+    if (!row) {
+      if (quantity < 0) continue;
+      row = {
+        security_id: key,
+        label: trade.label || key,
+        category: trade.category || "bond",
+        quantity: 0,
+        cost_paise: null,
+        purchase_date: day,
+        as_of: flow ? "" : day,
+        ...(flow ? { no_snapshot_date: 1 } : {}),
+      };
+      holdings.push(row);
     }
-    return { mode: "trades", rows: holdings, trades: trades.length };
+    const held = Number(row.quantity || 0);
+    const nextQuantity = quantity < 0
+      ? Math.max(0, held + quantity) : held + quantity;
+    row.quantity = nextQuantity;
+    if (quantity > 0) {
+      const cost = tradeCostPaise(trade);
+      if (cost !== null) row.cost_paise = (row.cost_paise ?? 0) + cost;
+    } else if (held > 0 && row.cost_paise !== null) {
+      row.cost_paise = Math.round(row.cost_paise * nextQuantity / held);
+    }
+    row.as_of = flow ? (row.as_of || "") : day;
+    if (!row.purchase_date && quantity > 0) row.purchase_date = day;
+    applied += 1;
+    lastDate = maxDay(lastDate, day);
+  }
+  // A statement with a trade view never falls back to its snapshot, even when
+  // every trade was already applied. The trade view is the statement's claim.
+  if (view.length) {
+    return { mode: "trades", rows: holdings, trades: applied, lastDate };
   }
   const plan = planMerge({ incoming, existing, today });
   const rows = mergeRowsFromPlan(existing.holdings || [], plan,
@@ -2666,6 +3209,16 @@ export function applyBrokerStatement({ incoming = {}, existing = {}, today } = {
       asOf: incoming.asOf || "" }, true);
   return { mode: "snapshot", rows, plan };
 }
+
+// A record that says DigiFinn supplied the position is a buy-only estimate,
+// whatever date it also carries. A real custody report replaces it.
+const provisionalMeta = (meta) => {
+  if (!meta) return false;
+  const source = String(meta.holdings_source || "");
+  return source === "digifinn"
+    || ((meta.holdings_provisional === "1" || meta.holdings_provisional === true)
+      && !source);
+};
 
 /**
  * The account's source dates after one import. A newer file owns the snapshot;
@@ -2679,7 +3232,8 @@ export function nextAccountMeta(meta, bundle = {}, plan = {}, label = "") {
   const cas = bundle.family === "cas";
   if (cas) {
     const day = String(bundle.asOf || "").slice(0, 10);
-    const currentHoldings = String(next.holdings_as_of || "").slice(0, 10);
+    const currentHoldings = provisionalMeta(next)
+      ? "" : String(next.holdings_as_of || "").slice(0, 10);
     const currentIdentity = String(next.identity_as_of || "").slice(0, 10);
     const incoming = String(plan?.incomingAsOf || day || "").slice(0, 10);
     next.identity_source = "cas";
@@ -2691,9 +3245,62 @@ export function nextAccountMeta(meta, bundle = {}, plan = {}, label = "") {
     if (!currentHoldings || (day && day >= currentHoldings)) {
       next.holdings_source = "cas";
       next.holdings_as_of = day || currentHoldings;
+      // A flow before the custody date is inside this position. A flow after
+      // it is not, so the watermark moves back to the custody date and a
+      // re-import can add the later buys on top of the statement.
+      if ((next.flow_source || next.flow_as_of) && next.holdings_as_of) {
+        next.flow_as_of = next.holdings_as_of;
+      }
     }
     next.broker_only = "0";
+    delete next.holdings_provisional;
     if (bundle.base?.parsed?.depository) next.depository = bundle.base.parsed.depository;
+    return next;
+  }
+  if (bundle.family === "digifinn") {
+    const day = parseDate(bundle.asOf || "") || "";
+    const flowAsOf = String(plan?.flowAsOf || "").slice(0, 10);
+    // A DigiFinn report is a flow and a cost source. It may attach an identity
+    // and it may add a buy, but it never states a custody position or its date.
+    // A record written under the old rule is cleaned when the account is next
+    // imported, so the claim does not survive the rule that retired it.
+    if (provisionalMeta(next)) {
+      delete next.holdings_source;
+      delete next.holdings_as_of;
+    }
+    if (plan?.flow) next.flow_source = "digifinn";
+    if (flowAsOf) next.flow_as_of = maxDay(next.flow_as_of, flowAsOf);
+    const costChanged = (plan?.decisions || []).some((decision) =>
+      (decision.changes || []).some((change) => change.group === "cost")
+      || (decision.action === "add" && decision.next
+        && decision.next.costPaise !== null && decision.next.costPaise !== undefined));
+    if (costChanged) {
+      next.cost_source = label;
+      next.cost_as_of = maxDay(day, flowAsOf) || next.cost_as_of || "";
+    }
+    if (bundle.broker) next.broker_source = bundle.broker;
+    if (day || flowAsOf) {
+      next.broker_as_of = maxDay(next.broker_as_of, day, flowAsOf);
+    }
+    if (bundle.accountKey) next.demat = bundle.accountKey;
+    if (hadCas) {
+      next.identity_source = "cas";
+      next.broker_only = "0";
+    } else {
+      if (plan?.identityChange && next.identity_source !== "cas") {
+        next.identity_source = "digifinn";
+        next.identity_as_of = day || next.identity_as_of || "";
+      }
+      if (next.identity_source !== "cas") next.broker_only = "1";
+    }
+    if (!hadCas && !next.holdings_source) {
+      next.holdings_provisional = "1";
+      // The estimate is not a dated position, even if an older record left a
+      // date beside it.
+      delete next.holdings_as_of;
+    } else {
+      delete next.holdings_provisional;
+    }
     return next;
   }
   const day = bundle.asOf || "";
@@ -2703,12 +3310,20 @@ export function nextAccountMeta(meta, bundle = {}, plan = {}, label = "") {
       (decision.changes || []).some((change) => change.group === "snapshot"));
   const costChanged = (plan?.decisions || []).some((decision) =>
     (decision.changes || []).some((change) => change.group === "cost"));
-  const currentAsOf = String(next.holdings_as_of || "").slice(0, 10);
+  const currentAsOf = provisionalMeta(next)
+    ? "" : String(next.holdings_as_of || "").slice(0, 10);
   const nextAsOf = String(day || "").slice(0, 10);
   const takesSnapshot = !currentAsOf || (nextAsOf && nextAsOf >= currentAsOf);
   if ((snapshotChanged || !currentAsOf) && takesSnapshot) {
     next.holdings_source = bundle.family;
     next.holdings_as_of = nextAsOf || currentAsOf;
+    // A real report replaces the buy-only estimate, whatever its date. The
+    // flow watermark moves back to the new custody date, so buys after it can
+    // be added again without counting the ones inside it.
+    delete next.holdings_provisional;
+    if ((next.flow_source || next.flow_as_of) && next.holdings_as_of) {
+      next.flow_as_of = next.holdings_as_of;
+    }
   }
   next.broker_source = bundle.broker;
   if (costChanged || !next.cost_as_of) {

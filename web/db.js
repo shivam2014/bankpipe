@@ -640,7 +640,9 @@ export function makeStore(SQLlib, save) {
          r.maturity_as_of ?? r.maturityAsOf ?? "",
          r.face_source ?? r.faceSource ?? "", r.face_as_of ?? r.faceAsOf ?? "",
          r.source_row || 0,
-         r.as_of || asOf || "", key, r.source || "report"]);
+         // A flow row never borrows the report's date as a custody date.
+         r.no_snapshot_date ? "" : (r.as_of || asOf || ""),
+         key, r.source || "report"]);
       inserted++;
     }
     return { inserted, manualKept: manual.length - superseded.length,

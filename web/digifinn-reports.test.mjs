@@ -20,6 +20,8 @@ const transactionCsv = `DIGI FINN – TRANSACTIONS REPORT,,,,,,,,,
 ,,,,,,,,,
 A/C Type,Self,,ISIN No.,All ISINs,,Financial Year,FY 2026-27,,
 ,,,,,,,,,
+Demat Account No.,1201000000000000,,,,,,,,
+,,,,,,,,,
  TRANSACTIONS SUMMARY,,,,,,,,,
 ORDER SETTLED,,,,,,,,,
 Date,ISIN,Bond Name,Transaction Type,Quantity (Units),Price / Unit (INR),Total Value (INR),Face Value (INR),Coupon Rate (%),Maturity Date
@@ -75,6 +77,8 @@ test("the transactions report is recognised and parsed", () => {
   assert.equal(p.rows[0].quantity, 2);
   assert.equal(p.rows[0].value_paise, 200000);
   assert.equal(p.rows[0].maturity, "2030-12-31");
+  assert.equal(p.demat, "1201000000000000",
+    "the preamble names the demat the trades belong to");
 });
 
 test("portfolio identity is read from the preamble", () => {

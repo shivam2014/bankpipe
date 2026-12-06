@@ -6,7 +6,8 @@ import { detectImportFile, snapshotAsOf, compareAsOf, parseTradebook,
   accountFieldState, normalizeAccount, mergeRowsFromPlan, planStateAfter,
   planImportChains, movementGate, statementAccounts, movementAccountGap,
   importWarningDigest, dedupeImportFiles, duplicateFileLabel, brokerDematAccounts,
-  importNoWorkCopy } from "./import-flow.js";
+  importNoWorkCopy, nextAccountMeta, importAccountSummary,
+  applyBrokerStatement } from "./import-flow.js";
 import { casReplacePlan } from "./cas-apply.js";
 import { casRoute } from "./cas.js";
 import { parseZerodhaHoldings } from "./zerodha.js";
@@ -511,6 +512,217 @@ test("optional files with no base warn instead of pretending to import", () => {
   assert.equal(bundles.length, 1);
   assert.equal(bundles[0].ready, false);
   assert.match(bundles[0].warnings.join(" "), /holdings report/i);
+});
+
+const DEMAT_A = "1200000000000001";
+const DEMAT_B = "1200000000000002";
+const digiPortfolio = (demat, n) => bundleFile("digifinn-portfolio", {
+  name: `holdings-${demat}.csv`, accountKey: demat, accountKind: "bo",
+  asOf: "2026-10-26",
+  rows: [{ isin: other(n), label: `TEST BOND ${n}`, category: "bond",
+    quantity: 10, costPaise: 100000, purchaseDate: "2026-10-23" }],
+});
+const digiTransactions = (demat) => bundleFile("digifinn-transactions", {
+  name: `transactions-${demat}.csv`, accountKey: demat, accountKind: "bo",
+  asOf: "", trades: [{ isin: other(2), label: "TEST BOND 2",
+    date: "2026-11-04", type: "BUY", quantity: 3, costPaise: 30000 }],
+});
+
+test("a demat with stray spaces still names the same account", () => {
+  const spaced = "1200 0000 0000 0001";
+  const bundles = groupBundles([digiPortfolio(spaced, 1), digiTransactions(DEMAT_A)]);
+  assert.equal(bundles.length, 1, "the formatted and compact BO IDs are one account");
+  assert.equal(bundles[0].trades.length, 1);
+});
+
+test("a transactions report attaches to the demat named in its own file", () => {
+  const bundles = groupBundles([
+    digiPortfolio(DEMAT_A, 1), digiPortfolio(DEMAT_B, 2), digiTransactions(DEMAT_B),
+  ]);
+  assert.equal(bundles.length, 2, "one bundle per demat, not three");
+  const a = bundles.find((bundle) => bundle.accountKey === DEMAT_A);
+  const b = bundles.find((bundle) => bundle.accountKey === DEMAT_B);
+  assert.equal(a.trades.length, 0, "the other demat does not inherit the trades");
+  assert.equal(b.trades.length, 1);
+  assert.equal(b.optional.some((file) => file.kind === "digifinn-transactions"), true);
+});
+
+test("a transactions report never falls back to a different staged demat", () => {
+  const bundles = groupBundles([digiPortfolio(DEMAT_A, 1), digiTransactions(DEMAT_B)]);
+  assert.equal(bundles.length, 2);
+  const a = bundles.find((bundle) => bundle.accountKey === DEMAT_A);
+  const b = bundles.find((bundle) => bundle.accountKey === DEMAT_B);
+  assert.equal(a.trades.length, 0, "a named account is not a guess");
+  assert.ok(b, "the file keeps its own account");
+  assert.equal(b.base.kind, "digifinn-transactions");
+  assert.equal(b.ready, true, "a dated buy list can seed its own account");
+  assert.match(b.warnings.join(" "), /dated buys/i);
+});
+
+test("a named transaction joins the one unnamed report that cannot contradict it", () => {
+  const investment = bundleFile("digifinn-investment", {
+    name: "investment-report.csv",
+    rows: [{ isin: "", label: "TEST BOND 2", category: "bond", quantity: null,
+      costPaise: 100000, purchaseDate: "2026-10-23" }],
+    termsByLabel: [{ label: "TEST BOND 2", couponPct: 9.5 }],
+  });
+  const bundles = groupBundles([investment, digiTransactions(DEMAT_B)]);
+  assert.equal(bundles.length, 1, "the transaction names the only account in play");
+  assert.equal(bundles[0].base.kind, "digifinn-investment");
+  assert.equal(bundles[0].accountKey, DEMAT_B);
+  assert.equal(bundles[0].trades.length, 1);
+});
+
+test("an unnamed transactions report stays unplaced when two demats are staged", () => {
+  const unnamed = { ...digiTransactions(DEMAT_B), accountKey: "", accountKind: "" };
+  const bundles = groupBundles([digiPortfolio(DEMAT_A, 1), digiPortfolio(DEMAT_B, 2), unnamed]);
+  assert.equal(bundles.length, 3, "it does not become a third account");
+  const orphan = bundles.find((bundle) => bundle.ready === false);
+  assert.ok(orphan);
+  assert.match(orphan.warnings.join(" "), /names no account/i);
+  assert.equal(orphan.base, null);
+});
+
+test("a DigiFinn buy after the custody date adds, one inside it does not", () => {
+  const state = {
+    identity: { source: "cas", asOf: "2026-10-31" },
+    snapshot: { source: "cas", asOf: "2026-10-31" },
+    cost: { source: "", asOf: "", manual: false },
+    holdings: [holding({ quantity: 10, as_of: "2026-10-31" })],
+  };
+  const trade = (date) => planMerge({
+    incoming: { kind: "digifinn", label: "DigiFinn transactions", asOf: "",
+      trades: [{ isin: isin(1), label: "TEST BOND", date, type: "BUY",
+        quantity: 3, costPaise: 30000 }] },
+    existing: state, today: "2026-12-04",
+  });
+  const after = trade("2026-11-04");
+  assert.equal(after.summary.updated, 1);
+  assert.equal(after.decisions[0].next.quantity, 13);
+  assert.equal(after.decisions[0].next.asOf, "2026-10-31",
+    "the row keeps the custody date");
+  const inside = trade("2026-10-20");
+  assert.equal(inside.summary.added + inside.summary.updated, 0,
+    "a buy the custody statement already holds is not counted twice");
+});
+
+test("an investment report date is not a portfolio buy boundary", () => {
+  const state = {
+    identity: { source: "cas", asOf: "2026-10-31" },
+    snapshot: { source: "cas", asOf: "2026-10-31" },
+    cost: { source: "", asOf: "", manual: false },
+    holdings: [holding({ quantity: 10, as_of: "2026-10-31" })],
+  };
+  const incoming = (portfolioAsOf) => ({
+    kind: "digifinn", label: "DigiFinn set", asOf: "2026-11-10",
+    ...(portfolioAsOf === undefined ? {} : { portfolioAsOf }),
+    rows: [],
+    trades: [{ isin: isin(1), label: "TEST BOND", date: "2026-11-04",
+      type: "BUY", quantity: 3, costPaise: 30000 }],
+  });
+  const fromTerms = planMerge({ incoming: incoming(undefined), existing: state,
+    today: "2026-12-04" });
+  assert.equal(fromTerms.decisions[0].next.quantity, 13,
+    "the report date did not swallow a trade it never listed");
+  const withPortfolio = planMerge({ incoming: incoming("2026-11-10"), existing: state,
+    today: "2026-12-04" });
+  assert.equal(withPortfolio.summary.added + withPortfolio.summary.updated, 0,
+    "a portfolio dated 10 November already lists a 4 November buy");
+});
+
+test("a trade the portfolio report already lists is added once", () => {
+  const state = {
+    identity: { source: "cas", asOf: "2026-10-31" },
+    snapshot: { source: "cas", asOf: "2026-10-31" },
+    cost: { source: "", asOf: "", manual: false },
+    holdings: [holding({ quantity: 10, as_of: "2026-10-31" })],
+  };
+  const plan = planMerge({
+    incoming: {
+      kind: "digifinn", label: "DigiFinn bundle", asOf: "2026-11-04",
+      rows: [{ isin: isin(1), label: "TEST BOND", category: "bond",
+        quantity: 3, costPaise: 30000, purchaseDate: "2026-11-04" }],
+      trades: [{ isin: isin(1), label: "TEST BOND", date: "2026-11-04",
+        type: "BUY", quantity: 3, costPaise: 30000 }],
+    },
+    existing: state, today: "2026-12-04",
+  });
+  assert.equal(plan.summary.updated, 1);
+  assert.equal(plan.decisions[0].next.quantity, 13,
+    "the portfolio row and the trade are one 3-unit buy");
+});
+
+test("a dated broker trade opens a new position after the snapshot", () => {
+  const existing = {
+    identity: { source: "cas", asOf: "2026-10-31" },
+    snapshot: { source: "cas", asOf: "2026-10-31" },
+    flow: { source: "", asOf: "" },
+    cost: { source: "", asOf: "", manual: false },
+    holdings: [],
+  };
+  const incoming = { kind: "motilal", label: "Motilal", asOf: "2026-11-10",
+    trades: [{ isin: isin(1), label: "TEST BOND", date: "2026-11-04",
+      quantity: 3, pricePaise: 10000 }] };
+  const out = applyBrokerStatement({ incoming, existing, today: "2026-12-04" });
+  assert.equal(out.mode, "trades");
+  assert.equal(out.rows.length, 1, "the buy is not dropped for want of a matching row");
+  assert.equal(out.rows[0].quantity, 3);
+  assert.equal(out.rows[0].as_of, "2026-11-04");
+  assert.equal(out.rows[0].cost_paise, 30000);
+  const again = applyBrokerStatement({
+    incoming,
+    existing: { ...existing, snapshot: { source: "cas", asOf: out.lastDate },
+      holdings: out.rows },
+    today: "2026-12-04",
+  });
+  assert.equal(again.trades, 0, "a repeat does not apply the trade twice");
+  assert.equal(again.rows[0].quantity, 3);
+});
+
+test("a legacy DigiFinn date never outranks a real custody report", () => {
+  const legacy = { holdings_source: "digifinn", holdings_as_of: "2026-11-20",
+    identity_source: "digifinn" };
+  const state = { ...accountFieldState({ meta: JSON.stringify(legacy) }, []),
+    holdings: [] };
+  assert.equal(state.snapshot.asOf, "", "the old claim is not read as custody");
+  const plan = planMerge({
+    incoming: { kind: "motilal", label: "Motilal", asOf: "2026-10-01",
+      identity: { kind: "bo", value: "1200000000000001" },
+      rows: [{ isin: isin(1), label: "TEST BOND", category: "bond",
+        quantity: 3, valuePaise: null, costPaise: null, purchaseDate: "" }] },
+    existing: state, today: "2026-12-04",
+  });
+  assert.equal(plan.identityOnly, false, "an earlier report still owns the position");
+  assert.equal(plan.summary.added, 1);
+  const meta = nextAccountMeta(legacy, { family: "motilal", broker: "Motilal",
+    asOf: "2026-10-01" }, plan);
+  assert.equal(meta.holdings_source, "motilal");
+  assert.equal(meta.holdings_as_of, "2026-10-01");
+  assert.equal(meta.holdings_provisional, undefined);
+});
+
+test("a DigiFinn-only account is marked buy-only, never custody", () => {
+  const plan = planMerge({
+    incoming: { kind: "digifinn", label: "DigiFinn portfolio", asOf: "2026-11-04",
+      rows: [{ isin: isin(1), label: "TEST BOND", category: "bond",
+        quantity: 3, costPaise: 30000, purchaseDate: "2026-11-04" }] },
+    existing: { identity: { source: "", asOf: "" }, snapshot: { source: "", asOf: "" },
+      flow: { source: "", asOf: "" }, cost: { source: "", asOf: "", manual: false },
+      holdings: [] },
+    today: "2026-12-04",
+  });
+  const meta = nextAccountMeta({}, {
+    family: "digifinn", broker: "DigiFinn", asOf: "2026-11-04",
+    accountKey: DEMAT_A,
+  }, plan);
+  assert.equal(meta.holdings_source, undefined);
+  assert.equal(meta.holdings_as_of, undefined);
+  assert.equal(meta.holdings_provisional, "1");
+  assert.equal(meta.flow_as_of, "2026-11-04");
+  const summary = importAccountSummary({ meta: JSON.stringify(meta) },
+    [{ security_id: isin(1), quantity: 3, as_of: "" }]);
+  assert.equal(summary.label, "Buy-only estimate");
+  assert.equal(summary.kind, "warn");
 });
 
 // --- the merge plan ---------------------------------------------------------

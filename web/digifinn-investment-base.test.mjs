@@ -81,10 +81,11 @@ function accountFor(bundle) {
   const account = {
     id: "digifinn-investment", label: "Demat · DigiFinn · TEST HOLDER ONE",
     category: "demat", subtype: "equity", number: bundle.accountKey || "",
+    // DigiFinn is a flow and a cost source: it names the account and prices
+    // the buys, but it never states a custody position or its date.
     meta: JSON.stringify({ dp: "DigiFinn", broker_source: "digifinn",
-      identity_source: "digifinn", holdings_source: "digifinn",
-      holdings_as_of: bundle.asOf, cost_source: "DigiFinn bundle",
-      cost_as_of: bundle.asOf }),
+      identity_source: "digifinn", holdings_provisional: "1",
+      cost_source: "DigiFinn bundle", cost_as_of: bundle.asOf }),
     holdings: rows,
   };
   return account;
@@ -220,5 +221,5 @@ test("two stored lots with one name are not merged into a third guess", () => {
   assert.ok(plan.warnings.some((line) =>
     /2 stored rows share this bond's name/.test(line)));
   assert.deepEqual(plan.decisions.find((item) => item.action === "add").flags,
-    ["ambiguous-name"]);
+    ["ambiguous-name", "flow"]);
 });
