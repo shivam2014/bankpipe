@@ -8481,8 +8481,8 @@ function bpImportAskReason(decisions) {
     (decision.flags || []).includes("sold-conflict")
     || (decision.changes || []).some((change) => change.group === "disposal"));
   return sold
-    ? "Same date, a report that disagrees with a CAS quantity, or a recorded sale."
-    : "Same date, or the report disagrees with a CAS quantity.";
+    ? "Same date, a cost you entered by hand, or a recorded sale."
+    : "Same date, or a cost you entered by hand.";
 }
 
 function bpImportReceiptRole(receipt) {

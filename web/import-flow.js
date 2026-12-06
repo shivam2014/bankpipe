@@ -1963,32 +1963,13 @@ export function planMerge({ incoming, existing = {}, today = isoToday() } = {}) 
       ? soldCostFor({ sold, row, live: asNumber(old.quantity) ?? 0, source: incomingName })
       : null;
     if (recovery) warnings.push(...recovery.warnings);
-    // A broker report newer than the last CAS disagrees with the depository for
-    // quantity or value. That is a question, not a silent overwrite. A cost-only
-    // difference is still the broker's to take.
-    const brokerAfterCas = incoming?.kind !== "cas" && hasExistingSnapshot
-      && existingSource === "cas" && relation === "newer" && !unsafeDate;
-    const quantityConflict = brokerAfterCas && quantityDiffers;
-    const valueConflict = brokerAfterCas && valueDiffers;
+    // Custody sources are peers. A CAS and a broker holdings report both state
+    // what the demat held on their date, so the newer date owns the snapshot.
+    // Only two reports bearing the same date, and disagreeing, are a question.
     if (recovery) {
       // The report describes the position before the sale, so its quantity and
       // value are not this account's. Only its cost is used, below, and only
       // for the units it names.
-    } else if (quantityConflict || valueConflict) {
-      const from = { fromSource: existingSource || "broker",
-        fromAsOf: existing.snapshot?.asOf || "" };
-      if (quantityConflict) {
-        next.quantity = row.quantity;
-        changes.push({ ...fieldChange("snapshot", "quantity", old.quantity, row.quantity,
-          incomingName, incomingState.date, from), requiresConfirm: true });
-      }
-      if (valueConflict) {
-        next.valuePaise = row.valuePaise;
-        next.valueSource = incomingName;
-        changes.push({ ...fieldChange("snapshot", "value", old.valuePaise, row.valuePaise,
-          incomingName, incomingState.date, from), requiresConfirm: true });
-      }
-      if (quantityConflict || valueConflict) next.asOf = incomingState.date || old.asOf;
     } else if (snapshotChangeAllowed && !sameDate) {
       if (quantityDiffers) {
         next.quantity = row.quantity;

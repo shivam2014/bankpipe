@@ -766,7 +766,7 @@ test("an older CAS never moves a broker row's date backwards", () => {
   assert.equal(decision.next.asOf, "2026-11-05");
 });
 
-test("a newer broker report asks before changing a CAS-sourced quantity", () => {
+test("a newer broker report takes a CAS-sourced quantity", () => {
   const plan = planMerge({
     incoming: incoming({ asOf: "2026-11-05", rows: [{ isin: isin(1),
       label: "9.00% TEST BOND 31 Dec 2026", category: "bond", quantity: 100,
@@ -780,14 +780,15 @@ test("a newer broker report asks before changing a CAS-sourced quantity", () => 
     today: "2026-11-14",
   });
   assert.equal(plan.relation, "newer");
-  assert.equal(plan.summary.ask, 1);
-  assert.equal(plan.blocking, true);
-  const decision = plan.decisions.find((item) => item.action === "ask");
+  assert.equal(plan.summary.ask, 0, "custody sources are peers, so the newer date wins");
+  assert.equal(plan.blocking, false);
+  const decision = plan.decisions.find((item) => item.action === "update");
   const quantity = decision.changes.find((change) => change.field === "quantity");
-  assert.equal(quantity.requiresConfirm, true);
-  assert.equal(quantity.fromSource, "cas");
-  assert.equal(quantity.fromAsOf, "2026-10-31");
+  assert.equal(quantity.from, 40);
+  assert.equal(quantity.to, 100);
+  assert.equal(quantity.requiresConfirm, false);
   assert.equal(quantity.asOf, "2026-11-05");
+  assert.equal(decision.next.asOf, "2026-11-05");
 });
 
 test("a newer broker report takes a cost-only difference without asking", () => {
@@ -1181,7 +1182,8 @@ test("a newer broker quantity survives an older CAS imported second", () => {
       holdings: otherRows },
     today: "2026-11-21",
   });
-  assert.equal(brokerSecond.summary.ask, 1, "the newer broker asks before replacing a CAS quantity");
+  assert.equal(brokerSecond.summary.ask, 0, "the newer broker takes the CAS quantity");
+  assert.equal(brokerSecond.blocking, false);
   otherRows = mergeRowsFromPlan(otherRows, brokerSecond,
     { family: "icici", asOf: "2026-11-20" }, true);
   assert.equal(otherRows[0].quantity, 10);

@@ -258,3 +258,37 @@ test("a second import of the same broker file writes nothing", async () => {
     `a repeat is not a second write: ${JSON.stringify(second.plan.summary)}`);
   assert.deepEqual(await listHoldings("d1"), rows, "no row is added twice");
 });
+
+test("custody: the latest dated report owns the position, whatever the source", async () => {
+  const store = await emptyStore();
+  await writeCas(store, casAt("2026-10-31", 10));
+  const account = (await listAccounts()).find((item) => item.id === "d1");
+  const holdings = await listHoldings("d1");
+  const plan = planMerge({ incoming: { kind: "motilal", label: "Motilal",
+    asOf: "2026-11-10", identity: { kind: "bo", value: BO },
+    rows: [{ isin: isin(1), label: "TEST BOND 1", category: "bond",
+      quantity: 12, valuePaise: null, costPaise: null, purchaseDate: "" }] },
+    existing: { ...accountFieldState(account, holdings), holdings }, today: TODAY });
+  assert.equal(plan.summary.ask, 0, "a newer broker is not a conflict");
+  const rows = mergeRowsFromPlan(holdings, plan,
+    { family: "motilal", label: "Motilal", asOf: "2026-11-10" }, false);
+  assert.equal(rows.find((row) => row.security_id === isin(1)).quantity, 12,
+    "the newer date becomes the position");
+});
+
+test("custody: the same date with different numbers is the one question", async () => {
+  const store = await emptyStore();
+  await writeCas(store, casAt("2026-11-10", 10));
+  const account = (await listAccounts()).find((item) => item.id === "d1");
+  const holdings = await listHoldings("d1");
+  const plan = planMerge({ incoming: { kind: "motilal", label: "Motilal",
+    asOf: "2026-11-10", identity: { kind: "bo", value: BO },
+    rows: [{ isin: isin(1), label: "TEST BOND 1", category: "bond",
+      quantity: 12, valuePaise: null, costPaise: null, purchaseDate: "" }] },
+    existing: { ...accountFieldState(account, holdings), holdings }, today: TODAY });
+  assert.equal(plan.summary.ask, 1, "two reports on one date must be resolved");
+  const rows = mergeRowsFromPlan(holdings, plan,
+    { family: "motilal", label: "Motilal", asOf: "2026-11-10" }, false);
+  assert.equal(rows.find((row) => row.security_id === isin(1)).quantity, 10,
+    "nothing is written until the person answers");
+});
