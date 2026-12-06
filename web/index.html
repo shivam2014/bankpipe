@@ -10545,7 +10545,8 @@ async function bpImportApplyBroker(bundle, opts = {}) {
   // A DigiFinn row never borrows the report date as a custody date. A flow row
   // carries no date, and the rows that already had one keep it.
   const stampAsOf = bundle.family === "digifinn" ? "" : (bundle.asOf || "");
-  await store.replaceHoldings(targetId, rows, stampAsOf);
+  await store.replaceHoldings(targetId, rows, stampAsOf,
+    { caller: "import inbox broker" });
   await bpImportUpdateAccountMeta(targetId, bundle, plan, account);
   // Say on the receipt that a DigiFinn-only position is an estimate. The
   // account row and the portfolio page carry the same words.
@@ -10634,7 +10635,8 @@ async function bpImportApplyCas(bundle, opts = {}) {
     if (!account) continue;
     const holdings = await store.listHoldings(target.targetId);
     const merged = bpImportPlanRows(holdings, target.plan, bundle);
-    await store.replaceHoldings(target.targetId, merged, bundle.asOf || "");
+    await store.replaceHoldings(target.targetId, merged, bundle.asOf || "",
+      { caller: "import inbox CAS identity" });
     filled += target.plan.summary.updated || 0;
     history += target.plan.summary.history || 0;
   }
@@ -11693,7 +11695,8 @@ record and stops counting in net worth.` : ""}`)) return;
     const today = new Date().toISOString().slice(0, 10);
     const positions = await store.listHoldings(state.id);
     const merged = applyCost(positions, state.plan.updates);
-    await store.replaceHoldings(state.id, merged, today);
+    await store.replaceHoldings(state.id, merged, today,
+      { caller: "attach cost" });
     for (const source of state.sources || []) {
       if (!source.fully) continue;
       const asset = (await store.listAccounts()).find((a) => a.id === source.id);
@@ -11908,7 +11911,8 @@ window.bpCostApply = async () => {
       const was = String(p.as_of || "").slice(0, 10);
       return reportDay && (!was || was < reportDay) ? { ...p, as_of: reportAsOf } : p;
     });
-    await store.replaceHoldings(plan.id, dated, reportAsOf);
+    await store.replaceHoldings(plan.id, dated, reportAsOf,
+      { caller: "broker flow import" });
     const asset = (await store.listAccounts()).find((a) => a.id === plan.id);
     if (asset) {
       await store.updateAccount(plan.id, { meta: JSON.stringify({ ...metaOf(asset),
@@ -12051,7 +12055,8 @@ window.bpCashflowApply = async () => {
         cost_paise: p.cost_paise ?? g.investment_paise ?? null,
       };
     });
-    await store.replaceHoldings(plan.id, updated, "");
+    await store.replaceHoldings(plan.id, updated, "",
+      { caller: "DigiFinn cashflow import" });
     const asset = (await store.listAccounts()).find((a) => a.id === plan.id);
     if (asset) {
       await store.updateAccount(plan.id, { meta: JSON.stringify({ ...metaOf(asset),
@@ -12841,7 +12846,8 @@ window.bpConsolidate = async ({ ask = false, sourceId = "", targetId = "" } = {}
         ...hist];
       if (!mine.length && !fresh.has(demat.id) && !hist.length
         && merged.length === demat.positions.length) continue;
-      await store.replaceHoldings(demat.id, merged, today);
+      await store.replaceHoldings(demat.id, merged, today,
+        { caller: "cost record consolidation" });
     }
     // A portfolio names the demat it feeds: the one holding most of its lots.
     // Every record the plan retires gets its link written, and a scoped run
@@ -13432,11 +13438,13 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
       // one transaction. A crash between them leaves the demat sale recorded and
       // the portfolio unconsumed; re-importing the statement repairs it, because
       // the event key is on file and the rebuild keeps the recorded live row.
-      await store.replaceHoldings(assetId, plan.rows, asOf);
+      await store.replaceHoldings(assetId, plan.rows, asOf,
+        { caller: "CAS sale import" });
       holdingsOf.set(assetId, plan.rows);
       for (const entry of linked.portfolios) {
         if (!entry.plan.sold.length) continue;
-        await store.replaceHoldings(entry.account.id, entry.plan.rows, asOf);
+        await store.replaceHoldings(entry.account.id, entry.plan.rows, asOf,
+          { caller: "CAS sale import linked portfolio" });
         holdingsOf.set(entry.account.id, entry.plan.rows);
         linkedSold += entry.plan.sold.length;
       }

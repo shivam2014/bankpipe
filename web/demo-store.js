@@ -255,7 +255,8 @@ export function seedDemoDb(store, data, transactions = []) {
   }
   let holdings = 0;
   for (const [assetId, lots] of byDemat) {
-    holdings += store.replaceHoldings(assetId, lots, "2026-10-31").inserted;
+    holdings += store.replaceHoldings(assetId, lots, "2026-10-31",
+      { caller: "demo seed" }).inserted;
   }
 
   let facts = 0;

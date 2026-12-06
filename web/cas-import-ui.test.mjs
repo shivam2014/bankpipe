@@ -146,14 +146,6 @@ test("an identity-only target contributes no rows to the write", () => {
   assert.match(html, /accounts: scoped\.accounts/);
 });
 
-test("a holdings file and a bond CSV keep the sold rows on file", () => {
-  // Both writers now go through applyHoldingsFile, whose projection keeps a
-  // disposal; holdings-file.test.mjs drives the store for that rule.
-  const kept = html.match(/const disposed = before\.filter\(\(row\) => row\.disposed_at\)/g) || [];
-  assert.equal(kept.length, 0);
-  assert.match(html, /applyHoldingsFile/);
-});
-
 test("linked warnings do not enable Import as if they were sales", () => {
   assert.match(html, /const hasSales = salePlans\.some/);
   assert.match(html, /\.concat\(linkedLines, movementLines\)/);
