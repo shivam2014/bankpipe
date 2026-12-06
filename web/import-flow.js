@@ -2160,6 +2160,15 @@ export function planMerge({ incoming, existing = {}, today = isoToday() } = {}) 
       oldByBond.set(bond, list);
     }
   }
+  // A bond entered by hand can be held in more than one lot. A file carries one
+  // row per ISIN, so it cannot say which lot its quantity belongs to. The writer
+  // keeps manual rows it is not told to change, so collapsing them here would
+  // lose a lot: both stay and the file's row is skipped.
+  const manualLots = new Map();
+  for (const row of oldRows) {
+    if (row.disposed_at || row.source !== "manual" || !row.isin) continue;
+    manualLots.set(row.isin, (manualLots.get(row.isin) || 0) + 1);
+  }
   // The ISIN is the first identity. Before one exists, the bond name with its
   // coupon and maturity is; a match must be one-to-one, and two candidates are
   // a report the app cannot place, not a row to merge.
@@ -2276,6 +2285,16 @@ export function planMerge({ incoming, existing = {}, today = isoToday() } = {}) 
   let added = 0, updated = 0, kept = 0, ask = 0, flagged = 0, skipped = 0, manualOnly = 0;
   let costCarried = 0;
   for (const row of inRows) {
+    const handLots = row.isin ? manualLots.get(row.isin) || 0 : 0;
+    if (handLots > 1) {
+      skipped += 1;
+      warnings.push(`${row.label || row.isin}: the account holds this bond in ${handLots} `
+        + "rows entered by hand, so this file cannot tell which one it means. Both stay.");
+      decisions.push({ isin: row.isin, label: row.label, action: "skip",
+        existing: null, next: null, changes: [], flags: ["manual-multi-lot"],
+        reason: `the account holds this bond in ${handLots} rows entered by hand` });
+      continue;
+    }
     const match = pickOld(row);
     const old = match.old;
     if (match.ambiguous > 1) {

@@ -1273,6 +1273,28 @@ test("a manual-only row stays and is never treated as missing", () => {
   assert.equal(plan.decisions.length, 0);
 });
 
+test("two hand-entered lots with one ISIN are left alone, never collapsed", () => {
+  const first = holding({ source: "manual", quantity: 8, cost_paise: 200000 });
+  const second = holding({ source: "manual", quantity: 2, cost_paise: 50000,
+    purchase_date: "2025-01-01" });
+  const plan = planMerge({
+    incoming: incoming(),
+    existing: existingAccount({ holdings: [first, second] }),
+    today: "2026-11-14",
+  });
+  assert.equal(plan.summary.added, 0);
+  assert.equal(plan.summary.updated, 0);
+  assert.equal(plan.summary.ask, 0);
+  assert.equal(plan.summary.skipped, 1);
+  assert.match(plan.warnings.join(" "), /2 rows entered by hand/);
+  const decision = plan.decisions.find((item) => item.flags.includes("manual-multi-lot"));
+  assert.ok(decision, "the file's row is skipped, not merged");
+  assert.equal(decision.action, "skip");
+  const rows = mergeRowsFromPlan([first, second], plan,
+    { family: "motilal", label: "Motilal", asOf: "2026-11-12" }, true);
+  assert.equal(rows.length, 0, "neither lot is written by this file");
+});
+
 test("a broker-only account is created from a file with no CAS identity", () => {
   const plan = planMerge({
     incoming: incoming({ identity: { kind: "ucid", value: "9990001" } }),
