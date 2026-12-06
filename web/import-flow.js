@@ -2583,8 +2583,15 @@ export function planMerge({ incoming, existing = {}, today = isoToday() } = {}) 
               incomingState.date));
             return;
           }
-          changes.push({ ...fieldChange("cost", field, oldValue, newValue, newSource,
-            incomingState.date), requiresConfirm: true });
+          if (moneyDifferent(oldValue, newValue) || (typeof oldValue === "string" && oldValue !== newValue)) {
+            // An accepted ask is the value the file carries. The row written on
+            // acceptance must be the one the preview named.
+            next[field] = newValue;
+            next[sourceField] = newSource;
+            next[asOfField] = incomingState.date || "";
+            changes.push({ ...fieldChange("cost", field, oldValue, newValue, newSource,
+              incomingState.date), requiresConfirm: true });
+          }
           return;
         }
         if (!hasOld || newRank > oldRank) {
@@ -2612,6 +2619,10 @@ export function planMerge({ incoming, existing = {}, today = isoToday() } = {}) 
             return;
           }
           if (moneyDifferent(oldValue, newValue) || (typeof oldValue === "string" && oldValue !== newValue)) {
+            // The accepted ask writes the file's fact, with the file as its
+            // source, not just a green light over the stored value.
+            next[field === "cost" ? "costPaise"
+              : field === "purchase" ? "purchaseDate" : field] = newValue;
             changes.push({ ...fieldChange("cost", field, oldValue, newValue,
               incoming?.label || incoming?.kind, incomingState.date), requiresConfirm: true });
           }

@@ -1180,6 +1180,31 @@ test("equal dates ask instead of picking a winner", () => {
   assert.match(plan.warnings.join(" "), /same date/i);
 });
 
+test("an accepted same-date cost conflict writes the file's cost and purchase date", () => {
+  const row = holding({ quantity: 10, cost_paise: 150000,
+    purchase_date: "2024-01-01", as_of: "2026-11-12" });
+  const plan = planMerge({
+    incoming: incoming({ asOf: "2026-11-12", rows: [{ isin: isin(1),
+      label: "9.00% TEST BOND 31 Dec 2026", category: "bond", quantity: 10,
+      valuePaise: null, costPaise: 200000, purchaseDate: "2024-06-06" }] }),
+    existing: existingAccount({
+      snapshot: { source: "broker", asOf: "2026-11-12" },
+      cost: { source: "motilal", asOf: "2026-11-12" },
+      holdings: [row],
+    }),
+    today: "2026-11-14",
+  });
+  assert.equal(plan.summary.ask, 1);
+  const decision = plan.decisions[0];
+  assert.equal(decision.action, "ask");
+  assert.equal(decision.next.costPaise, 200000, "the accepted plan carries the file's cost");
+  assert.equal(decision.next.purchaseDate, "2024-06-06");
+  const written = mergeRowsFromPlan([row], plan,
+    { family: "motilal", label: "Motilal", asOf: "2026-11-12" }, true);
+  assert.equal(written[0].cost_paise, 200000);
+  assert.equal(written[0].purchase_date, "2024-06-06");
+});
+
 test("the preview and the CAS writer keep the same cost when a quantity moves without one", () => {
   const row = holding({ quantity: 10, cost_paise: 100000, as_of: "2026-11-01" });
   const parsed = { asOf: "2026-11-01", transactions: [], holdings: [{ isin: isin(1),
