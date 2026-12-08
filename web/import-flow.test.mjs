@@ -12,6 +12,7 @@ import { casReplacePlan } from "./cas-apply.js";
 import { casRoute } from "./cas.js";
 import { parseZerodhaHoldings } from "./zerodha.js";
 import { rowsFromCsv, parseStatement } from "./parse.js";
+import { parsePortfolioReport, parseTransactionReport } from "./digifinn-reports.js";
 
 // Synthetic identifiers only. The real files are never committed.
 const isin = (n) => `INE${String(n).padStart(9, "0")}`;
@@ -581,6 +582,100 @@ test("an unnamed transactions report stays unplaced when two demats are staged",
   assert.ok(orphan);
   assert.match(orphan.warnings.join(" "), /names no account/i);
   assert.equal(orphan.base, null);
+});
+
+// The tests above hand the bundler an account key. The inbox gets that key from
+// the report's own preamble, so these walk the same detect and parse calls the
+// page makes and prove the header, not the staging order, decides the bundle.
+const REPORT_DEMAT_A = "1200000000000001";
+const REPORT_DEMAT_B = "1200000000000002";
+const holdingsReport = (demat, n) => [
+  "DIGIFINN - HOLDINGS REPORT",
+  `Demat Account No.,${demat}`,
+  "As Of,26 Oct 2026",
+  "ISIN,Bond Name,Purchase date,Qty,Investment Value (₹)",
+  `${other(n)},9.00% TEST BOND ${n} 31 Dec 2030,23-Oct-2026,10,100000`,
+].join("\n");
+const transactionsReport = (demat, n) => [
+  "DIGI FINN - TRANSACTIONS REPORT",
+  ...(demat ? [`Demat Account No.,${demat}`] : []),
+  "ORDER SETTLED",
+  "Date,ISIN,Bond Name,Transaction Type,Quantity (Units),Price / Unit (INR),Total Value (INR)",
+  `01/09/2026,${other(n)},9.00% TEST BOND ${n} 31 Dec 2030,BUY,10,1000,10000`,
+].join("\n");
+
+function inboxEntry(name, body) {
+  const detected = detectImportFile({ name, text: body });
+  const parsed = detected.kind === "digifinn-portfolio"
+    ? parsePortfolioReport(body, name) : parseTransactionReport(body, name);
+  assert.ok(parsed, `${name} parses as ${detected.kind}`);
+  assert.equal(parsed.error, null, `${name} reads`);
+  // The inbox keeps the parsed demat as the entry's account (web/index.html).
+  const entry = { kind: detected.kind, name, asOf: parsed.asOf || "",
+    accountKey: parsed.demat || "", accountKind: parsed.demat ? "bo" : "",
+    rows: [], trades: [] };
+  if (detected.kind === "digifinn-portfolio") {
+    entry.rows = parsed.rows.map((row) => ({ isin: row.isin, label: row.label,
+      category: "bond", quantity: row.quantity, costPaise: row.cost_paise,
+      purchaseDate: row.purchase_date }));
+  } else {
+    entry.trades = parsed.rows.map((row) => ({ isin: row.isin, label: row.label,
+      date: row.date, type: row.type, quantity: row.quantity,
+      costPaise: row.value_paise }));
+  }
+  return entry;
+}
+
+test("each parsed transactions report keeps the demat its own header prints", () => {
+  const entries = [
+    inboxEntry("holdings-a.csv", holdingsReport(REPORT_DEMAT_A, 21)),
+    inboxEntry("holdings-b.csv", holdingsReport(REPORT_DEMAT_B, 22)),
+    inboxEntry("transactions-a.csv", transactionsReport(REPORT_DEMAT_A, 21)),
+    inboxEntry("transactions-b.csv", transactionsReport(REPORT_DEMAT_B, 22)),
+  ];
+  assert.equal(entries[2].kind, "digifinn-transactions");
+  assert.equal(entries[2].accountKey, REPORT_DEMAT_A);
+  const bundles = groupBundles([...entries].reverse());
+  assert.equal(bundles.length, 2, "one bundle per demat, not one merged set");
+  const a = bundles.find((bundle) => bundle.accountKey === REPORT_DEMAT_A);
+  const b = bundles.find((bundle) => bundle.accountKey === REPORT_DEMAT_B);
+  assert.ok(a, `a bundle for ${REPORT_DEMAT_A}`);
+  assert.ok(b, `a bundle for ${REPORT_DEMAT_B}`);
+  assert.deepEqual(a.trades.map((trade) => trade.isin), [other(21)]);
+  assert.deepEqual(b.trades.map((trade) => trade.isin), [other(22)]);
+  assert.equal(a.optional.filter((file) => file.kind === "digifinn-transactions").length, 1);
+  assert.equal(b.optional.filter((file) => file.kind === "digifinn-transactions").length, 1);
+});
+
+test("a parsed transactions report with no account line asks instead of guessing", () => {
+  const bundles = groupBundles([
+    inboxEntry("holdings-a.csv", holdingsReport(REPORT_DEMAT_A, 21)),
+    inboxEntry("holdings-b.csv", holdingsReport(REPORT_DEMAT_B, 22)),
+    inboxEntry("transactions-unnamed.csv", transactionsReport("", 22)),
+  ]);
+  assert.equal(bundles.length, 3);
+  const unnamed = bundles.find((bundle) => bundle.ambiguousAccount);
+  assert.ok(unnamed, "the unnamed report is its own unplaced row");
+  assert.equal(unnamed.ready, false);
+  assert.match(unnamed.warnings.join(" "), /names no account/i);
+  for (const bundle of bundles.filter((item) => item.base?.kind === "digifinn-portfolio")) {
+    assert.equal(bundle.trades.length, 0, "no portfolio inherits the unnamed trades");
+  }
+});
+
+test("a parsed transactions report never joins a portfolio with another demat", () => {
+  const bundles = groupBundles([
+    inboxEntry("holdings-a.csv", holdingsReport(REPORT_DEMAT_A, 21)),
+    inboxEntry("transactions-b.csv", transactionsReport(REPORT_DEMAT_B, 22)),
+  ]);
+  assert.equal(bundles.length, 2);
+  const a = bundles.find((bundle) => bundle.accountKey === REPORT_DEMAT_A);
+  const b = bundles.find((bundle) => bundle.accountKey === REPORT_DEMAT_B);
+  assert.ok(a, `a bundle for ${REPORT_DEMAT_A}`);
+  assert.ok(b, `a bundle for ${REPORT_DEMAT_B}`);
+  assert.equal(a.trades.length, 0);
+  assert.equal(b.base.kind, "digifinn-transactions");
+  assert.deepEqual(b.trades.map((trade) => trade.isin), [other(22)]);
 });
 
 test("a DigiFinn buy after the custody date adds, one inside it does not", () => {
