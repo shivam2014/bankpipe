@@ -1747,7 +1747,7 @@ import { detectImportFile, groupBundles, groupResolvedPlans, accountMatches, pla
   importPlanPrimary, importNoWorkCopy, duplicateFileLabel, brokerDematAccounts,
   nextAccountMeta,
   IMPORT_REPORT_GUIDE,
-  normalizeAccount, parseTradebook, parseTradebookMatrix,
+  normalizeAccount, parseTradebook, parseTradebookMatrix, fileIdentity,
   IMPORT_KINDS as INBOX_KINDS } from "./import-flow.js";
 import { applyHoldingsFile, holdingsKeptDetail } from "./holdings-file.js";
 import { offersPasswordRetry, passwordFailure, PDF_PASSWORD_WRONG }
@@ -7523,8 +7523,16 @@ function bpImportResolveBroker(bundle) {
   bundle.create = bundle.canCreate && !!bundle.base;
   // A person may always overrule a match and start a new account. The old
   // automatic create is still only offered when nothing matched; this flag is
-  // what the row's account menu uses.
-  bundle.createOffered = !!bundle.base;
+  // what the row's account menu uses. A demat already on file is the one
+  // identity that makes a second account a duplicate. A UCID or client ID is
+  // not: one client can own several demats, so Create stays available there.
+  const printed = fileIdentity({ accountKey: bundle.accountKey,
+    accountKind: bundle.accountKind });
+  const printedDemat = !!printed && (printed.kind === "bo" || printed.kind === "demat");
+  // Any account carrying the printed demat already, including a duplicate pair,
+  // makes a new account a copy. The matcher's tie still asks which one.
+  const dematOnFile = bundle.match.matches.some((match) => match.identity);
+  bundle.createOffered = !!bundle.base && !(printedDemat && dematOnFile);
   bundle.createChoice = createChoice;
   // The investment report prints the holder but no demat. Use the name it
   // prints so the account is not just "DigiFinn" when the report names a person.

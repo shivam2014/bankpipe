@@ -385,6 +385,83 @@ test("an identity match names the account even with no overlapping ISIN", () => 
   assert.equal(accountMatches(file, accounts).attachId, "demat-1");
 });
 
+test("a printed demat never attaches to a different account by ISIN overlap", () => {
+  // The incident: a holdings file prints demat …0907, and every one of its 16
+  // ISINs sits on a Motilal account whose only key is UCID 9990001. The UCID
+  // names the client, not this demat, so the overlap is not an identity.
+  const demat = "9999000000000907";
+  const rows = Array.from({ length: 16 }, (_, i) => ({ isin: other(i + 1) }));
+  const motilal = { id: "motilal-1", label: "Demat · Motilal Oswal · UCID 9990001",
+    category: "demat", subtype: "equity", number: "9990001",
+    meta: meta({ broker_only: "1", ucid: "9990001", identity_source: "motilal",
+      dp: "Motilal Oswal" }),
+    holdings: rows.map((row) => ({ security_id: row.isin })) };
+  const file = { accountKey: demat, accountKind: "bo", family: "digifinn", rows };
+  const result = accountMatches(file, [motilal]);
+  assert.equal(result.matches.length, 0, "a different demat is not a candidate");
+  assert.equal(result.bestId, "");
+  assert.equal(result.attachId, "", "16 of 16 ISINs are not an identity");
+  assert.equal(result.identityId, "");
+});
+
+test("a printed demat still attaches to the account that carries it", () => {
+  const demat = "9999000000000907";
+  const account = { id: "demat-0907", label: "Demat · DigiFinn · …0907",
+    category: "demat", subtype: "equity", number: demat,
+    meta: meta({ broker_source: "digifinn", dp: "DigiFinn" }),
+    holdings: [{ security_id: other(1) }] };
+  const file = { accountKey: demat, accountKind: "bo", family: "digifinn",
+    rows: [{ isin: other(1) }] };
+  const result = accountMatches(file, [account]);
+  assert.equal(result.attachId, "demat-0907");
+  assert.equal(result.identityId, "demat-0907");
+  assert.equal(result.tie, false);
+});
+
+test("a printed demat fills the one same-broker account with no identity yet", () => {
+  // The Investment Report creates the account before any report prints a demat.
+  // The first holdings report is that account's identity, not a new account.
+  const demat = "9999000000000907";
+  const rows = [{ isin: other(1) }, { isin: other(2) }];
+  const account = { id: "digifinn-new", label: "Demat · DigiFinn · TEST HOLDER",
+    category: "demat", subtype: "equity", number: "",
+    meta: meta({ broker_only: "1", broker_source: "digifinn", dp: "DigiFinn",
+      identity_source: "digifinn", holdings_provisional: "1" }),
+    holdings: rows.map((row) => ({ security_id: row.isin })) };
+  const file = { accountKey: demat, accountKind: "bo", family: "digifinn", rows };
+  const result = accountMatches(file, [account]);
+  assert.equal(result.matches.length, 1);
+  assert.equal(result.matches[0].identityFill, true);
+  assert.equal(result.attachId, "digifinn-new");
+  assert.equal(result.identityId, "");
+});
+
+test("two accounts under one printed demat are a tie, not a silent pick", () => {
+  const demat = "9999000000000907";
+  const accounts = ["one", "two"].map((id) => ({ id, label: id, category: "demat",
+    subtype: "equity", number: demat, holdings: [{ security_id: other(1) }] }));
+  const result = accountMatches({ accountKey: demat, accountKind: "bo", rows: [] },
+    accounts);
+  assert.equal(result.matches.length, 2);
+  assert.equal(result.tie, true);
+  assert.equal(result.attachId, "");
+  assert.equal(result.identityId, "");
+});
+
+test("a CAS near match at full overlap is a choice, not an attachment", () => {
+  const demat = "9999000000000907";
+  const rows = Array.from({ length: 16 }, (_, i) => ({ isin: other(i + 1) }));
+  const broker = { id: "broker-only", label: "Demat · Motilal Oswal · UCID 9990001",
+    category: "demat", subtype: "equity", number: "",
+    meta: meta({ broker_only: "1", ucid: "9990001", identity_source: "motilal" }),
+    holdings: rows.map((row) => ({ security_id: row.isin })) };
+  const result = accountMatches({ accountKey: demat, accountKind: "bo", rows },
+    [broker], { forCas: true });
+  assert.equal(result.matches.length, 1, "the person can still choose the broker account");
+  assert.equal(result.matches[0].hits, 16);
+  assert.equal(result.attachId, "", "overlap never overrides a printed demat");
+});
+
 test("the two CAS data facts produce the expected account hits", () => {
   const nsdl = { accountKey: "IN99990001344321", accountKind: "bo",
     rows: [

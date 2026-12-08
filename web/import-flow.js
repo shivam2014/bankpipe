@@ -1033,6 +1033,16 @@ function identityFor(file) {
 }
 
 /**
+ * The identity a file prints, as the matcher reads it. Public so the page's
+ * create offer uses the same rule as attachment: `null` means no identity.
+ * @param {{accountKey?: string, accountKind?: string}} file
+ * @returns {{kind: string, value: string}|null}
+ */
+export function fileIdentity(file) {
+  return identityFor(file);
+}
+
+/**
  * Every account this file could belong to, best first. A BO ID, a broker UCID
  * and a client ID are identity hits; an ISIN is an overlap hit. An account with
  * no overlapping ISIN still appears when it is named by identity, because a
@@ -1044,9 +1054,18 @@ function identityFor(file) {
  * account, and must not receive a depository snapshot. The identity kind keeps
  * the two apart: a folio number reaches only a fund folio, and a BO ID, UCID or
  * client ID reaches only a custody account, never a fund folio.
+ *
+ * A demat printed on the file is exclusive. It reaches only the account that
+ * carries that BO ID; when none does, ISIN overlap and a client code are not
+ * evidence and the file is offered a new account. The one exception fills an
+ * account that has no identity at all yet, filed under the same broker: that is
+ * the DigiFinn investment report's account meeting its first holdings report,
+ * not a guess at a different demat. A UCID or client ID can name several
+ * demats, so it never overrides a demat the file printed.
  */
 export function accountMatches(file, accounts = [], { forCas = false } = {}) {
   const identity = identityFor(file);
+  const dematIdentity = !!identity && (identity.kind === "bo" || identity.kind === "demat");
   // A row is one fact to place: its ISIN when it has one, else the bond name
   // and terms. Dedupe by that same key, so two lots of one ISIN are one
   // overlap, as before, and a label-only row is one bond.
@@ -1079,6 +1098,7 @@ export function accountMatches(file, accounts = [], { forCas = false } = {}) {
     if (forCas && !isDepositoryAccount(raw)) continue;
     const account = normalizeAccount(raw, raw?.holdings || []);
     let identityKind = "";
+    let identityFill = false;
     if (identity) {
       // A folio is identity. It matches only an account that answers to that
       // folio; ISIN overlap must not attach it to a different folio of the same
@@ -1087,14 +1107,34 @@ export function accountMatches(file, accounts = [], { forCas = false } = {}) {
         if (!isFolioAccount(raw)) continue;
         if (!account.folios.includes(normalizeFolio(identity.value))) continue;
         identityKind = "folio";
+      } else if (dematIdentity) {
+        // A demat is a custody address, not a similarity score. Only the
+        // account that carries the same BO ID can receive the file. A fund
+        // folio or a bond portfolio is not that address.
+        if (!isDepositoryAccount(raw) || isFolioAccount(raw)) continue;
+        const wanted = boId(identity.value).boId;
+        if (wanted && account.boId === wanted) {
+          identityKind = "BO ID";
+        } else if (!account.boId && !account.ucid && !account.clientId
+          && !account.folios.length && brokerToken && brokerNamed(raw)) {
+          // The account exists but has no key yet: a report built it before it
+          // printed a demat. It is the honest home for this demat; overlap is
+          // not part of the reason.
+          identityFill = true;
+        } else if (forCas) {
+          // A depository statement may be the report that gives a broker-only
+          // account its number. It stays a candidate for the person to choose,
+          // never an automatic attachment.
+        } else {
+          // A different demat, a UCID, or a client code is another account. A
+          // shared UCID can name several demats, so it never overrides one.
+          continue;
+        }
       } else {
-        // A BO ID, UCID or client ID is a custody identity. A fund folio
-        // answers to its folio number, never to one of these, so a depository
-        // statement cannot land on a fund account by ISIN overlap either.
+        // A UCID or client ID is a broker key, not a demat. It reaches only a
+        // custody account, never a fund folio.
         if (isFolioAccount(raw)) continue;
-        if ((identity.kind === "bo" || identity.kind === "demat")
-          && account.boId && boId(identity.value).boId === account.boId) identityKind = "BO ID";
-        else if (identity.kind === "ucid" && account.ucid === identity.value) identityKind = "UCID";
+        if (identity.kind === "ucid" && account.ucid === identity.value) identityKind = "UCID";
         else if (identity.kind === "client" && account.clientId === identity.value) identityKind = "client ID";
         else if (identity.kind === "client" && upper(account.number) === identity.value) identityKind = "client ID";
       }
@@ -1111,9 +1151,10 @@ export function accountMatches(file, accounts = [], { forCas = false } = {}) {
         && brokerNamed(raw)) bondHits += 1;
     }
     const hits = isinHits + bondHits;
-    if (!identityKind && !hits) continue;
+    if (!identityKind && !identityFill && !hits) continue;
     matches.push({
       id: account.id, label: account.label, identity: !!identityKind, identityKind,
+      identityFill,
       amcMatch: !!wantedAmc && account.amc === wantedAmc,
       hits, isinHits, bondHits, basis: isinHits ? "isin" : bondHits ? "bond" : "",
       of: wantedRows.length, isins: account.isins, brokerOnly: account.brokerOnly,
@@ -1122,10 +1163,15 @@ export function accountMatches(file, accounts = [], { forCas = false } = {}) {
     });
   }
   matches.sort((a, b) => Number(b.identity) - Number(a.identity)
+    || Number(b.identityFill) - Number(a.identityFill)
     || Number(b.amcMatch) - Number(a.amcMatch)
     || b.hits - a.hits || a.label.localeCompare(b.label));
-  const tie = matches.length > 1 && !matches[0].identity && !matches[1].identity
-    && matches[0].hits === matches[1].hits;
+  const identityHits = matches.filter((match) => match.identity);
+  // Two accounts carrying one printed demat are already a duplicate the person
+  // has to resolve. Picking either would be a silent choice between them.
+  const dematTie = dematIdentity && identityHits.length > 1;
+  const tie = dematTie || (matches.length > 1 && !matches[0].identity && !matches[1].identity
+    && matches[0].hits === matches[1].hits);
   const top = matches[0] || null;
   const share = top && top.of ? top.hits / top.of : 0;
   // One attach rule for both report families. A file's BO ID, UCID or client ID
@@ -1135,13 +1181,23 @@ export function accountMatches(file, accounts = [], { forCas = false } = {}) {
   // in the file is on the account.
   const bondOnly = top?.basis === "bond";
   const enough = bondOnly ? share === 1 : share >= 0.8;
-  const attachId = !tie && top && (top.identity || (top.hits > 0 && enough))
-    ? top.id : "";
+  // A printed demat never attaches by overlap. The only non-BO home is one
+  // account with no identity at all, which cannot contradict the demat and is
+  // filed under the same broker. Two such accounts are a question.
+  const identityFills = matches.filter((match) => match.identityFill);
+  let attachId = "";
+  if (!tie && top) {
+    if (top.identity) attachId = top.id;
+    else if (dematIdentity) {
+      attachId = !identityHits.length && identityFills.length === 1
+        ? identityFills[0].id : "";
+    } else if (top.hits > 0 && enough) attachId = top.id;
+  }
   return {
     matches, total: wantedRows.length, tie,
     bestId: !tie && top ? top.id : "",
     attachId,
-    identityId: top && top.identity ? top.id : "",
+    identityId: top && top.identity && !dematTie ? top.id : "",
   };
 }
 

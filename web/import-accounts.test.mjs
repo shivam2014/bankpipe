@@ -341,6 +341,17 @@ test("a broker file attaches or creates only on the shared match rule", () => {
     "a weak overlap is a question");
 });
 
+test("a demat already on file is not offered a second account", () => {
+  const broker = between("function bpImportResolveBroker", "function bpImportResolveCas");
+  assert.match(broker, /fileIdentity\(\{ accountKey: bundle\.accountKey,/,
+    "the create offer reads the same identity the matcher does");
+  assert.match(broker, /const printedDemat = !!printed && \(printed\.kind === "bo"/);
+  assert.match(broker, /const dematOnFile = bundle\.match\.matches\.some\(\(match\) => match\.identity\)/);
+  assert.match(broker,
+    /bundle\.createOffered = !!bundle\.base && !\(printedDemat && dematOnFile\)/,
+    "a UCID or client match still allows a second demat under that client");
+});
+
 test("the CAS resolver reads the same threshold from the matcher", () => {
   const cas = between("function bpImportResolveCas", "async function bpImportInboxPrepare");
   assert.match(cas, /match\.attachId/);
