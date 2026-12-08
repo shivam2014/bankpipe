@@ -1292,7 +1292,7 @@ test("a bubble opens one short guide and never filters the drop zone", () => {
   assert.match(guide, /data-guide="\$\{guide\.key\}" hidden/);
   assert.match(guide, /guide\.steps/);
   assert.match(guide, /guide\.check/);
-  assert.match(guide, /Then drop it above/);
+  assert.match(guide, /Then drop them above/);
   const toggle = between("window.bpImportTypeToggle", "function renderImport");
   assert.match(toggle, /window\.bpImportTypeOpen === key \? "" : key/);
   assert.match(toggle, /aria-expanded/);
@@ -1369,17 +1369,13 @@ test("the picker carries its broker's steps and format, once", () => {
   assert.match(icici, /Format: CSV/);
   assert.match(icici, /bpImportInboxAdd/);
   const digifinn = between("function digifinnImportReportsHtml", "function iciciImportGuideHtml");
-  assert.match(digifinn,
-    /<li>Holdings Report CSV — Reports &amp; Documents\.<\/li>/);
-  assert.match(digifinn,
-    /<li>Investment Report CSV — adds coupon, yield and maturity\.<\/li>/);
-  assert.match(digifinn,
-    /<li>\[Optional\] Cashflow Future CSV — the upcoming interest schedule\.<\/li>/);
-  assert.doesNotMatch(digifinn, /<li>[^<]*(?:Payouts|Transaction)[^<]*<\/li>/,
+  assert.match(digifinn, /<li>Portfolio Report — Profile → Reports\./);
+  assert.match(digifinn, /<li>\[Optional\] Upcoming Payouts — the interest calendar\.<\/li>/);
+  assert.doesNotMatch(digifinn, /<li>[^<]*(?:Investment|Cashflow)[^<]*<\/li>/,
     "the DigiFinn guide names only the files it uses");
   const typeGuides = between("const IMPORT_TYPE_GUIDES", "function bpImportTypeGuideHtml");
   assert.match(typeGuides,
-    /steps: \["Holdings Report CSV — Reports & Documents\.",\s*"Investment Report CSV — adds coupon, yield and maturity\.",\s*"\[Optional\] Cashflow Future CSV — the upcoming interest schedule\."\]/);
+    /steps: \["Portfolio Report — Profile → Reports\. Your positions, with cost and buy dates\.",\s*"\[Optional\] Upcoming Payouts — the interest calendar\."\]/);
 });
 
 test("every source guide numbers its files and the path to each", () => {
@@ -1393,14 +1389,16 @@ test("every source guide numbers its files and the path to each", () => {
     zerodha: ["Holdings XLSX — Console → Holdings → XLSX, top right of the list."],
     motilal: ["Holding Summary PDF — Profile → Reports → Holding Summary - All Assets → Get Reports → Download from Report Status."],
     icici: ["Demat holdings CSV — Stocks → Demat holdings → Download CSV."],
-    digifinn: ["Holdings Report CSV — Reports & Documents.",
-      "Investment Report CSV — adds coupon, yield and maturity.",
-      "[Optional] Cashflow Future CSV — the upcoming interest schedule."],
+    digifinn: ["Portfolio Report — Profile → Reports. Your positions, with cost and buy dates.",
+      "[Optional] Upcoming Payouts — the interest calendar."],
   };
   for (const [key, lines] of Object.entries(files)) {
     for (const line of lines) {
       assert.ok(guides.includes(line), `${key} lists its file: ${line}`);
-      assert.match(line, /PDF|CSV|XLSX/, `${key} names the format: ${line}`);
+      // DigiFinn's download arrow decides the format; the reader never picks one.
+      if (key !== "digifinn") {
+        assert.match(line, /PDF|CSV|XLSX/, `${key} names the format: ${line}`);
+      }
     }
     assert.match(lines.join(" "), /→|Reports & Documents/,
       `${key} names where to download it`);
