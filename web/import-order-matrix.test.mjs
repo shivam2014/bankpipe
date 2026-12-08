@@ -261,34 +261,31 @@ test("a correction made to a provisional row survives a repeat import", async ()
   assert.equal(row.quantity, 2, "the person's sell stays in the record");
 });
 
-test("C: dated gap trades are applied, and a bare snapshot is adopted", async () => {
-  const base = {
-    identity: { source: "cas", asOf: "2026-11-04" },
-    snapshot: { source: "cas", asOf: "2026-11-04" },
-    cost: { source: "", asOf: "", manual: false },
-    holdings: [{ security_id: isin(1), label: "TEST BOND 1", category: "bond",
-      quantity: 13, cost_paise: 50000, as_of: "2026-11-04" }],
-  };
-  const statement = (trades) => ({ kind: "motilal", label: "Motilal",
-    asOf: "2026-11-10", identity: { kind: "bo", value: BO },
+test("C: a newer Motilal snapshot is adopted, and its drop is recorded", async () => {
+  const store = await emptyStore();
+  // Case B: 13 units held on 4 November.
+  await writeCas(store, casAt("2026-11-04", 13));
+  // Motilal on 10 November is a snapshot of 12. It has no trade view.
+  const result = await writeBroker(store, {
+    family: "motilal", asOf: "2026-11-10", accountKey: BO,
+    broker: "Motilal Oswal", label: "Motilal holdings",
     rows: [{ isin: isin(1), label: "TEST BOND 1", category: "bond",
-      quantity: 14, valuePaise: null, costPaise: null, purchaseDate: "" }],
-    ...(trades ? { trades } : {}) });
-
-  const dated = applyBrokerStatement({ existing: base, today: TODAY,
-    incoming: statement([
-      { isin: isin(1), date: "2026-11-06", quantity: -1 },
-      { isin: isin(1), date: "2026-11-09", quantity: 2 },
-    ]) });
-  assert.equal(dated.mode, "trades", "a trade view is the basis, not the total");
-  assert.equal(dated.rows[0].quantity, 14, "13 held, less 1, plus 2");
-  assert.equal(dated.rows[0].as_of, "2026-11-09", "the last trade's date");
-
-  const bare = applyBrokerStatement({ existing: base, today: TODAY,
-    incoming: statement(null) });
-  assert.equal(bare.mode, "snapshot");
-  assert.equal(bare.rows[0].quantity, 14,
-    "with no trade view, the statement's holdings replace the base");
+      quantity: 12, valuePaise: null, costPaise: 50000,
+      purchaseDate: "2024-06-06" }],
+  });
+  const row = (await listHoldings("d1"))
+    .find((item) => item.security_id === isin(1));
+  assert.equal(result.plan.summary.ask, 0,
+    "the newer custody report is the position, not a question");
+  assert.equal(row.quantity, 12, "the snapshot is adopted");
+  assert.equal(row.as_of, "2026-11-10", "dated by the statement");
+  assert.equal(row.cost_paise, 50000, "the broker fills the cost it carries");
+  const change = (result.plan.decisions || [])
+    .flatMap((decision) => decision.changes || [])
+    .find((item) => item.field === "quantity");
+  assert.ok(change, "the one-unit drop is recorded as a difference");
+  assert.equal(change.from, 13);
+  assert.equal(change.to, 12);
 });
 
 test("an older statement cannot move the snapshot date backwards", async () => {
