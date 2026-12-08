@@ -1,0 +1,323 @@
+// A payout report has no account line. These tests pin how it finds one: the
+// holdings file beside it first, then the demat whose live bonds share its
+// ISINs. The writer only fills payout fields; a row or a quantity is never
+// created by a payout file.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+import { parseUpcomingCashflowMatrix, parsePayoutReport }
+  from "./digifinn-reports.js";
+import { groupBundles, matchPayoutAccount, payoutFileIsins }
+  from "./import-flow.js";
+import { applyPayoutSchedule } from "./payout-file.js";
+
+const require = createRequire(import.meta.url);
+const XLSX = require("./vendor/xlsx.full.min.js");
+const FIXTURES = fileURLToPath(new URL("./fixtures/import/digifinn/",
+  import.meta.url));
+const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+const TODAY = "2026-11-27";
+
+const isin = (n) => `INE${String(n).padStart(9, "0")}`;
+
+function workbookFile(name) {
+  const wb = XLSX.read(readFileSync(`${FIXTURES}${name}`), { type: "buffer" });
+  const matrix = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],
+    { header: 1, raw: true, defval: "" })
+    .map((row) => {
+      let end = row.length;
+      while (end > 0 && row[end - 1] === "") end -= 1;
+      return row.slice(0, end);
+    });
+  const parsed = parseUpcomingCashflowMatrix(matrix, name, TODAY);
+  assert.equal(parsed.error, null);
+  return {
+    kind: "digifinn-cashflow", name, asOf: "", accountKey: "", accountKind: "",
+    parsed, rows: [],
+    termsByIsin: parsed.groups.map((group) => ({
+      isin: group.isin, frequency: group.frequency,
+      interestDate: group.interest_date, payoutPaise: group.amount_paise,
+      futureInterestPaise: group.future_interest_paise,
+      futurePrincipalPaise: group.future_principal_paise,
+      yieldPct: group.yield_pct, investmentPaise: group.investment_paise,
+      investmentDate: group.investment_date,
+    })),
+  };
+}
+
+function payoutsFile() {
+  const parsed = parsePayoutReport(
+    readFileSync(`${FIXTURES}upcoming-payouts.csv`, "utf8"),
+    "upcoming-payouts.csv");
+  assert.equal(parsed.error, undefined);
+  return {
+    kind: "digifinn-payouts", name: "upcoming-payouts.csv", asOf: "",
+    accountKey: "", accountKind: "", parsed, rows: [],
+  };
+}
+
+// The holdings file beside the cashflow: the same two bonds, one demat.
+function holdingsFile(groups, over = {}) {
+  return {
+    kind: "digifinn-portfolio", name: "holdings-report.xlsx", asOf: TODAY,
+    accountKey: "1200000000000001", accountKind: "bo",
+    parsed: { identity: {}, demat: "1200000000000001" },
+    rows: groups.map((group) => ({
+      isin: group.isin, label: group.name || group.isin, category: "bond",
+      quantity: group.quantity, costPaise: group.investment_paise,
+      purchaseDate: group.investment_date, sourceRow: 1,
+    })),
+    ...over,
+  };
+}
+
+function account(id, isins, over = {}) {
+  return {
+    id, label: `Demat ${id}`, category: "demat", subtype: "equity",
+    number: "1200000000000001",
+    meta: JSON.stringify({ dp: "DigiFinn", broker_source: "digifinn" }),
+    holdings: isins.map((value) => ({
+      security_id: value, label: `BOND ${value}`, category: "bond",
+      quantity: 10, cost_paise: 10000000, purchase_date: "2026-01-15",
+    })),
+    ...over,
+  };
+}
+
+test("the holdings file beside the cashflow keeps one bundle and carries the schedule", () => {
+  const cashflow = workbookFile("upcoming-cashflows.xlsx");
+  const groups = cashflow.parsed.groups;
+  const bundles = groupBundles([holdingsFile(groups), cashflow]);
+  assert.equal(bundles.length, 1);
+  const bundle = bundles[0];
+  assert.equal(bundle.base.kind, "digifinn-portfolio");
+  assert.equal(bundle.payout, null, "a payout beside its holdings file is an enrichment");
+  assert.equal(bundle.rows.length, groups.length);
+  assert.equal(bundle.rows[0].isin, groups[0].isin);
+  assert.equal(bundle.rows[0].frequency, "Monthly");
+  assert.ok(bundle.rows[0].futureInterestPaise > 0);
+  assert.ok(bundle.rows[0].futurePrincipalPaise > 0);
+  assert.equal(bundle.rows[0].quantity, 10);
+});
+
+test("a cashflow alone is not a row set; it names the ISINs it wants to enrich", () => {
+  const bundles = groupBundles([workbookFile("upcoming-cashflows.xlsx")]);
+  assert.equal(bundles.length, 1);
+  const bundle = bundles[0];
+  assert.equal(bundle.base, null);
+  assert.ok(bundle.payout);
+  assert.equal(bundle.rows.length, 0);
+  assert.equal(bundle.payout.groups.length, 2);
+  assert.deepEqual(payoutFileIsins(bundle.payout.groups),
+    ["INE000000031", "INE000000032"]);
+});
+
+test("one demat holding the ISINs is the one home the file attaches to", () => {
+  const file = workbookFile("upcoming-cashflows.xlsx");
+  const groups = file.parsed.groups;
+  const match = matchPayoutAccount({
+    groups,
+    accounts: [account("demat-a", groups.map((group) => group.isin))],
+  });
+  assert.equal(match.total, 2);
+  assert.equal(match.matches.length, 1);
+  assert.equal(match.tie, false);
+  assert.equal(match.attachId, "demat-a");
+  assert.equal(match.bestId, "demat-a");
+});
+
+test("a payout file shares the same overlap rule as a holdings report", () => {
+  const file = payoutsFile();
+  const groups = file.parsed.groups;
+  const match = matchPayoutAccount({
+    groups,
+    accounts: [account("demat-a", ["INE000000001", "INE000000002"])],
+  });
+  assert.equal(match.total, 2);
+  assert.equal(match.matches[0].hits, 2);
+  assert.equal(match.attachId, "demat-a");
+});
+
+test("two plausible demats ask and recommend the larger overlap", () => {
+  const groups = [1, 2, 3, 4, 5].map((n) => ({ isin: isin(n) }));
+  const match = matchPayoutAccount({
+    groups,
+    accounts: [
+      account("demat-a", groups.map((group) => group.isin)),
+      account("demat-b", groups.slice(0, 4).map((group) => group.isin)),
+    ],
+  });
+  assert.equal(match.tie, true, "two demats above the bar are never an automatic attach");
+  assert.equal(match.attachId, "");
+  assert.equal(match.plausible.length, 2);
+  assert.equal(match.bestId, "demat-a", "the best overlap leads the choice");
+});
+
+test("equal overlap is still a question, never a pick by order", () => {
+  const groups = [1, 2].map((n) => ({ isin: isin(n) }));
+  const match = matchPayoutAccount({
+    groups,
+    accounts: [
+      account("demat-a", groups.map((group) => group.isin)),
+      account("demat-b", groups.map((group) => group.isin)),
+    ],
+  });
+  assert.equal(match.tie, true);
+  assert.equal(match.attachId, "");
+  assert.equal(match.bestId, "demat-a");
+  assert.equal(match.matches.length, 2);
+});
+
+test("no demat holding an ISIN leaves the file unplaced", () => {
+  const file = workbookFile("upcoming-cashflows.xlsx");
+  const match = matchPayoutAccount({
+    groups: file.parsed.groups,
+    accounts: [account("demat-other", ["INE000000001"])],
+  });
+  assert.equal(match.matches.length, 0);
+  assert.equal(match.attachId, "");
+  assert.equal(match.tie, false);
+  assert.equal(match.bestId, "");
+});
+
+test("a cost record and a fund folio are not custody homes for a payout file", () => {
+  const file = workbookFile("upcoming-cashflows.xlsx");
+  const isins = file.parsed.groups.map((group) => group.isin);
+  const match = matchPayoutAccount({
+    groups: file.parsed.groups,
+    accounts: [
+      account("cost-record", isins, {
+        category: "bonds", subtype: "bond",
+        meta: JSON.stringify({ cost_only: true }),
+      }),
+      account("fund-folio", isins, { subtype: "mutual fund",
+        number: "999900001234" }),
+    ],
+  });
+  assert.equal(match.matches.length, 0);
+  assert.equal(match.attachId, "");
+});
+
+test("saving a schedule fills payout fields and never adds or resizes a position", () => {
+  const file = workbookFile("upcoming-cashflows.xlsx");
+  const groups = file.parsed.groups;
+  const positions = [
+    { security_id: groups[0].isin, label: "BOND A", category: "bond", quantity: 10,
+      cost_paise: 10000000, value_paise: 11000000, payout_paise: 1,
+      interest_date: "2020-01-01", returned_paise: null, source: "cas" },
+    { security_id: groups[1].isin, label: "BOND B", category: "bond", quantity: 20,
+      cost_paise: 20000000, value_paise: 21000000, payout_paise: 2,
+      interest_date: "2020-01-01", returned_paise: 0, source: "cas" },
+    { security_id: "INE000000099", label: "BOND C", category: "bond", quantity: 5,
+      cost_paise: 5000000, value_paise: 5100000, source: "manual" },
+  ];
+  const applied = applyPayoutSchedule({
+    positions, groups, fileName: file.name, source: "cashflow",
+    brokerLabel: "DigiFinn", today: TODAY,
+  });
+  assert.equal(applied.matched, 2);
+  assert.equal(applied.rows.length, positions.length, "a payout file never adds a row");
+  assert.equal(applied.rows[2], positions[2], "a row outside the file is untouched");
+  for (const index of [0, 1]) {
+    assert.equal(applied.rows[index].quantity, positions[index].quantity);
+    assert.equal(applied.rows[index].cost_paise, positions[index].cost_paise);
+    assert.equal(applied.rows[index].label, positions[index].label);
+    assert.equal(applied.rows[index].source, positions[index].source);
+    assert.equal(applied.rows[index].frequency,
+      index === 0 ? "Monthly" : "Quarterly");
+    assert.ok(applied.rows[index].future_interest_paise > 0);
+    assert.ok(applied.rows[index].future_principal_paise > 0);
+  }
+  assert.deepEqual(applied.unheld, []);
+  assert.equal(applied.meta.payout_source, "DigiFinn Cashflow Future");
+  assert.equal(applied.meta.payout_file, "upcoming-cashflows.xlsx");
+});
+
+test("saving the same schedule twice changes nothing the second time", () => {
+  const file = workbookFile("upcoming-cashflows.xlsx");
+  const positions = file.parsed.groups.map((group) => ({
+    security_id: group.isin, category: "bond", quantity: group.quantity,
+    cost_paise: group.investment_paise,
+  }));
+  const once = applyPayoutSchedule({
+    positions, groups: file.parsed.groups, fileName: file.name,
+    source: "cashflow", today: TODAY,
+  });
+  const twice = applyPayoutSchedule({
+    positions: once.rows, groups: file.parsed.groups, fileName: file.name,
+    source: "cashflow", today: TODAY,
+  });
+  assert.equal(twice.matched, once.matched);
+  assert.equal(twice.changed, 0);
+});
+
+test("an ISIN the account does not hold has no schedule to save and is named", () => {
+  const file = workbookFile("upcoming-cashflows.xlsx");
+  const groups = file.parsed.groups;
+  const positions = [{ security_id: groups[0].isin, label: "BOND A",
+    category: "bond", quantity: 10, cost_paise: 10000000 }];
+  const applied = applyPayoutSchedule({
+    positions, groups, fileName: file.name, source: "cashflow", today: TODAY,
+  });
+  assert.equal(applied.matched, 1);
+  assert.equal(applied.rows.length, 1);
+  assert.deepEqual(applied.unheld, [groups[1].isin]);
+});
+
+test("a matured row is history, not a home for a new schedule", () => {
+  const file = workbookFile("upcoming-cashflows.xlsx");
+  const groups = file.parsed.groups;
+  const positions = groups.map((group) => ({
+    security_id: group.isin, category: "bond", quantity: 0,
+    cost_paise: 10000000,
+  }));
+  const applied = applyPayoutSchedule({
+    positions, groups, fileName: file.name, source: "cashflow", today: TODAY,
+  });
+  assert.equal(applied.matched, 0);
+  assert.deepEqual(applied.unheld.sort(), groups.map((group) => group.isin).sort());
+});
+
+// --- the page wiring --------------------------------------------------------
+
+const between = (start, end) => {
+  const from = html.indexOf(start);
+  const to = html.indexOf(end, from + start.length);
+  assert.ok(from >= 0 && to > from, `could not read ${start} … ${end}`);
+  return html.slice(from, to);
+};
+
+test("a payout row has one press, and an unplaced file says what to add", () => {
+  const status = between("function bpImportPlanStatus", "function bpImportPlanAccountDetails");
+  assert.match(status, /if \(plan\.payout\)/);
+  assert.match(status, /label: "Unplaced"/);
+  assert.match(status, /No account on file holds these ISINs/);
+  assert.match(status, /bundle\.match\.tie/);
+  const suggested = between("function bpImportSuggestedId", "function bpImportAccountOptionHtml");
+  assert.match(suggested, /if \(bundle\.payout\) return bundle\.match\?\.bestId/,
+    "the best overlap is the recommendation, never a silent pick");
+  const actions = between("function bpImportPlanActions", "function bpImportPlanRowHtml");
+  assert.match(actions, /status\.key === "ready" && plan\.payout/);
+  assert.match(actions, /Save \$\{count\} payout schedule/);
+  const resolve = between("function bpImportResolvePayout", "function bpImportResolveBroker");
+  assert.match(resolve, /matchPayoutAccount\(\{ groups: bundle\.payout\.groups, accounts \}\)/);
+  assert.match(resolve, /bundle\.rows = \[\]/, "a payout file never becomes a row set");
+  assert.match(resolve, /bundle\.locked = true/);
+});
+
+test("a saved payout plan leaves the queue and its ready count", () => {
+  const apply = between("window.bpImportApplyPlan = async",
+    "window.bpImportApplyAll = async");
+  assert.match(apply, /if \(plan\.payout\)/);
+  assert.match(apply, /bpImportApplyPayout\(plan, opts\)/);
+  assert.match(apply, /bpImportFinishPayout\(plan, applied, receiptFiles, opts\)/);
+  const finish = between("async function bpImportFinishPayout",
+    "window.bpImportApplyPlan = async");
+  assert.match(finish, /state\.entries = state\.entries\.filter/);
+  assert.match(finish, /bpImportInboxPrepare\(true\)/);
+  assert.match(finish, /state\.receipts/);
+  assert.match(finish, /schedule.*saved to/);
+});

@@ -1721,6 +1721,7 @@ import { bondHoldingsCsv } from "./bond-csv.js";
 import { parsePortfolioReport, parsePortfolioMatrix, parseUpcomingCashflowMatrix,
   parseInvestmentReport, parseTransactionReport,
   parsePayoutReport, parseCashflowReport } from "./digifinn-reports.js";
+import { applyPayoutSchedule } from "./payout-file.js";
 import { matchDemat } from "./portfolio-match.js";
 import { dematText } from "./demat-card.js";
 import { reconCardHtml, reconEligible, reconHasCard, reconDismissKey,
@@ -1745,7 +1746,7 @@ import { detectImportFile, groupBundles, groupResolvedPlans, accountMatches, pla
   planHasWork, planNetChange,
   importAccountSummary, importAccountGaps, bondGapBanner, bondImportOf,
   importPlanPrimary, importNoWorkCopy, duplicateFileLabel, brokerDematAccounts,
-  nextAccountMeta,
+  nextAccountMeta, matchPayoutAccount,
   IMPORT_REPORT_GUIDE,
   normalizeAccount, parseTradebook, parseTradebookMatrix, fileIdentity,
   IMPORT_KINDS as INBOX_KINDS } from "./import-flow.js";
@@ -7473,11 +7474,65 @@ function bpImportAggregatePlans(plans) {
     identityOnly: plans.length > 0 && plans.every((plan) => plan?.identityOnly) };
 }
 
+// A payout file prints no account line. It resolves to one custody demat by
+// the ISINs it names: one plausible overlap attaches, several ask with the best
+// overlap recommended, none stays unplaced. Its card is locked to itself so a
+// holdings import for the same account cannot fold it in and hide the press.
+function bpImportResolvePayout(bundle, accounts) {
+  const state = bpImportInboxState();
+  const match = matchPayoutAccount({ groups: bundle.payout.groups, accounts });
+  bundle.match = match;
+  const chosen = String(state.choices[bundle.key] || "");
+  let targetId = chosen === "__create__" ? "" : chosen;
+  if (targetId && !bpImportAccountRow(targetId)) targetId = "";
+  if (!targetId && match.attachId) targetId = match.attachId;
+  const today = new Date().toISOString().slice(0, 10);
+  const preview = (row) => applyPayoutSchedule({
+    positions: row?.holdings || [], groups: bundle.payout.groups,
+    fileName: bundle.payout.fileName, source: bundle.payout.source,
+    brokerLabel: bondBroker("digifinn").label, today,
+  });
+  let applied = targetId ? preview(bpImportAccountRow(targetId)) : null;
+  // A stale answer is not a placement: the account must still hold an ISIN in
+  // this file. Without one there is nothing to save, so it asks again.
+  if (applied && !applied.matched) {
+    targetId = "";
+    applied = null;
+  }
+  bundle.payoutPreview = applied;
+  bundle.targetId = targetId;
+  bundle.rows = [];
+  bundle.base = null;
+  bundle.locked = true;
+  bundle.canCreate = false;
+  bundle.create = false;
+  bundle.createOffered = false;
+  bundle.createChoice = false;
+  bundle.holder = "";
+  bundle.createLabel = "";
+  bundle.plan = {
+    payout: true,
+    summary: { added: 0, updated: applied?.matched || 0, kept: 0, ask: 0,
+      flagged: 0, skipped: 0, manualOnly: 0, history: 0 },
+    warnings: [], blocking: false, decisions: [],
+  };
+  bundle.ready = !!targetId && !!applied?.matched;
+  bundle.needsChoice = !targetId && match.matches.length > 0;
+  bundle.accounts = targetId ? [targetId] : [];
+}
+
 function bpImportResolveBroker(bundle) {
   const state = bpImportInboxState();
   const accounts = (state.accountRows || []).map((row) => ({
     ...row.account, holdings: row.holdings,
   }));
+  // A payout report names no account at all, so its ISINs are the only
+  // evidence. A payout file that somehow prints a demat keeps the holdings
+  // rule instead: identity wins and overlap never overrides it.
+  if (bundle.payout && !bundle.accountKey) {
+    bpImportResolvePayout(bundle, accounts);
+    return;
+  }
   bundle.match = accountMatches({
     accountKey: bundle.accountKey, accountKind: bundle.accountKind,
     family: bundle.family, rows: bundle.rows,
@@ -8015,8 +8070,59 @@ function bpImportRemovals(bundle) {
     rows, duplicates };
 }
 
+// A payout card is a schedule, not a row set. Its summary counts the schedules
+// that will land on the chosen account; the queue's own status knows whether an
+// account is still missing. The plan is ready only when a home exists and at
+// least one bond in the file is held there.
+function bpImportPayoutPlan(group, bundle) {
+  const applied = bundle.payoutPreview || null;
+  const matched = applied?.matched || 0;
+  const warnings = [];
+  if (!bundle.targetId && !bundle.match?.matches?.length) {
+    warnings.push("No account on file holds these ISINs. Import the holdings report for this account first.");
+  } else if (!bundle.targetId) {
+    warnings.push(bundle.match?.tie
+      ? `${bundle.match.plausible.length} accounts hold at least 80% of these ISINs. `
+        + "The best overlap is recommended; choose the one this download belongs to."
+      : "No account holds at least 80% of these ISINs. Choose the one this download belongs to.");
+  }
+  if (matched && applied.unheld.length) {
+    const count = applied.unheld.length;
+    warnings.push(`${count} bond${count === 1 ? " is" : "s are"} in this file but not `
+      + `held here; ${count === 1 ? "its" : "their"} schedule is not saved.`);
+  }
+  bundle.noWork = false;
+  return {
+    key: group.key,
+    head: bundle,
+    bundles: [bundle],
+    extraBundles: [],
+    accounts: group.accounts || [],
+    accountCount: 1,
+    files: bpImportPlanFiles([bundle]),
+    acceptAsk: false,
+    summary: { added: 0, updated: matched, kept: 0, ask: 0, flagged: 0,
+      skipped: 0, manualOnly: 0, history: 0 },
+    net: { added: 0, updated: matched, removed: 0, history: 0, soldCost: 0 },
+    removals: 0,
+    removalPaise: 0,
+    removalRows: [],
+    removalDuplicates: [],
+    warnings,
+    extras: [],
+    noWork: false,
+    noWorkCopy: null,
+    ready: !!bundle.targetId && matched > 0,
+    needsChoice: !!bundle.needsChoice,
+    splitCas: false,
+    payout: true,
+    payoutMatched: matched,
+  };
+}
+
 function bpImportPlanForBundles(group, bundles) {
   const head = bundles[0];
+  if (head?.payout) return bpImportPayoutPlan(group, head);
   const extraBundles = bundles.slice(1);
   const acceptAsk = bundles.some((bundle) => bundle.acceptAsk);
   const chains = [];
@@ -8133,8 +8239,8 @@ function bpImportPlanForBundles(group, bundles) {
 function bpImportPlans(bundles = []) {
   const grouped = groupResolvedPlans(bundles.map((bundle) => ({
     key: bundle.key, family: bundle.family, accounts: bundle.accounts || [],
-    locked: bundle.family === "cas"
-      && (bundle.base?.parsed?.transactions || []).length > 0,
+    locked: !!bundle.locked || (bundle.family === "cas"
+      && (bundle.base?.parsed?.transactions || []).length > 0),
   })));
   const byKey = new Map((bundles || []).map((bundle) => [bundle.key, bundle]));
   const plans = grouped.map((group) => bpImportPlanForBundles(group,
@@ -8238,8 +8344,10 @@ function bpImportMatchHtml(bundle) {
   // A plan with nothing to write has no account to choose. Its reason line and
   // the More disclosure say why, instead of offering an account it cannot use.
   if (bundle.noWork) return "";
-  // Every depository account is a possible home, not only the ones the matcher
-  // scored. A person may file this report under another demat on purpose.
+  // Every depository account is a possible home for a holdings report, not only
+  // the ones the matcher scored. A person may file it under another demat on
+  // purpose. A payout file offers only the accounts that share an ISIN: any
+  // other choice would save nothing.
   const matches = bpImportAccountCandidates(bundle);
   const chosen = bundle.createChoice ? "__create__" : (bundle.targetId || "");
   const proposal = createProposal({ family: bundle.family, key: bundle.accountKey,
@@ -8271,7 +8379,9 @@ function bpImportMatchHtml(bundle) {
   const noMatch = !matches.length && !bundle.targetId
     ? `<div class="import-empty-state">${bundle.family === "icici"
       ? "No demat on file holds these ISINs. Importing creates a new ICICI Direct demat."
-      : "No account matches this file."}</div>`
+      : bundle.payout
+        ? "No demat on file holds these ISINs. Import its holdings report, then import this file again."
+        : "No account matches this file."}</div>`
     : "";
   return `${noMatch}
     ${list ? `<div class="import-account-list">${list}</div>` : ""}`;
@@ -9034,6 +9144,13 @@ function bpImportEntryConsequence(entry, plan, bundle = plan.head) {
   if (entry.kind === "bank") {
     return consequence({ kind: "bank", parsed: entry.parsed });
   }
+  if (bundle?.payout) {
+    const total = (bundle.payout.isins || []).length;
+    const matched = Number(plan.payoutMatched || 0);
+    return matched
+      ? `${matched} of ${total} payout schedule${total === 1 ? "" : "s"} match`
+      : `${total} payout schedule${total === 1 ? "" : "s"}`;
+  }
   const receipt = plan.head === bundle ? bundle.plan
     : (plan.extras || []).find((item) => item.bundleKey === bundle.key)?.plan;
   if ((bundle.targetId || bundle.createChoice) && receipt) {
@@ -9052,6 +9169,7 @@ function bpImportEntryConsequence(entry, plan, bundle = plan.head) {
 }
 
 function bpImportFileIsins(bundle) {
+  if (bundle?.payout) return new Set(bundle.payout.isins || []);
   return new Set((bundle.rows || [])
     .map((row) => String(row.isin || "").toUpperCase()).filter(Boolean));
 }
@@ -9078,6 +9196,10 @@ function bpImportAccountCandidates(bundle, { forCas = false, target = null } = {
   const of = fileIsins.size || Number(source?.total || 0);
   const seen = new Set(matches.map((match) => match.id));
   const out = matches.map((match) => ({ ...match, of: match.of || of }));
+  // A payout file has one plausible home, or a short list of accounts that
+  // share its ISINs. A demat that holds none of them is not a candidate: the
+  // choice would save nothing.
+  if (bundle.payout) return out;
   const current = forCas ? target?.targetId : bundle.targetId;
   if (current && !seen.has(current)) {
     const row = bpImportAccountRow(current);
@@ -9115,6 +9237,7 @@ function bpImportChoiceEvidence(match) {
 }
 
 function bpImportSuggestedId(bundle, { forCas = false, target = null } = {}) {
+  if (bundle.payout) return bundle.match?.bestId || "";
   const attach = (forCas ? target?.match : bundle.match)?.attachId || "";
   if (attach) return attach;
   const offered = forCas
@@ -9229,6 +9352,18 @@ function bpImportPlanStatus(plan) {
     return { key: "gate", label: "Needs the broker first", tone: "warn",
       note: `Import the ${plan.gate.label} report first.` };
   }
+  if (plan.payout) {
+    if (bundle.targetId) return { key: "ready", label: "Ready", tone: "good", note: "" };
+    if (!bundle.match?.matches?.length) {
+      return { key: "account", label: "Unplaced", tone: "warn",
+        note: "No account on file holds these ISINs. Import the holdings report for this account first." };
+    }
+    return { key: "account", label: "Needs an account", tone: "warn",
+      note: bundle.match.tie
+        ? `${bundle.match.matches.length} accounts share these ISINs. The best overlap is `
+          + "recommended; choose one."
+        : "No account holds 80% of these ISINs. Choose where this file belongs." };
+  }
   if (plan.noWork) {
     const reason = String(plan.noWorkCopy?.reason || "Nothing to import yet.")
       .replace(/^Nothing to import yet\s*[—–-]\s*/, "")
@@ -9311,6 +9446,9 @@ function bpImportPlanAccountDetails(plan, status) {
   // its own line, and the row carries the one press.
   if (bundle.family === "cas"
     && (bpImportCasNewTargets(bundle).length || bpImportCasInlineCreate(plan))) return "";
+  // An unplaced payout file has no account to choose. The row's note already
+  // says what to do; an empty disclosure would only repeat it.
+  if (bundle.payout && !bundle.match?.matches?.length) return "";
   const body = bundle.family === "cas"
     ? bpImportCasAccountsHtml(bundle) : bpImportMatchHtml(bundle);
   if (!body) return "";
@@ -9393,6 +9531,11 @@ function bpImportPlanActions(plan, status, entry, first = true) {
         onclick="bpImportCreateAndImport(${jsArg(plan.key)}, ${jsArg(bundle.key)},
           ${jsArg(bundle.key)})">${esc(proposal)} and import</button>`);
     }
+  } else if (status.key === "ready" && plan.payout) {
+    const count = Number(plan.payoutMatched || 0);
+    buttons.push(`<button class="btn primary"
+      onclick="bpImportApplyPlan(${jsArg(plan.key)})">Save ${count} payout schedule${
+      count === 1 ? "" : "s"}</button>`);
   } else if (status.key === "ready") {
     buttons.push(`<button class="btn primary"
       onclick="bpImportApplyPlan(${jsArg(plan.key)})">Import this file</button>`);
@@ -10879,6 +11022,80 @@ function bpImportReceipt({ identityOnly = false, live = 0, label = "", removed =
   return { headline, facts: lines.slice(0, 3) };
 }
 
+// A payout file writes schedules, never positions. The account page and the
+// queue call the same pure writer, so both save the same fields on the same
+// ISINs. The queue's receipt names an unheld bond instead of inventing a row.
+async function bpImportApplyPayout(plan, opts = {}) {
+  const store = await import("./db.js");
+  const bundle = plan.head;
+  const targetId = bundle.targetId || "";
+  if (!targetId) {
+    bpImportInboxStatus("Choose the account this payout file belongs to first.", "bad");
+    return { ok: false };
+  }
+  const account = (await store.listAccounts()).find((item) => item.id === targetId);
+  if (!account) {
+    bpImportInboxStatus("That account is no longer here.", "bad");
+    return { ok: false };
+  }
+  const holdings = await store.listHoldings(targetId);
+  const applied = applyPayoutSchedule({
+    positions: holdings,
+    groups: bundle.payout.groups,
+    fileName: bundle.payout.fileName,
+    source: bundle.payout.source,
+    brokerLabel: bondBroker("digifinn").label,
+    today: new Date().toISOString().slice(0, 10),
+  });
+  if (!applied.matched) {
+    bpImportInboxStatus("No ISIN in this payout report matches a bond in that account.", "bad");
+    return { ok: false };
+  }
+  try { await store.snapshotDb("Before payout import"); } catch (e) {}
+  await store.replaceHoldings(targetId, applied.rows, "",
+    { caller: "DigiFinn payout import" });
+  const meta = { ...metaOf(account), ...applied.meta };
+  await store.updateAccount(targetId, { meta: JSON.stringify(meta) });
+  return { ok: true, accountId: targetId, accountLabel: account.label || "the account",
+    matched: applied.matched, changed: applied.changed, unheld: applied.unheld };
+}
+
+async function bpImportFinishPayout(plan, applied, receiptFiles, opts = {}) {
+  const state = bpImportInboxState();
+  const ids = new Set(plan.files.map((file) => file.entryId));
+  state.entries = state.entries.filter((entry) => !ids.has(entry.id));
+  for (const bundle of plan.bundles || []) {
+    for (const choice of Object.keys(state.choices || {})) {
+      if (choice === bundle.key || choice.startsWith(`${bundle.key}:`)) {
+        delete state.choices[choice];
+      }
+    }
+    delete state.acceptAsk[bundle.key];
+  }
+  delete state.acceptAsk[plan.key];
+  await bpImportInboxPrepare(true);
+  const count = applied.matched;
+  const headline = applied.changed
+    ? `${count} payout schedule${count === 1 ? "" : "s"} saved to `
+      + `${applied.accountLabel}`
+    : `${count === 1 ? "Payout schedule" : "Payout schedules"} already on `
+      + `${applied.accountLabel}`;
+  const facts = applied.unheld.length
+    ? [`${applied.unheld.length} bond${applied.unheld.length === 1 ? " was" : "s were"} `
+      + `in the file but not held there; ${applied.unheld.length === 1 ? "its" : "their"} `
+      + "schedule was not saved."]
+    : [];
+  const at = new Date().toISOString();
+  state.receipts = state.receipts || [];
+  receiptFiles.forEach((name, index) => {
+    state.receipts.push(index === 0
+      ? { name, at, headline, facts, accountId: applied.accountId }
+      : { name, at, headline: "Imported with the file above", facts: [],
+        accountId: applied.accountId });
+  });
+  if (!opts.silent) bpImportInboxStatus(`${headline}.`, "good");
+}
+
 window.bpImportApplyPlan = async (key, opts = {}) => {
   const state = bpImportInboxState();
   const plan = (state.plans || []).find((item) => item.key === key);
@@ -10901,6 +11118,14 @@ window.bpImportApplyPlan = async (key, opts = {}) => {
   state.applying = true;
   bpImportInboxStatus(`Importing ${bpImportBundleLabel(plan.head)}…`);
   try {
+    // A payout plan writes schedules, not holdings. It has its own writer and
+    // its own receipt, then leaves the queue like every other finished file.
+    if (plan.payout) {
+      const applied = await bpImportApplyPayout(plan, opts);
+      if (!applied?.ok) return;
+      await bpImportFinishPayout(plan, applied, receiptFiles, opts);
+      return;
+    }
     // A broker first in a merged plan may have nothing to change while another
     // file does. Skipping it is not a failure; the plan still writes the rest.
     // A pending ask counts as work: accepting it is what releases the write.
@@ -12055,57 +12280,28 @@ window.bpCashflowApply = async () => {
   try {
     const store = await import("./db.js");
     const positions = await store.listHoldings(plan.id);
-    const byIsin = new Map(plan.parsed.groups
-      .map((g) => [String(g.isin || "").toUpperCase(), g]));
-    const today = new Date().toISOString().slice(0, 10);
-    const updated = positions.map((p) => {
-      const g = byIsin.get(String(p.security_id || "").toUpperCase());
-      if (!g) return p;
-      // Upcoming Payouts carries the schedule rows; the first row in the file can
-      // already be in the past. Use the first date on or after today.
-      const next = (g.rows || []).find((r) => String(r.date || "") >= today)
-        || (g.rows || [])[0] || g;
-      const face = inferFace(p.cost_paise, p.quantity);
-      const faceTotal = face && Number(p.quantity) > 0
-        ? face * Number(p.quantity) * 100 : null;
-      const priorReturned = Number(p.returned_paise) || 0;
-      const returned = faceTotal && g.future_principal_paise !== null
-        && g.future_principal_paise !== undefined
-        ? Math.max(0, faceTotal - Number(g.future_principal_paise))
-        : priorReturned;
-      return {
-        ...p,
-        frequency: next.frequency || g.frequency || p.frequency,
-        payout_paise: next.amount_paise !== null && next.amount_paise !== undefined
-          ? next.amount_paise : (g.amount_paise ?? p.payout_paise),
-        interest_date: next.date || g.interest_date || p.interest_date,
-        yield_bps: g.yield_pct !== null && g.yield_pct !== undefined
-          ? Math.round(Number(g.yield_pct) * 100) : p.yield_bps,
-        future_interest_paise: g.future_interest_paise ?? p.future_interest_paise,
-        future_principal_paise: g.future_principal_paise ?? p.future_principal_paise,
-        principal_dates: (g.principal_dates || []).join(",") || p.principal_dates,
-        returned_paise: returned,
-        // Only claim this file as the source when it actually supplied a new
-        // return. A file that merely confirms an SMEST face change does not
-        // take the credit for it.
-        returned_source: returned > priorReturned ? "cashflow" : p.returned_source,
-        purchase_date: p.purchase_date || g.investment_date || "",
-        cost_paise: p.cost_paise ?? g.investment_paise ?? null,
-      };
+    // The queue's payout writer and this page share one rule: fill the payout
+    // fields on the rows that hold the ISINs, never add or resize a position.
+    const applied = applyPayoutSchedule({
+      positions,
+      groups: plan.parsed.groups,
+      fileName: plan.parsed.fileName,
+      source: plan.parsed.source,
+      brokerLabel: bondBroker(plan.brokerId).label,
+      today: new Date().toISOString().slice(0, 10),
     });
-    await store.replaceHoldings(plan.id, updated, "",
+    if (!applied.matched) {
+      alert("No ISIN in this payout report matches a bond in this account.");
+      return;
+    }
+    await store.replaceHoldings(plan.id, applied.rows, "",
       { caller: "DigiFinn cashflow import" });
     const asset = (await store.listAccounts()).find((a) => a.id === plan.id);
     if (asset) {
       await store.updateAccount(plan.id, { meta: JSON.stringify({ ...metaOf(asset),
-        broker_source: plan.brokerId,
-        payout_source: plan.parsed.source === "cashflow"
-          ? `${bondBroker(plan.brokerId).label} Cashflow Future`
-          : `${bondBroker(plan.brokerId).label} Upcoming Payouts`,
-        payout_file: plan.parsed.fileName || "",
-        payout_at: today }) });
+        broker_source: plan.brokerId, ...applied.meta }) });
     }
-    const applied = plan.matched.length;
+    const updated = applied.matched;
     window.bpCashflowPlan = null;
     if (plan.fromImport) {
       go("import");
@@ -12113,8 +12309,8 @@ window.bpCashflowApply = async () => {
       if (host) host.innerHTML = `<div class="card pad" style="font-size:13px">
         <div><b>Payouts applied to ${esc(asset?.label || "the demat account")}</b></div>
         <div class="muted" style="font-size:12px;margin-top:4px">
-          ${esc(plan.parsed.fileName || "Upcoming Payouts")} · ${applied}
-          bond${applied === 1 ? "" : "s"} updated. Open the account to see them.</div></div>`;
+          ${esc(plan.parsed.fileName || "Upcoming Payouts")} · ${updated}
+          bond${updated === 1 ? "" : "s"} updated. Open the account to see them.</div></div>`;
       return;
     }
     window.bpAsset(plan.id);
@@ -12606,11 +12802,12 @@ window.bpImportBroker = async (slot, brokerId, file) => {
     if (!isins.length) { fail("The report has no rows. Download it again from DigiFinn."); return; }
     const scored = [];
     for (const a of demats) {
-      const held = new Set((await store.listHoldings(a.id))
+      const holdings = await store.listHoldings(a.id);
+      const held = new Set(holdings
         .filter((h) => String(h.category || "") === "bond"
           && (h.quantity === null || h.quantity === undefined || Number(h.quantity) > 0))
         .map((h) => String(h.security_id || "").toUpperCase()));
-      scored.push({ asset: a, hits: isins.filter((i) => held.has(i)).length });
+      scored.push({ asset: a, holdings, hits: isins.filter((i) => held.has(i)).length });
     }
     scored.sort((a, b) => b.hits - a.hits);
     let target = null;
@@ -12628,6 +12825,36 @@ window.bpImportBroker = async (slot, brokerId, file) => {
           fail(`This report names ${esc(target.label)}, but none of its bonds are in that demat here. Import the CAS for that account, or add the report on the demat page.`);
           return;
         }
+      }
+    }
+    // A payout file names no account. Use the same overlap rule as the import
+    // queue: one plausible demat attaches, several ask with the best overlap
+    // recommended. Picking on a different hit count would be a guess.
+    if (!target && slot === "payouts") {
+      const match = matchPayoutAccount({
+        groups: parsed.groups,
+        accounts: scored.map((item) => ({ ...item.asset, holdings: item.holdings })),
+      });
+      if (!match.matches.length) {
+        fail("No ISIN in this payout report matches a bond in any demat here. Import the holdings report for that account first, or add the report on the demat page.");
+        return;
+      }
+      if (match.attachId) {
+        target = demats.find((a) => a.id === match.attachId) || null;
+      } else {
+        window.bpImportBrokerPending = { slot, file, brokerId: broker.id };
+        if (host) host.innerHTML = `<div class="card pad">
+          <div><b>${esc(file.name)}</b></div>
+          <div class="muted" style="margin-top:4px">${match.matches.length}
+            demats hold these ISINs. The best overlap is recommended; choose the one
+            this download belongs to.</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+            ${match.matches.map((s, index) => `<button class="btn${index === 0
+              ? " primary" : ""}"
+              onclick="bpImportBrokerPick(${jsArg(s.id)})">${esc(s.label)} · ${s.hits} of
+              ${s.of} ISINs${index === 0 ? " · Recommended" : ""}</button>`).join("")}
+          </div></div>`;
+        return;
       }
     }
     if (!target) {

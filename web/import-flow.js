@@ -376,6 +376,10 @@ function parseTradebookRows(rows, source = {}) {
 
 // --- bundles ----------------------------------------------------------------
 
+// A payout report names what a bond pays, not where it is held. Alone, it is
+// not a row set: the page finds its account by ISIN and saves the schedule.
+const PAYOUT_KINDS = new Set(["digifinn-payouts", "digifinn-cashflow"]);
+
 const OPTIONAL_ADDS = {
   "digifinn-investment": "Adds coupon, maturity and yield",
   "digifinn-transactions": "Adds buys at their trade dates; fills a first purchase date",
@@ -547,6 +551,37 @@ function bundleAccountKey(family, file) {
   return `${family}:${knownBo ? (boId(raw).boId || raw) : raw}`;
 }
 
+/**
+ * A bundle that is only payout reports. With no holdings file in the set there
+ * is no row to enrich, so the page resolves it to an account by ISIN and the
+ * writer saves the schedule. A schedule never creates a row, which is why this
+ * marker exists instead of turning the groups into `bundle.rows`.
+ * @param {Array<object>} files
+ * @param {object|null} base
+ * @returns {{groups: Array<object>, isins: Array<string>, source: string,
+ *   fileName: string, files: Array<object>}|null}
+ */
+function payoutBundleFor(files, base) {
+  if (base) return null;
+  const list = (files || []).filter((file) => PAYOUT_KINDS.has(file.kind));
+  if (!list.length || list.length !== (files || []).length) return null;
+  const groups = new Map();
+  for (const file of list) {
+    for (const group of file.parsed?.groups || []) {
+      const isin = upper(group?.isin);
+      if (ISIN_RE.test(isin)) groups.set(isin, { ...group, isin });
+    }
+  }
+  if (!groups.size) return null;
+  return {
+    groups: [...groups.values()],
+    isins: [...groups.keys()],
+    source: list.some((file) => file.kind === "digifinn-cashflow") ? "cashflow" : "payouts",
+    fileName: list[0].name || "",
+    files: list,
+  };
+}
+
 export function groupBundles(files = []) {
   const list = dedupeImportFiles(files).filter((file) => IMPORT_KINDS[file?.kind]?.family
     && IMPORT_KINDS[file.kind].family !== "bank");
@@ -609,7 +644,7 @@ export function groupBundles(files = []) {
       bundle.warnings.push(`This ${IMPORT_KINDS[file.kind].label.toLowerCase()} `
         + `names no account and ${sameFamily.length} accounts use `
         + `${IMPORT_KINDS[family]?.label || family} files. Add it to the right account.`);
-    } else if (!fallbackBaseKind(file.kind)) {
+    } else if (!fallbackBaseKind(file.kind) && !PAYOUT_KINDS.has(file.kind)) {
       bundle.warnings.push(`Add the ${IMPORT_KINDS[family]?.label || family} `
         + "holdings report first.");
     }
@@ -661,7 +696,14 @@ export function groupBundles(files = []) {
         bundle.trades.push({ ...trade, sourceName: file.name || "" });
       }
     }
-    if (!base) bundle.warnings.push("No holdings report in this set, so there is nothing to import yet.");
+    // A payout report with no holdings file is not an empty import. It is a
+    // schedule waiting for an account, and the page resolves that account from
+    // the report's own ISINs. Keep its groups off `bundle.rows` so no payout
+    // file can ever become a position.
+    const payout = payoutBundleFor(filesInBundle, base);
+    if (!base && !payout) {
+      bundle.warnings.push("No holdings report in this set, so there is nothing to import yet.");
+    }
     if (filesInBundle.filter((file) => baseKind(file.kind)).length > 1) {
       bundle.warnings.push("More than one holdings snapshot is in this set. The first file by name is used; remove the extra one if it is the wrong account.");
     }
@@ -677,6 +719,7 @@ export function groupBundles(files = []) {
     bundle.files = filesInBundle;
     bundle.base = base;
     bundle.optional = optionals;
+    bundle.payout = payout;
     bundle.rows = rows;
     bundle.asOf = base?.asOf || "";
     // Only a portfolio report's date is the end of a buy list. The investment
@@ -1042,6 +1085,11 @@ export function fileIdentity(file) {
   return identityFor(file);
 }
 
+// The share of a file's distinct ISINs an account must hold to receive it.
+// One rule for the holdings matcher and the payout matcher: below it, overlap
+// is a coincidence, not evidence.
+export const ACCOUNT_OVERLAP_BAR = 0.8;
+
 /**
  * Every account this file could belong to, best first. A BO ID, a broker UCID
  * and a client ID are identity hits; an ISIN is an overlap hit. An account with
@@ -1180,7 +1228,7 @@ export function accountMatches(file, accounts = [], { forCas = false } = {}) {
   // A bond-name overlap is weaker evidence, so it attaches only when every bond
   // in the file is on the account.
   const bondOnly = top?.basis === "bond";
-  const enough = bondOnly ? share === 1 : share >= 0.8;
+  const enough = bondOnly ? share === 1 : share >= ACCOUNT_OVERLAP_BAR;
   // A printed demat never attaches by overlap. The only non-BO home is one
   // account with no identity at all, which cannot contradict the demat and is
   // filed under the same broker. Two such accounts are a question.
@@ -1207,6 +1255,79 @@ const BROKER_TOKEN = {
   icici: /icici/i,
   digifinn: /digifinn/i,
 };
+
+/**
+ * The distinct ISINs a payout report names, in file order.
+ * @param {Array<object>} groups
+ * @returns {Array<string>}
+ */
+export function payoutFileIsins(groups = []) {
+  const seen = new Set();
+  const out = [];
+  for (const group of groups || []) {
+    const isin = upper(group?.isin);
+    if (!ISIN_RE.test(isin) || seen.has(isin)) continue;
+    seen.add(isin);
+    out.push(isin);
+  }
+  return out;
+}
+
+/**
+ * The account a payout report belongs to, from its ISINs alone.
+ *
+ * A payout export prints no demat, PAN or client code, so its ISINs are the
+ * only evidence. Only a custody demat can receive it: a fund folio has no bond
+ * position, and a cost-only bond record is bookkeeping, not custody.
+ *
+ * An account is plausible when it holds at least `ACCOUNT_OVERLAP_BAR` of the
+ * file's distinct ISINs. Exactly one plausible account attaches. Two or more
+ * ask, because ISINs cannot tell a demat that holds every bond from a second
+ * demat that holds the same bonds plus more; the page recommends the largest
+ * overlap and the person chooses. No plausible account is unplaced, never an
+ * attachment. A live bond row is one with a positive or unknown quantity.
+ *
+ * @param {{groups?: Array<object>, accounts?: Array<object>}} input
+ * @returns {{matches: Array<object>, total: number, isins: Array<string>,
+ *   plausible: Array<object>, attachId: string, bestId: string, tie: boolean}}
+ */
+export function matchPayoutAccount({ groups = [], accounts = [] } = {}) {
+  const isins = payoutFileIsins(groups);
+  const matches = [];
+  for (const raw of accounts || []) {
+    if (!isDepositoryAccount(raw) || isFolioAccount(raw)) continue;
+    const held = new Set();
+    for (const row of raw?.holdings || []) {
+      const isin = rowIsin(row);
+      const category = String(row?.category || "").toLowerCase();
+      if (!isin || (category && category !== "bond")) continue;
+      const quantity = row?.quantity;
+      if (!(quantity === null || quantity === undefined || Number(quantity) > 0)) continue;
+      held.add(isin);
+    }
+    const hits = isins.filter((isin) => held.has(isin)).length;
+    if (!hits) continue;
+    const id = boId(raw?.bo_id || raw?.number || "");
+    matches.push({
+      id: String(raw?.id || ""), label: text(raw?.label || raw?.bank || raw?.id || "Demat"),
+      identity: false, identityKind: "", identityFill: false, amcMatch: false,
+      hits, isinHits: hits, bondHits: 0, basis: "isin", of: isins.length,
+      isins: [...held], brokerOnly: false,
+      boId: id.kind === "bo" ? id.boId : "",
+      clientId: upper(raw?.client_id || ""), ucid: upper(raw?.ucid || ""),
+      account: raw,
+    });
+  }
+  matches.sort((a, b) => b.hits - a.hits || a.label.localeCompare(b.label));
+  const plausible = matches.filter((match) =>
+    match.of > 0 && match.hits / match.of >= ACCOUNT_OVERLAP_BAR);
+  return {
+    matches, total: isins.length, isins, plausible,
+    attachId: plausible.length === 1 ? plausible[0].id : "",
+    bestId: (plausible[0] || matches[0])?.id || "",
+    tie: plausible.length > 1,
+  };
+}
 
 /**
  * Every depository account already filed under a broker, whether or not the
