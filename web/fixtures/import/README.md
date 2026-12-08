@@ -46,6 +46,15 @@ reads them so a change to any report's layout fails a named test.
 
     node --test web/digifinn-report-shapes.test.mjs
 
+The portal now also exports the holdings report and Upcoming Cashflows as XLSX.
+`digifinn/holdings-report.xlsx` is the five-column portfolio sheet, and
+`digifinn/upcoming-cashflows.xlsx` is the repeated
+`Issuer Name | ISIN | Maturity Date | Coupon | Frequency` block layout. Both are
+synthetic. Regenerate them after a shape change, then run the contract:
+
+    node scripts/build-digifinn-xlsx-fixtures.mjs
+    node --test web/parser-contract.test.mjs
+
 ## Private harness
 
 Point the harness at a directory of real statements:
@@ -54,9 +63,9 @@ Point the harness at a directory of real statements:
 
 The directory is read-only and symlinked files are fine. Without the variable
 the test is skipped. A PDF is listed but not parsed here, because the page owns
-PDF text extraction. Both DigiFinn cashflow exports are recognised: the shape
-is a row that names Yield, Frequency and Maturity, so detection no longer
-depends on the "future" wording or the file name.
+PDF text extraction. Both DigiFinn cashflow exports are recognised: the CSV
+shape is a row that names Yield, Frequency and Maturity, and the XLSX shape is
+the repeated Issuer, ISIN, Maturity Date, Coupon and Frequency block.
 
 ## Render pair
 

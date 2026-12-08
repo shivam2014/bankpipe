@@ -211,6 +211,8 @@ const ALLOWED_BINARY = new Set([
   "import/pdf/locked-synthetic.pdf",
   "import/pdf/motilal-sold.pdf",
   "import/zerodha/kite-holdings-2026-11.xlsx",
+  "import/digifinn/holdings-report.xlsx",
+  "import/digifinn/upcoming-cashflows.xlsx",
   "motilal/motilal-portfolio-holding-summary-synthetic.pdf",
 ]);
 

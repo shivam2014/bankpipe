@@ -16,7 +16,8 @@ import { basename, join } from "node:path";
 import { detectImportFile, parseTradebook, parseTradebookMatrix } from "./import-flow.js";
 import { parseZerodhaHoldingsSheets } from "./zerodha.js";
 import { parseDigiFinnFile } from "./digifinn.js";
-import { parseReportFile } from "./digifinn-reports.js";
+import { parseReportFile, parsePortfolioMatrix, parseUpcomingCashflowMatrix }
+  from "./digifinn-reports.js";
 
 const require = createRequire(import.meta.url);
 const XLSX = require("./vendor/xlsx.full.min.js");
@@ -59,14 +60,22 @@ function inspect(dir, entry) {
     const wb = XLSX.read(readFileSync(path), { type: "buffer" });
     const sheets = wb.SheetNames.map((sheet) => XLSX.utils.sheet_to_json(
       wb.Sheets[sheet], { header: 1, raw: true, defval: "" }));
-    const detected = sheets.map((sheet) => detectImportFile({ matrix: sheet }))
-      .find((found) => found.kind !== "unknown") || detectImportFile({ matrix: [] });
+    let detectedSheet = null;
+    let detected = detectImportFile({ matrix: [] });
+    for (const sheet of sheets) {
+      const found = detectImportFile({ matrix: sheet });
+      if (found.kind !== "unknown") { detected = found; detectedSheet = sheet; break; }
+    }
     const result = { name, detected, rows: null, note: "" };
     if (detected.kind === "zerodha-tradebook") {
       result.rows = sheets.map((sheet) => parseTradebookMatrix(sheet))
         .find((parsed) => !parsed.error)?.rows?.length ?? 0;
     } else if (detected.kind === "zerodha-holdings") {
       result.rows = parseZerodhaHoldingsSheets(sheets, wb.SheetNames).rows?.length ?? 0;
+    } else if (detected.kind === "digifinn-portfolio") {
+      result.rows = parsePortfolioMatrix(detectedSheet, name)?.rows?.length ?? 0;
+    } else if (detected.kind === "digifinn-cashflow") {
+      result.rows = parseUpcomingCashflowMatrix(detectedSheet, name)?.groups?.length ?? 0;
     }
     return result;
   }

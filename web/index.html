@@ -1718,7 +1718,8 @@ import { BOND_BROKERS, bondBroker, brokerReport, parseBrokerReport,
 import { parseZerodhaHoldings, parseZerodhaHoldingsSheets, planZerodhaCosts } from "./zerodha.js";
 import { parseMotilalPages, motilalHoldingPatch as motilalPatch } from "./motilal.js";
 import { bondHoldingsCsv } from "./bond-csv.js";
-import { parsePortfolioReport, parseInvestmentReport, parseTransactionReport,
+import { parsePortfolioReport, parsePortfolioMatrix, parseUpcomingCashflowMatrix,
+  parseInvestmentReport, parseTransactionReport,
   parsePayoutReport, parseCashflowReport } from "./digifinn-reports.js";
 import { matchDemat } from "./portfolio-match.js";
 import { dematText } from "./demat-card.js";
@@ -9996,11 +9997,7 @@ async function bpImportInboxReadOne(entry) {
         entry.asOf = parsed.asOf;
         entry.accountKey = parsed.demat || "";
         entry.accountKind = parsed.demat ? "bo" : "";
-        entry.rows = parsed.rows.map((row) => ({
-          isin: row.isin, label: row.label || row.isin, category: "bond",
-          quantity: row.quantity, valuePaise: null, costPaise: row.cost_paise,
-          purchaseDate: row.purchase_date, sourceRow: row.source_row,
-        }));
+        entry.rows = bpImportDigiFinnRows(parsed);
       } else if (detected.kind === "digifinn-investment") {
         const parsed = parseInvestmentReport(body, entry.name);
         if (!parsed) throw new Error("That is not the DigiFinn investment report.");
@@ -10063,13 +10060,7 @@ async function bpImportInboxReadOne(entry) {
         entry.parsed = parsed;
         entry.kind = detected.kind;
         entry.broker = "digifinn";
-        entry.termsByIsin = (parsed.groups || []).map((group) => ({
-          isin: group.isin, frequency: group.frequency, interestDate: group.interest_date,
-          payoutPaise: group.amount_paise, futureInterestPaise: group.future_interest_paise,
-          futurePrincipalPaise: group.future_principal_paise,
-          yieldPct: group.yield_pct, investmentPaise: group.investment_paise,
-          investmentDate: group.investment_date,
-        }));
+        entry.termsByIsin = bpImportDigiFinnTerms(parsed.groups);
       } else if (detected.kind === "zerodha-holdings") {
         const parsed = parseZerodhaHoldings(parseCsv(body), { file: entry.name });
         if (parsed.error) throw new Error(parsed.error);
@@ -10122,9 +10113,10 @@ async function bpImportInboxReadOne(entry) {
       }
       const wb = XLSX.read(entry.bytes, { type: "array" });
       const sheets = wb.SheetNames.map((name) => sheetRows(wb.Sheets[name], true));
+      let detectedSheet = null;
       for (const sheet of sheets) {
         const found = detectImportFile({ matrix: sheet });
-        if (found.kind !== "unknown") { detected = found; break; }
+        if (found.kind !== "unknown") { detected = found; detectedSheet = sheet; break; }
       }
       if (detected.kind === "unknown") {
         // A bank export has no holdings header of its own. Let the bank reader
@@ -10132,7 +10124,26 @@ async function bpImportInboxReadOne(entry) {
         await bpImportSendToBank(entry);
         return;
       }
-      if (detected.kind === "zerodha-tradebook") {
+      if (detected.kind === "digifinn-portfolio") {
+        const parsed = parsePortfolioMatrix(detectedSheet, entry.name);
+        if (!parsed) throw new Error("That is not the DigiFinn holdings report.");
+        if (parsed.error) throw new Error(parsed.error);
+        entry.parsed = parsed;
+        entry.kind = detected.kind;
+        entry.broker = "digifinn";
+        entry.asOf = parsed.asOf;
+        entry.accountKey = parsed.demat || "";
+        entry.accountKind = parsed.demat ? "bo" : "";
+        entry.rows = bpImportDigiFinnRows(parsed);
+      } else if (detected.kind === "digifinn-cashflow") {
+        const parsed = parseUpcomingCashflowMatrix(detectedSheet, entry.name);
+        if (!parsed) throw new Error("That is not the DigiFinn cashflow report.");
+        if (parsed.error) throw new Error(parsed.error);
+        entry.parsed = parsed;
+        entry.kind = detected.kind;
+        entry.broker = "digifinn";
+        entry.termsByIsin = bpImportDigiFinnTerms(parsed.groups);
+      } else if (detected.kind === "zerodha-tradebook") {
         const parsed = sheets.map((sheet) => parseTradebookMatrix(sheet, { file: entry.name }))
           .find((result) => !result.error);
         if (!parsed) throw new Error("The tradebook has no readable trades.");
@@ -10175,6 +10186,26 @@ async function bpImportInboxReadOne(entry) {
       entry.error = String(e?.message || e) || "The file could not be read.";
     }
   }
+}
+
+// A DigiFinn holdings report, CSV or XLSX, lands as the same bond rows.
+function bpImportDigiFinnRows(parsed) {
+  return parsed.rows.map((row) => ({
+    isin: row.isin, label: row.label || row.isin, category: "bond",
+    quantity: row.quantity, valuePaise: null, costPaise: row.cost_paise,
+    purchaseDate: row.purchase_date, sourceRow: row.source_row,
+  }));
+}
+
+// A cashflow report fills the bond terms an ISIN already identifies.
+function bpImportDigiFinnTerms(groups = []) {
+  return (groups || []).map((group) => ({
+    isin: group.isin, frequency: group.frequency, interestDate: group.interest_date,
+    payoutPaise: group.amount_paise, futureInterestPaise: group.future_interest_paise,
+    futurePrincipalPaise: group.future_principal_paise,
+    yieldPct: group.yield_pct, investmentPaise: group.investment_paise,
+    investmentDate: group.investment_date,
+  }));
 }
 
 // A Kite holdings snapshot, CSV or XLSX, lands as the same rows: the parser

@@ -1,4 +1,4 @@
-// The import contract. Six supported files, each read once through the same
+// The import contract. Every supported file, each read once through the same
 // parser the page uses. The expectations in fixtures/import/parser-contract.json
 // are written from the fixture's own printed values, never captured from the
 // parser, so a reader that takes the wrong column cannot agree with itself.
@@ -19,7 +19,9 @@ import { parseZerodhaHoldings, parseZerodhaHoldingsSheets,
   looksLikeZerodhaHoldings, ZERODHA_HOLDINGS_SCHEMA } from "./zerodha.js";
 import { parseIciciHoldings, looksLikeIciciHoldings,
   ICICI_DETECTION_SCHEMA } from "./icici.js";
-import { parseReportFile, PORTFOLIO_DETECTION_SCHEMA, INVESTMENT_SCHEMA,
+import { parseReportFile, parsePortfolioMatrix, parseUpcomingCashflowMatrix,
+  looksLikeDigiFinnPortfolioMatrix, looksLikeDigiFinnUpcomingCashflowMatrix,
+  PORTFOLIO_DETECTION_SCHEMA, INVESTMENT_SCHEMA,
   TRANSACTIONS_DETECTION_SCHEMA } from "./digifinn-reports.js";
 import { parseCsv, PAYOUTS_DETECTION_SCHEMA } from "./digifinn.js";
 import { detectImportFile, TRADEBOOK_SCHEMA, looksLikeCasText,
@@ -54,7 +56,7 @@ const DETECTORS = [
   { kind: "cas", claims: ({ text }) => looksLikeCasText(text) },
   { kind: "motilal", claims: ({ text }) => looksLikeMotilalText(text) },
   { kind: "zerodha-holdings", claims: ({ text, matrix }) => matrix
-    ? looksLikeZerodhaHoldings(matrix)
+    ? looksLikeZerodhaHoldings(matrix) && !looksLikeDigiFinnPortfolioMatrix(matrix)
     : headerIn(text, ZERODHA_HOLDINGS_SCHEMA) },
   { kind: "zerodha-tradebook", claims: ({ text, matrix }) => matrix
     ? matrixIn(matrix, TRADEBOOK_SCHEMA)
@@ -62,11 +64,15 @@ const DETECTORS = [
   { kind: "icici-holdings", claims: ({ text, matrix }) => matrix
     ? looksLikeIciciHoldings(matrix)
     : headerIn(text, ICICI_DETECTION_SCHEMA) },
-  { kind: "digifinn-portfolio", claims: ({ text }) => headerIn(text, PORTFOLIO_DETECTION_SCHEMA) },
+  { kind: "digifinn-portfolio", claims: ({ text, matrix }) => matrix
+    ? looksLikeDigiFinnPortfolioMatrix(matrix)
+    : headerIn(text, PORTFOLIO_DETECTION_SCHEMA) },
   { kind: "digifinn-investment", claims: ({ text }) => headerIn(text, INVESTMENT_SCHEMA) },
   { kind: "digifinn-transactions", claims: ({ text }) => headerIn(text, TRANSACTIONS_DETECTION_SCHEMA) },
   { kind: "digifinn-payouts", claims: ({ text }) => headerIn(text, PAYOUTS_DETECTION_SCHEMA) },
-  { kind: "digifinn-cashflow", claims: ({ text }) => looksLikeDigiFinnCashflow(text) },
+  { kind: "digifinn-cashflow", claims: ({ text, matrix }) => matrix
+    ? looksLikeDigiFinnUpcomingCashflowMatrix(matrix)
+    : looksLikeDigiFinnCashflow(text) },
 ];
 
 const pdfText = (pdf) => (pdf.pages || []).flatMap((page) => page.items || [])
@@ -270,6 +276,41 @@ test("DigiFinn CSV: the Portfolio Report reads its bonds and keeps identity out"
   assert.ok(!JSON.stringify(parsed.rows).includes("ABCDE1234F"));
 });
 
+test("DigiFinn XLSX: the Holdings Report sheet reads its bonds", async () => {
+  const wanted = CASE("digifinn-portfolio-xlsx");
+  const input = await loadCase("digifinn-portfolio-xlsx");
+  const parsed = parsePortfolioMatrix(input.matrix, input.name);
+  assert.equal(parsed.error, null);
+  assert.equal(parsed.kind, wanted.parsedKind);
+  assert.equal(parsed.demat, wanted.demat);
+  assert.equal(parsed.asOf, wanted.asOf);
+  compareRows(parsed.rows, wanted.rows,
+    ["isin", "label", "purchase_date", "quantity", "cost_paise"], "digifinn xlsx");
+
+  const expectedQuantity = sum(wanted.rows, (row) => row.quantity);
+  const expectedCost = sum(wanted.rows, (row) => row.cost_paise);
+  assert.equal(wanted.totals.totalQuantity, expectedQuantity);
+  assert.equal(wanted.totals.totalCostPaise, expectedCost);
+  assert.equal(sum(parsed.rows, (row) => row.quantity), expectedQuantity);
+  assert.equal(sum(parsed.rows, (row) => row.cost_paise), expectedCost);
+  assert.ok(!JSON.stringify(parsed.rows).includes("TEST HOLDER THREE"));
+  assert.ok(!JSON.stringify(parsed.rows).includes("ABCDE1234F"));
+});
+
+test("DigiFinn XLSX: the Upcoming Cashflows sheet reads every repeated block", async () => {
+  const wanted = CASE("digifinn-cashflow-xlsx");
+  const input = await loadCase("digifinn-cashflow-xlsx");
+  const parsed = parseUpcomingCashflowMatrix(input.matrix, input.name, wanted.today);
+  assert.equal(parsed.error, null);
+  assert.equal(parsed.source, wanted.source);
+  assert.equal(parsed.groups.length, wanted.groupCount);
+  compareRows(parsed.groups, wanted.groups,
+    ["isin", "frequency", "maturity", "coupon_pct", "investment_paise",
+      "investment_date", "quantity", "next_payout_date", "next_payout_paise",
+      "future_interest_paise", "future_principal_paise", "principal_dates"],
+    "digifinn cashflow xlsx");
+});
+
 test("ICICI CSV: the Demat Holdings export reads market value, never cost", async () => {
   const wanted = CASE("icici");
   const input = await loadCase("icici");
@@ -327,6 +368,31 @@ test("a removed required column refuses the workbook and names the column", asyn
   const parsed = parseZerodhaHoldings(stripped, { file: wanted.file, sheet: wanted.sheet });
   assert.equal(parsed.rows.length, 0);
   assert.match(parsed.error, new RegExp(wanted.message));
+});
+
+test("a renamed DigiFinn required column refuses the workbook and names the column", async () => {
+  const wanted = REFUSAL("renamedDigiFinnColumn");
+  const { names, sheets } = readWorkbook(wanted.file);
+  const sheet = sheets[names.indexOf(wanted.sheet)];
+  assert.ok(sheet, "the named sheet exists");
+  const headerRow = sheet.findIndex((row) => row.includes(wanted.column));
+  assert.ok(headerRow >= 0, "the fixture prints the column");
+  const column = sheet[headerRow].indexOf(wanted.column);
+  const renamed = sheet.map((row) =>
+    row.map((cell, index) => index === column ? wanted.to : cell));
+
+  const detected = detectImportFile({ matrix: renamed });
+  assert.equal(detected.kind, wanted.kind);
+  assert.equal(detected.confidence, wanted.confidence);
+
+  const parsed = parsePortfolioMatrix(renamed, wanted.file);
+  assert.equal(parsed.rows.length, 0);
+  assert.match(parsed.error, new RegExp(wanted.message));
+});
+
+test("a workbook with none of the supported headers is still unknown", () => {
+  const matrix = [["Date", "Description", "Amount"], ["2026-01-01", "TEST", 100]];
+  assert.equal(detectImportFile({ matrix }).kind, "unknown");
 });
 
 test("a PDF with no text layer imports nothing and the reader names it", async () => {

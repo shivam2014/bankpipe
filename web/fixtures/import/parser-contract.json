@@ -265,6 +265,87 @@
         "totalCostPaise": 30000000
       }
     },
+    "digifinn-portfolio-xlsx": {
+      "file": "import/digifinn/holdings-report.xlsx",
+      "format": "xlsx",
+      "kind": "digifinn-portfolio",
+      "family": "digifinn",
+      "confidence": "content",
+      "detectedAsOf": "",
+      "parsedKind": "portfolio",
+      "demat": "9999000000000001",
+      "asOf": "2026-10-26",
+      "rowCount": 3,
+      "rows": [
+        {
+          "isin": "INE000000021",
+          "label": "10.00% TEST BOND C 31 DEC 2030",
+          "purchase_date": "2026-10-23",
+          "quantity": 10,
+          "cost_paise": 10000000
+        },
+        {
+          "isin": "INE000000022",
+          "label": "9.50% TEST BOND D 31 DEC 2027",
+          "purchase_date": "2026-11-05",
+          "quantity": 20,
+          "cost_paise": 20000000
+        },
+        {
+          "isin": "INE000000023",
+          "label": "8.75% TEST BOND E 30 JUN 2029",
+          "purchase_date": "2026-09-15",
+          "quantity": 5,
+          "cost_paise": 5000000
+        }
+      ],
+      "totals": {
+        "totalQuantity": 35,
+        "totalCostPaise": 35000000
+      }
+    },
+    "digifinn-cashflow-xlsx": {
+      "file": "import/digifinn/upcoming-cashflows.xlsx",
+      "format": "xlsx",
+      "kind": "digifinn-cashflow",
+      "family": "digifinn",
+      "confidence": "content",
+      "detectedAsOf": "",
+      "parsedKind": "payouts",
+      "source": "cashflow",
+      "today": "2026-11-18",
+      "groupCount": 2,
+      "groups": [
+        {
+          "isin": "INE000000031",
+          "frequency": "Monthly",
+          "maturity": "2030-12-31",
+          "coupon_pct": 10.5,
+          "investment_paise": 10000000,
+          "investment_date": "2026-01-15",
+          "quantity": 10,
+          "next_payout_date": "2026-11-30",
+          "next_payout_paise": 87500,
+          "future_interest_paise": 262500,
+          "future_principal_paise": 10000000,
+          "principal_dates": ["2026-12-31"]
+        },
+        {
+          "isin": "INE000000032",
+          "frequency": "Quarterly",
+          "maturity": "2027-06-30",
+          "coupon_pct": 9.5,
+          "investment_paise": 20000000,
+          "investment_date": "2025-03-01",
+          "quantity": 20,
+          "next_payout_date": "2026-11-30",
+          "next_payout_paise": 190000,
+          "future_interest_paise": 570000,
+          "future_principal_paise": 20000000,
+          "principal_dates": ["2027-06-30"]
+        }
+      ]
+    },
     "icici": {
       "file": "import/icici/holdings.csv",
       "format": "csv",
@@ -330,6 +411,15 @@
       "column": "Average Price",
       "kind": "zerodha-holdings",
       "message": "Average Price"
+    },
+    "renamedDigiFinnColumn": {
+      "file": "import/digifinn/holdings-report.xlsx",
+      "sheet": "TEST HOLDER THREE",
+      "column": "Qty",
+      "to": "Holding Quantity",
+      "kind": "digifinn-portfolio",
+      "confidence": "content",
+      "message": "Qty"
     },
     "noTextPdf": {
       "file": "import/pdf/blank-synthetic.pdf",

@@ -18,7 +18,8 @@ import { looksLikeZerodhaHoldings, ZERODHA_HOLDINGS_SCHEMA } from "./zerodha.js"
 import { looksLikeIciciHoldings, ICICI_DETECTION_SCHEMA } from "./icici.js";
 import { PAYOUTS_DETECTION_SCHEMA } from "./digifinn.js";
 import { PORTFOLIO_DETECTION_SCHEMA, INVESTMENT_SCHEMA,
-  TRANSACTIONS_DETECTION_SCHEMA } from "./digifinn-reports.js";
+  TRANSACTIONS_DETECTION_SCHEMA, looksLikeDigiFinnPortfolioMatrix,
+  looksLikeDigiFinnUpcomingCashflowMatrix } from "./digifinn-reports.js";
 
 const norm = (value) => String(value ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const text = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
@@ -172,6 +173,12 @@ export function detectImportFile({ name = "", text: body = "", matrix = null } =
     kind, family: IMPORT_KINDS[kind]?.family || "", broker: IMPORT_KINDS[kind]?.broker || "",
     label: IMPORT_KINDS[kind]?.label || "", confidence, asOf,
   });
+  // The portal's XLSX reports arrive as sheets, not text. The portfolio sheet
+  // prints ISIN and Bond Name; the cashflow sheet prints one five-column block
+  // per bond. Both are read before the Zerodha holdings shape, whose quantity
+  // alias "Qty" also matches the portfolio sheet.
+  if (looksLikeDigiFinnPortfolioMatrix(matrix)) return info("digifinn-portfolio", "content");
+  if (looksLikeDigiFinnUpcomingCashflowMatrix(matrix)) return info("digifinn-cashflow", "content");
   // ICICI's three unique column names settle it before any family that reads a
   // wider quantity alias. The check runs on the matrix and on the CSV text, and
   // before the file-name fallback that used to call any "holdings.csv" DigiFinn.

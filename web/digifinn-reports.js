@@ -6,10 +6,12 @@
 // Everything above the table header is ignored, so PAN/name/phone/email never
 // enter the parsed rows.
 
-import { parseCsv, cleanCell, parsePayouts, parseCashflow } from "./digifinn.js";
+import { parseCsv, cleanCell, parseNumber, parseMoney, parsePayouts, parseCashflow }
+  from "./digifinn.js";
 import { parseBondLabel, inferFace } from "./bonds.js";
 import { findHeaderRow, headerKey, headerMessage, cellText, readDate,
-  readNumber, readMoney, refusalResult, tableWhere, parseDate } from "./table-schema.js";
+  readNumber, readMoney, refusalResult, refusalOf, tableWhere, parseDate,
+  parseDateDetail } from "./table-schema.js";
 
 const norm = (s) => cleanCell(s).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
@@ -189,8 +191,8 @@ function portalDate(row, cols, field, options) {
     iso: `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}` };
 }
 
-export function parsePortfolioReport(text, fileName = "") {
-  const rows = cleanRows(parseCsv(text));
+function portfolioFromRows(matrix, fileName = "") {
+  const rows = cleanRows(matrix);
   const where = { file: fileName, table: "Portfolio Report" };
   const header = findHeaderRow(rows, PORTFOLIO_SCHEMA);
   if (header.index < 0) {
@@ -237,6 +239,27 @@ export function parsePortfolioReport(text, fileName = "") {
     asOf: metaDate(rows, header.index, "as of"),
     generated: metaDate(rows, header.index, "report generation date"),
     rows: out, skipped, ambiguousDates, error: null };
+}
+
+export function parsePortfolioReport(text, fileName = "") {
+  return portfolioFromRows(parseCsv(text), fileName);
+}
+
+/** The same report as a worksheet matrix; the portal now exports XLSX. */
+export function parsePortfolioMatrix(matrix, fileName = "") {
+  return portfolioFromRows(matrix, fileName);
+}
+
+// A portfolio workbook is the only DigiFinn sheet that prints ISIN and Bond
+// Name together. The transaction report also prints both, so its own giveaway
+// keeps it out. Detection stays on these two canonical names, not the parser's
+// wider aliases, so a generic holdings sheet cannot be claimed.
+export function looksLikeDigiFinnPortfolioMatrix(matrix) {
+  return Array.isArray(matrix) && matrix.some((row) => {
+    const keys = (row || []).map(headerKey);
+    return keys.includes("isin") && keys.includes("bond name")
+      && !keys.includes("transaction type");
+  });
 }
 
 export function parseInvestmentReport(text, fileName = "") {
@@ -338,6 +361,160 @@ export function parseCashflowReport(text, fileName = "") {
     principal_dates: g.principal_dates || [],
   }));
   return { kind: "payouts", fileName, source: "cashflow", groups };
+}
+
+// The portal's Upcoming Cashflows workbook prints one horizontal block per
+// bond: Issuer Name | ISIN | Maturity Date | Coupon | Frequency, then a BUY
+// row and a schedule of Interest, TDS, Interest After TDS, Principal and
+// Total. Blocks repeat across the sheet, so no column is read by position.
+const UPCOMING_BLOCK = ["issuer name", "isin", "maturity date", "coupon", "frequency"];
+const UPCOMING_PURCHASE = ["date", "amount", "accrued interest", "settlement amount",
+  "quantity"];
+const UPCOMING_SCHEDULE = ["interest", "tds", "interest after tds", "principal", "total"];
+
+function blockStarts(row, labels) {
+  const keys = (row || []).map(headerKey);
+  const starts = [];
+  for (let c = 0; c + labels.length <= keys.length; c++) {
+    if (labels.every((label, i) => keys[c + i] === label)) starts.push(c);
+  }
+  return starts;
+}
+
+export function looksLikeDigiFinnUpcomingCashflowMatrix(matrix) {
+  return Array.isArray(matrix)
+    && matrix.some((row) => blockStarts(row, UPCOMING_BLOCK).length > 0);
+}
+
+/**
+ * Read the Upcoming Cashflows worksheet. The schedule is the whole future, so
+ * `today` keeps a stale export from promising a payout already made.
+ */
+export function parseUpcomingCashflowMatrix(matrix, fileName = "",
+  today = new Date().toISOString().slice(0, 10)) {
+  const rows = cleanRows(matrix);
+  const header = rows.findIndex((row) => blockStarts(row, UPCOMING_BLOCK).length);
+  if (header < 1) return null;
+  const starts = blockStarts(rows[header], UPCOMING_BLOCK);
+  const where = { file: fileName, table: "Upcoming Cashflows" };
+  const names = rows[header - 1] || [];
+  const values = rows[header + 1] || [];
+  const refuse = (detail) => {
+    const refusal = refusalOf(where, detail);
+    return { kind: "payouts", fileName, source: "cashflow", groups: [],
+      rows: 0, error: refusal.message, refusal };
+  };
+
+  let schedule = -1;
+  for (let r = header + 1; r < rows.length; r++) {
+    if (starts.every((c) => blockStarts(rows[r], UPCOMING_SCHEDULE).includes(c))) {
+      schedule = r;
+      break;
+    }
+  }
+  if (schedule < 0) {
+    return refuse({ column: "Interest",
+      reason: "is not followed by a schedule naming Interest, TDS, Interest After TDS, "
+        + "Principal and Total" });
+  }
+  const scheduleHeader = rows[schedule];
+  const dateAt = scheduleHeader.findIndex((cell, c) =>
+    c < starts[0] && /^(month|date)$/.test(headerKey(cell)));
+  const dateCol = dateAt >= 0 ? dateAt : 0;
+
+  // The row above the BUY values names what each of the five cells means.
+  let purchaseLabels = -1;
+  for (let r = header + 1; r < schedule; r++) {
+    if (blockStarts(rows[r], UPCOMING_PURCHASE).includes(starts[0])) {
+      purchaseLabels = r;
+      break;
+    }
+  }
+  let purchase = null;
+  if (purchaseLabels >= 0) {
+    for (let r = purchaseLabels + 1; r < schedule; r++) {
+      const row = rows[r] || [];
+      if (row.some((cell) => /^buy$/i.test(cleanCell(cell)))) { purchase = row; break; }
+      if (row.some((cell) => /^sell$/i.test(cleanCell(cell)))) break;
+    }
+  }
+
+  const groups = [];
+  let skipped = 0;
+  try {
+    for (const start of starts) {
+      const name = cleanCell(names[start]) || cleanCell(values[start]);
+      const isin = cleanCell(values[start + 1]).toUpperCase();
+      if (!/^IN[A-Z0-9]{10}$/.test(isin)) { skipped++; continue; }
+      const maturity = parseDateDetail(values[start + 2]);
+      if (!maturity.iso) {
+        return refuse({ column: "Maturity Date", row: header + 2,
+          value: values[start + 2], reason: "is not a readable date" });
+      }
+      // The portal stores the coupon as a fraction of 100.
+      const rawCoupon = parseNumber(values[start + 3]);
+      const coupon = rawCoupon === null ? null
+        : Math.abs(rawCoupon) <= 1 ? Math.round(rawCoupon * 10000) / 100 : rawCoupon;
+      const purchaseDate = purchase ? parseDateDetail(purchase[start]) : null;
+      const invested = purchase ? parseMoney(purchase[start + 1]) : null;
+      const quantity = purchase ? parseNumber(purchase[start + 4]) : null;
+      let nextDate = "";
+      let nextPaise = null;
+      let interest = 0;
+      let principal = 0;
+      let seen = 0;
+      const principalDates = [];
+      for (let r = schedule + 1; r < rows.length; r++) {
+        const row = rows[r] || [];
+        const when = parseDateDetail(row[dateCol]);
+        if (!when.iso || when.iso < today) continue;
+        const gross = parseMoney(row[start]);
+        const back = parseMoney(row[start + 3]);
+        const total = parseMoney(row[start + 4]);
+        if (gross === null && back === null && total === null) continue;
+        seen++;
+        if (gross && gross > 0) interest += gross;
+        if (back && back > 0) { principal += back; principalDates.push(when.iso); }
+        if (!nextDate && ((gross !== null && gross > 0) || (total !== null && total > 0))) {
+          nextDate = when.iso;
+          nextPaise = gross !== null && gross > 0 ? gross : total;
+        }
+      }
+      groups.push({
+        isin,
+        name,
+        issuer: name,
+        coupon_pct: coupon,
+        maturity: maturity.iso,
+        frequency: cleanCell(values[start + 4]),
+        units: quantity,
+        quantity,
+        investment_paise: invested,
+        investment_date: purchaseDate?.iso || "",
+        date: nextDate,
+        interest_date: nextDate,
+        next_payout_date: nextDate,
+        amount_paise: nextPaise,
+        next_payout_paise: nextPaise,
+        // There is no yield column in this export; the coupon is not a yield.
+        yield_pct: null,
+        future_interest_paise: seen ? interest : null,
+        future_principal_paise: seen ? principal : null,
+        principal_dates: principalDates,
+        source_col: start + 1,
+      });
+    }
+  } catch (error) {
+    return { kind: "payouts", fileName, source: "cashflow", groups: [], rows: 0,
+      ...refusalResult(error) };
+  }
+  if (!groups.length && skipped) {
+    return { kind: "payouts", fileName, source: "cashflow", groups: [], rows: 0,
+      error: `${tableWhere(where)}: ${skipped} bond block${skipped === 1 ? " has" : "s have"} `
+        + "no readable ISIN. The ISIN cell may have moved." };
+  }
+  return { kind: "payouts", fileName, source: "cashflow", groups, rows: groups.length,
+    skipped, error: null };
 }
 
 export function parseTransactionReport(text, fileName = "") {
