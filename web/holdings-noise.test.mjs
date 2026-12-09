@@ -72,6 +72,27 @@ test("DigiFinn still refuses a malformed ISIN among valid rows", () => {
   assert.match(unreadableMessage(parsed, "holdings.xlsx"), /row 3/);
 });
 
+test("a value outside the IN prefix is report noise, so the row is skipped", () => {
+  const parsed = parseZerodhaHoldings([
+    ZERODHA_HEADER, ZERODHA_ROW, ["TESTBAD", "NOT-AN-ISIN", 10, 50],
+  ], { file: "kite.csv", sheet: "Equity" });
+  assert.equal(parsed.error, null);
+  assert.equal(parsed.rows.length, 1);
+  assert.equal(parsed.unreadable.length, 0);
+  assert.equal(parsed.skipped, 1);
+});
+
+test("a shifted ISIN column skips every row and the no-holdings guard refuses the file", () => {
+  const parsed = parseZerodhaHoldings([
+    ZERODHA_HEADER, ["", ...ZERODHA_ROW],
+  ], { file: "kite.csv", sheet: "Equity" });
+  assert.equal(parsed.rows.length, 0);
+  assert.equal(parsed.unreadable.length, 0);
+  assert.equal(parsed.skipped, 1);
+  assert.match(parsed.error, /kite\.csv/);
+  assert.match(parsed.error, /no holdings were read/);
+});
+
 test("Zerodha skips a row with no ISIN, whatever its label and numbers", () => {
   const parsed = parseZerodhaHoldings([
     ZERODHA_HEADER, ZERODHA_ROW, ZERODHA_MISSING_ISIN,

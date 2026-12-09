@@ -124,6 +124,9 @@ export function parseZerodhaHoldings(matrix, source = {}) {
         // footer, total, header, note or blank and is skipped, whatever its
         // label and whatever numbers sit in its other columns. A value shaped
         // like an ISIN but failing the format is a holding that cannot be read.
+        // A value that does not start with IN is noise by design, since every
+        // Indian ISIN starts with IN, and the file-level guard is the
+        // no-holdings error.
         if (looksLikeIsin(isin)) {
           unreadable.push({ sheet: where.sheet, row: r + 1, column: "ISIN",
             value: isin, reason: "is not a readable ISIN" });
