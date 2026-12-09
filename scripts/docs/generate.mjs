@@ -119,7 +119,7 @@ const EXTRA_COLUMNS = {
     ["disposed_cost_paise", "INTEGER"],
     ["coupon_pct", "REAL"], ["coupon_source", "TEXT"], ["coupon_as_of", "TEXT"],
     ["maturity", "TEXT"], ["maturity_source", "TEXT"], ["maturity_as_of", "TEXT"],
-    ["face_source", "TEXT"], ["face_as_of", "TEXT"],
+    ["face_source", "TEXT"], ["face_as_of", "TEXT"], ["adopted_at", "TEXT"],
   ],
   locker: [["value_paise", "INTEGER"]],
 };
@@ -164,7 +164,7 @@ const SCHEMA_GROUPS = {
 const SHOW_COLUMNS = new Set([
   "txn_date", "amount_paise", "balance_paise", "category", "value_paise",
   "file", "rows_read", "rows_kept", "kind", "state", "quantity",
-  "cost_paise", "rent_paise", "number", "value",
+  "cost_paise", "rent_paise", "number", "value", "adopted_at",
 ]);
 
 function schemaDiagram(tables, group) {
