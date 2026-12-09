@@ -31,9 +31,10 @@ export function casConfirmCopy({ depository = "", statementAsOf = "", accountAsO
   const when = statementAsOf ? `dated ${statementAsOf}` : "undated";
   const valued = `The account is valued as on ${accountAsOf}, and the statement is ${when}.`;
   const keepText = keeping === 1
-    ? "The holding it names that is already on file keeps its units, value and date."
-    : `The ${keeping} holdings it names that are already on file keep their units, `
-      + "value and date.";
+    ? "The holding it names that is already on file is not replaced by this file's "
+      + "units, value or date."
+    : `The ${keeping} holdings it names that are already on file are not replaced by `
+      + "this file's units, value or date.";
   const addText = adding === 1
     ? "One new holding will be added."
     : `${adding} new holdings will be added.`;
@@ -65,13 +66,15 @@ export function casConfirmCopy({ depository = "", statementAsOf = "", accountAsO
     return {
       title: `Add ${adding} new holding${adding === 1 ? "" : "s"} from the `
         + `${source}statement without replacing the account?`,
-      detail: `${valued} The rows on file keep their units, value and date. ${addText}`,
+      detail: `${valued} The rows on file are not replaced by this file's units, value `
+        + `or date. ${addText}`,
       action: "Add and import",
     };
   }
   return {
     title: `Import the ${source}statement without replacing the account?`,
-    detail: `${valued} Nothing on the account will change.`,
+    detail: `${valued} No holding will be added or replaced; the rows on file are not `
+      + "replaced by this file's units, value or date.",
     action: "Import",
   };
 }

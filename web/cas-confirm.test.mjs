@@ -18,8 +18,8 @@ test("the confirm copy names what an older statement keeps and adds", () => {
   const copy = casConfirmCopy(state);
   assert.equal(copy.title, "Keep the account as it is and import the CDSL statement?");
   assert.equal(copy.detail, "The account is valued as on 2026-11-05, and the statement is "
-    + "dated 2026-10-31. The holding it names that is already on file keeps its units, "
-    + "value and date. No new holding will be added.");
+    + "dated 2026-10-31. The holding it names that is already on file is not replaced by "
+    + "this file's units, value or date. No new holding will be added.");
   assert.equal(copy.action, "Keep and import");
 
   const html = casConfirmHtml({ ...state, key: "cas-host", places: 1 });
