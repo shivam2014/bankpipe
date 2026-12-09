@@ -1225,6 +1225,8 @@ label.bond-card{cursor:pointer}
      keeps the amount and drops the running balance, like the ledger does. */
   table[data-table="day"] th:nth-child(4),
   table[data-table="day"] td:nth-child(4){display:none}
+  #recovery-banner{display:block}
+  #recovery-banner .recovery-actions{margin-top:8px}
   /* The account header and the day view carry the balance on phones, so the
      ledger drops that column instead of clipping it past the card. */
   table[data-table="account"] th:nth-child(5),
@@ -1428,6 +1430,8 @@ td.neg{color:#a32b22}td.pos{color:#0b6b4f}
 .banner{display:flex;gap:10px;align-items:center;justify-content:space-between}
 .banner button{border:0;background:none;font:inherit;color:#7a4a08;cursor:pointer;opacity:.7;
  white-space:nowrap}
+.recovery-actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.recovery-actions .banner-link{opacity:1}
 .privacy-toggle{position:fixed;right:14px;bottom:72px;z-index:60;width:44px;height:44px;
  border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--ink);
  font-size:18px;line-height:1;box-shadow:0 8px 22px rgba(15,18,22,.18);cursor:pointer;
@@ -1508,6 +1512,7 @@ try {
   <span>Browser-only build. Data stays in this browser.</span>
   <button onclick="bpHideBanner()" title="hide">&#10005;</button>
 </div>
+  <div class="banner" id="recovery-banner" style="display:none" role="alert"></div>
   <div id="view"></div>
 </main>
 <button id="privacy-toggle" class="privacy-toggle" onclick="bpTogglePrivacy()"
@@ -1575,10 +1580,6 @@ let DATA = null;
 // The app has one UI. `bp.demo` says the rows came from the sample portfolio,
 // which changes the label and the banner, never the screens.
 window.bp = { demo: false };
-// An older build kept a plaintext copy of the imported rows for the Day view.
-// That copy went stale as soon as a row was edited or deleted, and the store is
-// the only ledger now, so the copy is removed instead of left behind.
-try { localStorage.removeItem("bankpipe.txns.v1"); } catch (e) {}
 // Every screen that needs the ledger loads the same store module.
 const bpStoreModule = () => import("./db.js");
 const samplePill = () => (window.bp.demo ? ' <span class="pill warn">Sample</span>' : "");
@@ -1905,6 +1906,8 @@ import { showDeleteAll } from "./db.js";
 import { seedDemoDb } from "./demo-store.js";
 import { SSOT_KEYS, manualSnapshot, manualUpdates } from "./ssot.js";
 import { restoreAnchor } from "./scroll-anchor.js";
+import { LEGACY_KEY, checkLegacy, legacyRows, uniqueLegacyRows, legacyCsv,
+  recoveryHtml } from "./legacy-txns.js";
 
 const GUIDES = {
   broker: `<details>
@@ -2112,7 +2115,8 @@ function bpBatchStatusHtml(entry) {
   if (entry.status === "ready") return `<span class="pill ok">Ready</span>`;
   if (entry.status === "importing") return `<span class="pill warn">Importing…</span>${
     entry.message ? `<div class="muted import-row-note-detail">${
-      esc(entry.message)}</div>` : ""}`;
+      esc(entry.message)}</div>` : ""}${
+    entry.reload ? `<div><button class="btn" onclick="location.reload()">Reload</button></div>` : ""}`;
   if (entry.status === "done") {
     const result = entry.result || {};
     const counts = `${result.inserted || 0} new · ${result.duplicates || 0} already held · ${result.breaks || 0} breaks`;
@@ -2653,15 +2657,20 @@ function bpStatementReceipt(entry, order = null) {
 }
 
 // A store open or write can take longer than a person expects. The row says it
-// is still saving; no second copy holds the rows, so the import waits.
+// is saving from the first moment, and after a while offers a reload instead of
+// leaving a hung open with no escape. No second copy holds the rows.
 const BP_IMPORT_SLOW_MS = 8000;
 async function bpBatchImportOne(entry, batch) {
   if (entry.accountId === "__new__") await bpBatchCreateAccount(entry);
   const account = entry.accountId;
   const incoming = chronological(entry.parsed).map((row) => ({ ...row, account }));
   const ordered = reorderByChain(incoming);
+  entry.message = "Saving to the database…";
+  entry.reload = false;
+  bpBatchRender();
   const slow = setTimeout(() => {
     entry.message = "Still saving to the database…";
+    entry.reload = true;
     bpBatchRender();
   }, BP_IMPORT_SLOW_MS);
   let dbStats = null, dbError = "";
@@ -2677,6 +2686,7 @@ async function bpBatchImportOne(entry, batch) {
   } finally {
     clearTimeout(slow);
     entry.message = "";
+    entry.reload = false;
   }
   if (!dbStats) {
     throw new Error(`Not saved to the database${dbError ? `: ${dbError}` : ""}`);
@@ -2901,7 +2911,7 @@ window.bpImportSealedDb = async (file) => {
     const banner = document.getElementById("sample-banner");
     if (banner) banner.style.display = "none";
     try {
-      await store.openDb(pass);
+      await bpOpenRealStore(store, pass);
     } catch (e) {
       alert("The database was imported, but it could not be opened. Reload and enter the file's passphrase. "
         + String((e && e.message) || e));
@@ -6132,8 +6142,12 @@ function renderReport() {
 function renderDay() {
   const d = window.bpState?.day || "";
   const host = document.getElementById("view");
-  bpStoreModule().then((store) => renderRealDay(host, store))
+  const entry = bpCurrentEntry;
+  const stillHere = () => bpCurrentEntry === entry
+    && (window.bpState?.day || "") === d;
+  bpStoreModule().then((store) => renderRealDay(host, store, stillHere))
     .catch((e) => {
+      if (!stillHere()) return;
       if (e && e.code === "locked") { showDbUnlock(); return; }
       host.innerHTML = `<h1>${esc(d)}</h1><div class="card pad">Could not read the ledger:
         ${esc(String((e && e.message) || e))}</div>`;
@@ -6141,14 +6155,17 @@ function renderDay() {
   return `<h1>${esc(d)}</h1><div class="card pad">Loading transactions…</div>`;
 }
 // One day, read from the ledger at render time, so an edit or a delete on the
-// account screen is what the day shows. Amounts and balances are paise.
-async function renderRealDay(host, store) {
+// account screen is what the day shows. Amounts and balances are paise. The
+// owner may have moved on while the store opened, so the paint waits for a
+// current-view check.
+async function renderRealDay(host, store, stillHere = () => true) {
   const d = window.bpState?.day || "";
   // An undated row links here with no day. That link shows the undated rows,
   // not the whole ledger, which is what an empty from/to filter would return.
   const day = d ? { from: d, to: d } : { gap: "date" };
   const { rows, totals } = await store.searchFacts(
     { ...day, sort: "date", dir: 1, limit: 2000 });
+  if (!stillHere()) return;
   const n = Number(totals.n || 0);
   const total = (totals.inn || 0) - (totals.out || 0);
   const body = rows.map(r => `<tr><td>${esc(r.account_label || r.account)}</td>
@@ -6312,11 +6329,13 @@ window.bpClear = async () => {
   if (!confirm("Clear the current database? Every account, holding and transaction on this "
     + "device is deleted. The encrypted database and its passphrase stay, so the next open "
     + "is unlocked and empty. Backups in Drive are untouched.")) return;
-  const store = await import("./db.js");
+  const store = await bpStoreModule();
   try { await store.snapshotDb("Before clearing the database"); } catch (e) {}
   await store.clearAll();
+  localStorage.removeItem(LEGACY_KEY);
   localStorage.removeItem("bp.diagnostics.last");
   localStorage.setItem("bp.mode", "real");
+  bpDismissLegacyRecovery();
   go("home");
 };
 window.bpHideBanner = () => {
@@ -10025,7 +10044,8 @@ function bpImportBankStatus(entry) {
     return { key: "ready", label: "Ready", tone: "good", note: "" };
   }
   if (entry.status === "importing") {
-    return { key: "reading", label: "Importing", tone: "", note: entry.message || "" };
+    return { key: "reading", label: "Importing", tone: "", note: entry.message || "",
+      reload: !!entry.reload };
   }
   return { key: "reading", label: "Reading", tone: "", note: "" };
 }
@@ -10061,6 +10081,9 @@ function bpImportBankRowHtml(entry) {
     actions.push(`<button class="btn primary"
       onclick="bpBatchSetAccount(${entry.id}, '__new__')">Create ${
       esc(bpBatchCreateName(entry))}</button>`);
+  }
+  if (status.reload) {
+    actions.push(`<button class="btn" onclick="location.reload()">Reload</button>`);
   }
   actions.push(`<button class="btn ghost import-row-remove"
     onclick="bpBatchRemove(${entry.id})">Remove</button>`);
@@ -18502,6 +18525,48 @@ window.bpAssetDelete = async (id) => {
 function startAutoBackup() {
   import("./autobackup.js").then((m) => m.startAutoBackup()).catch(() => {});
 }
+// A successful real open is the only gate for touching the old copy. A locked
+// or failed open never reaches the check, so the copy stays.
+async function bpOpenRealStore(store, passphrase) {
+  await store.openDb(passphrase);
+  await bpCheckLegacyTransactions(store);
+}
+async function bpCheckLegacyTransactions(store) {
+  if (window.bp.demo) return;
+  let plan;
+  try {
+    plan = await checkLegacy(localStorage, store);
+  } catch (e) {
+    return;
+  }
+  if (plan.action === "prompt") bpShowLegacyRecovery(plan);
+  else bpDismissLegacyRecovery();
+}
+function bpShowLegacyRecovery(plan) {
+  const el = document.getElementById("recovery-banner");
+  if (!el) return;
+  el.innerHTML = recoveryHtml(plan.old, plan.stored, plan.missing);
+  el.style.display = "";
+}
+window.bpDismissLegacyRecovery = () => {
+  const el = document.getElementById("recovery-banner");
+  if (!el) return;
+  el.style.display = "none";
+  el.innerHTML = "";
+};
+window.bpDownloadLegacyTransactions = () => {
+  const rows = uniqueLegacyRows(legacyRows(localStorage));
+  if (!rows.length) return;
+  const url = URL.createObjectURL(new Blob([legacyCsv(rows)],
+    { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `bankpipe-old-transactions-${fileStamp(new Date())}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
 async function ensureUnlocked() {
   const store = await import("./db.js");
   if (store.isUnlocked()) return true;
@@ -18598,7 +18663,7 @@ window.bpUnlockDb = async () => {
   if (!p) { dbError("Enter the passphrase."); return; }
   try {
     const store = await import("./db.js");
-    await store.openDb(p);
+    await bpOpenRealStore(store, p);
     go("home");
     startAutoBackup();
     resumePendingReimport();
@@ -18613,7 +18678,7 @@ window.bpCreateDb = async () => {
   if (p1 !== p2) { dbError("The two passphrases do not match."); return; }
   try {
     const store = await import("./db.js");
-    await store.openDb(p1);
+    await bpOpenRealStore(store, p1);
     go("home");
     startAutoBackup();
     resumePendingReimport();
@@ -18626,7 +18691,7 @@ window.bpSealDb = async () => {
   if (p1 !== p2) { dbError("The two passphrases do not match."); return; }
   try {
     const store = await import("./db.js");
-    await store.openDb();
+    await bpOpenRealStore(store);
     await store.sealDb(p1);
     go("home");
     startAutoBackup();
@@ -19283,6 +19348,7 @@ if (location.search.includes("selftest=seed") || location.search.includes("selft
   } else {
     const ok = await ensureUnlocked();
     if (!ok) return;
+    await bpCheckLegacyTransactions(await bpStoreModule());
   }
   go(views[v] ? v : "home");
 })

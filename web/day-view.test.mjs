@@ -41,11 +41,13 @@ function dayRenderer(day = "2024-04-02") {
 function dayPage(renderRealDay) {
   const state = { host: { innerHTML: "Unlock BankPipe" }, unlocks: 0 };
   const day = between("function renderDay()", "async function renderRealDay");
+  const current = {};
   const render = new Function(
     "window", "document", "esc", "bpStoreModule", "showDbUnlock", "renderRealDay",
+    "bpCurrentEntry",
     `${day}\nreturn renderDay;`,
   )({ bpState: {} }, { getElementById: () => state.host }, esc,
-    async () => ({}), () => { state.unlocks += 1; }, renderRealDay);
+    async () => ({}), () => { state.unlocks += 1; }, renderRealDay, current);
   return { render, state };
 }
 
@@ -118,6 +120,23 @@ test("a locked database leaves the unlock screen on the day", async () => {
   assert.equal(state.unlocks, 1, "the passphrase prompt is asked for");
   assert.equal(state.host.innerHTML, "Unlock BankPipe",
     "the unlock screen is not painted over");
+});
+
+test("a day render that loses the screen does not paint over it", async () => {
+  let current = true;
+  const store = {
+    searchFacts: async () => {
+      current = false;
+      return { rows: [{ account: "test-bank", date: "2024-04-02",
+        description: "SALARY CR", amount: 100000, balance: 1100000 }],
+        totals: { n: 1, inn: 100000, out: 0 } };
+    },
+  };
+  const render = dayRenderer();
+  const host = { innerHTML: "settings screen" };
+  await render(host, store, () => current);
+
+  assert.equal(host.innerHTML, "settings screen", "the new screen is untouched");
 });
 
 test("the page keeps no second ledger in localStorage", () => {

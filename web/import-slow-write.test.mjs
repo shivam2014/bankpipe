@@ -6,6 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { escapeHtml as esc } from "./escape.js";
 
 const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
 const between = (start, end) => {
@@ -26,6 +27,12 @@ function loadImport(store, slowMs = 20) {
     `${one}\n${status}\nreturn { bpBatchImportOne, bpImportBankStatus };`,
   )(slowMs, async () => store, () => {}, (parsed) => parsed.rows, (rows) => ({ rows }),
     () => ({}), () => { throw new Error("not used"); }, { bp: { demo: false } });
+}
+
+function loadStatusHtml() {
+  const status = between("function bpBatchStatusHtml", "function bpBatchAccountOptions");
+  return new Function("esc", "PDF_PASSWORD_WRONG",
+    `${status}\nreturn bpBatchStatusHtml;`)(esc, "");
 }
 
 const plain = (entry, status) => {
@@ -49,17 +56,25 @@ test("a slow store write shows a wait, never a browser-only import", async () =>
   const row = entry();
   const pending = bpBatchImportOne(row, "batch");
   await new Promise((done) => setTimeout(done, 5));
-  assert.match(plain(row, bpImportBankStatus), /Importing/, "the row says it is working");
+  assert.match(plain(row, bpImportBankStatus), /Saving to the database/,
+    "the row says it is waiting from the first moment");
+  assert.doesNotMatch(plain(row, bpImportBankStatus), /browser only/i,
+    "a live write is never called browser-only");
   await new Promise((done) => setTimeout(done, 30));
   assert.match(plain(row, bpImportBankStatus), /Still saving to the database/,
     "a slow write becomes a visible wait");
+  assert.equal(bpImportBankStatus(row).reload, true, "the wait offers an escape");
+  const markup = loadStatusHtml()(row);
+  assert.match(markup, /Still saving to the database/);
+  assert.match(markup, /Reload/);
   assert.doesNotMatch(plain(row, bpImportBankStatus), /browser only/i,
-    "a live write is never called browser-only");
+    "the waiting row is never called browser-only");
 
   opened.release();
   await pending;
   assert.equal(row.result.inserted, 1, "the finished write reports its rows");
   assert.equal(row.result.browserOnly, undefined, "there is no browser copy to fall back to");
+  assert.equal(row.reload, false, "the escape goes away when the write finishes");
 });
 
 test("a store that refuses the rows reports an error, not an import", async () => {
