@@ -7,8 +7,8 @@ the test runs, never typed by hand.
 
 | Fact | Value |
 |---|---|
-| Web test suite | 1845 tests, 1843 passing |
-| Worker test suite | 29 tests, 29 passing |
+| Web test suite | 1845 tests, 0 failing |
+| Worker test suite | 29 tests, 0 failing |
 | SQLite tables | 7 (`account`, `fact`, `holding`, `import_run`, `issue`, `setting`, `locker`) |
 | Core modules in the import map | 10 |
 | HTTP routes documented | 16 |

@@ -26,6 +26,10 @@ function fail(message) {
   process.exit(1);
 }
 
+// Report the total and the failure count, never the passing count. Node 20 and
+// Node 22 disagree on a test that skips when a runtime feature is absent (the
+// layout guard needs WebSocket), so "passing" would make the page depend on the
+// machine that generated it. CI pins Node 20 in .github/workflows/docs.yml.
 function runSuite(dir, label) {
   const result = spawnSync(process.execPath, ["--test"], {
     cwd: join(ROOT, dir),
@@ -38,12 +42,11 @@ function runSuite(dir, label) {
     return match ? Number(match[1]) : null;
   };
   const tests = count("tests");
-  const pass = count("pass");
   const failCount = count("fail");
   if (result.status !== 0 || tests === null || failCount !== 0) {
     fail(`${label} tests failed, so the docs cannot state a count\n${out.split("\n").slice(-25).join("\n")}`);
   }
-  return { tests, pass };
+  return { tests, fail: failCount };
 }
 
 // --- schema ----------------------------------------------------------------
@@ -346,8 +349,8 @@ function facts(tables, webTests, workerTests) {
     "",
     "| Fact | Value |",
     "|---|---|",
-    `| Web test suite | ${webTests.tests} tests, ${webTests.pass} passing |`,
-    `| Worker test suite | ${workerTests.tests} tests, ${workerTests.pass} passing |`,
+    `| Web test suite | ${webTests.tests} tests, ${webTests.fail} failing |`,
+    `| Worker test suite | ${workerTests.tests} tests, ${workerTests.fail} failing |`,
     `| SQLite tables | ${tables.length} (${tables.map((table) => `\`${table.name}\``).join(", ")}) |`,
     `| Core modules in the import map | ${Object.keys(MODULES).length} |`,
     `| HTTP routes documented | ${Object.keys(ROUTES).length} |`,
