@@ -485,8 +485,8 @@ const SCENARIOS = [
       if (state.bar !== "Import 1 ready file and save 1 payout") {
         wrong.push(`bar: ${JSON.stringify(state.bar)}`);
       }
-      if (state.proposals.some((line) => /^Save .*payout schedule/.test(line))) {
-        wrong.push(`the payout row repeats the bar press: ${JSON.stringify(state.proposals)}`);
+      if (state.proposals.length !== 0) {
+        wrong.push(`a row primary sits beside the bar: ${JSON.stringify(state.proposals)}`);
       }
       if (state.barTop != null && state.lastRowBottom != null
         && state.barTop < state.lastRowBottom) {

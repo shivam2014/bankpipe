@@ -108,6 +108,8 @@ test("one plan press owns a two-file plan only through the bar", () => {
     "two ready files are a batch, so the row must not press one file");
   assert.equal(planRowOwnsPress({ ready: 1, waiting: 1 }), false,
     "a waiting file moves the press to the bar");
+  assert.equal(planRowOwnsPress({ ready: 1, waiting: 0 }, true), false,
+    "a busy bar leaves the row without a press, not a disabled one");
 });
 
 test("the plan row asks the same press owner as the bar", () => {

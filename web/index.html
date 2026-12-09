@@ -9692,8 +9692,7 @@ function bpImportPlanAskDetails(plan) {
     ${bpImportDecisionsHtml(items)}</div>`;
 }
 
-function bpImportPlanActions(plan, status, entry, first = true, press = false,
-  busy = false) {
+function bpImportPlanActions(plan, status, entry, first = true, press = false) {
   const bundle = plan.head;
   const buttons = [];
   if (!first) return "";
@@ -9734,7 +9733,7 @@ function bpImportPlanActions(plan, status, entry, first = true, press = false,
     }
   } else if (status.key === "ready" && plan.payout && press) {
     const count = Number(plan.payoutMatched || 0);
-    buttons.push(`<button class="btn primary"${busy ? " disabled" : ""}
+    buttons.push(`<button class="btn primary"
       onclick="bpImportApplyPlan(${jsArg(plan.key)})">Save ${count} payout schedule${
       count === 1 ? "" : "s"}</button>`);
   } else if (status.key === "ready" && press) {
@@ -9788,7 +9787,7 @@ function bpImportPlanRowHtml(plan, file, first) {
     </div>
     ${first ? bpImportPlanAccountDetails(plan, status) : ""}
     ${first && status.key === "review" ? bpImportPlanAskDetails(plan) : ""}
-    ${bpImportPlanActions(plan, status, entry, first, press, busy)}
+    ${bpImportPlanActions(plan, status, entry, first, press)}
     ${first && status.key !== "review" ? bpImportPlanAskDetails(plan) : ""}
     ${first ? bpImportPlanReviewDetails(plan) : ""}
   </div>`;

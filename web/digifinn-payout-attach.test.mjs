@@ -302,8 +302,8 @@ test("a payout row has one press, and an unplaced file says what to add", () => 
   const actions = between("function bpImportPlanActions", "function bpImportPlanRowHtml");
   assert.match(actions, /status\.key === "ready" && plan\.payout && press/,
     "the payout row press waits for the one owner");
-  assert.match(actions, /class="btn primary"\$\{busy \? " disabled" : ""\}/,
-    "the row press is disabled while the bar is importing");
+  assert.doesNotMatch(actions, /\$\{busy \? " disabled" : ""\}/,
+    "the row is absent while the bar is busy, not a disabled button");
   assert.match(actions, /Save \$\{count\} payout schedule/);
   const resolve = between("function bpImportResolvePayout", "function bpImportResolveBroker");
   assert.match(resolve, /matchPayoutAccount\(\{ groups: bundle\.payout\.groups, accounts \}\)/);
