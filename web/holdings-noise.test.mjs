@@ -7,7 +7,9 @@ import { readFileSync } from "node:fs";
 import { parsePortfolioMatrix } from "./digifinn-reports.js";
 import { parseZerodhaHoldings, parseZerodhaHoldingsSheets } from "./zerodha.js";
 import { unreadableMessage } from "./table-schema.js";
-import { ZERODHA_HEADER, ZERODHA_ROW, PORTFOLIO_HEADER, PORTFOLIO_ROW,
+import { ZERODHA_HEADER, ZERODHA_ROW, ZERODHA_MISSING_ISIN,
+  ZERODHA_NEGATIVE_QTY, ZERODHA_ZERO_QTY, PORTFOLIO_HEADER, PORTFOLIO_ROW,
+  PORTFOLIO_MISSING_ISIN, PORTFOLIO_NEGATIVE_QTY, PORTFOLIO_ZERO_QTY,
   ZERODHA_NOISE, PORTFOLIO_NOISE, zerodhaMatrix, portfolioMatrix }
   from "./fixtures/import/holdings-noise.mjs";
 
@@ -49,6 +51,68 @@ test("DigiFinn still refuses a malformed ISIN among valid rows", () => {
   assert.equal(parsed.unreadable.length, 1);
   assert.equal(parsed.unreadable[0].row, 3);
   assert.match(unreadableMessage(parsed, "holdings.xlsx"), /row 3/);
+});
+
+test("Zerodha refuses a holding-shaped row with a blank ISIN", () => {
+  const parsed = parseZerodhaHoldings([
+    ZERODHA_HEADER, ZERODHA_ROW, ZERODHA_MISSING_ISIN,
+  ], { file: "kite.csv", sheet: "Equity" });
+  assert.equal(parsed.rows.length, 1);
+  assert.equal(parsed.unreadable.length, 1);
+  assert.equal(parsed.unreadable[0].row, 3);
+  const message = unreadableMessage(parsed, "kite.csv");
+  assert.match(message, /row 3/);
+  assert.match(message, /"ISIN" is empty, and an ISIN is required/);
+});
+
+test("DigiFinn refuses a holding-shaped row with a blank ISIN", () => {
+  const parsed = parsePortfolioMatrix([
+    PORTFOLIO_HEADER, PORTFOLIO_ROW, PORTFOLIO_MISSING_ISIN,
+  ], "holdings.xlsx", "Holdings");
+  assert.equal(parsed.rows.length, 1);
+  assert.equal(parsed.unreadable.length, 1);
+  assert.equal(parsed.unreadable[0].row, 3);
+  const message = unreadableMessage(parsed, "holdings.xlsx");
+  assert.match(message, /"Holdings" sheet, row 3/);
+  assert.match(message, /"ISIN" is empty, and an ISIN is required/);
+});
+
+test("Zerodha refuses a negative quantity with a valid ISIN", () => {
+  const parsed = parseZerodhaHoldings([
+    ZERODHA_HEADER, ZERODHA_ROW, ZERODHA_NEGATIVE_QTY,
+  ], { file: "kite.csv", sheet: "Equity" });
+  assert.equal(parsed.rows.length, 0);
+  assert.match(parsed.error, /row 3: "Quantity Available" is negative/);
+  assert.equal(parsed.unreadable.length, 1);
+  assert.equal(parsed.unreadable[0].row, 3);
+});
+
+test("DigiFinn refuses a negative quantity with a valid ISIN", () => {
+  const parsed = parsePortfolioMatrix([
+    PORTFOLIO_HEADER, PORTFOLIO_ROW, PORTFOLIO_NEGATIVE_QTY,
+  ], "holdings.xlsx", "Holdings");
+  assert.equal(parsed.rows.length, 0);
+  assert.match(parsed.error, /row 3: "Qty" is negative/);
+  assert.equal(parsed.unreadable.length, 1);
+  assert.equal(parsed.unreadable[0].row, 3);
+});
+
+test("Zerodha keeps a zero quantity as a closed position", () => {
+  const parsed = parseZerodhaHoldings([
+    ZERODHA_HEADER, ZERODHA_ROW, ZERODHA_ZERO_QTY,
+  ], { file: "kite.csv", sheet: "Equity" });
+  assert.equal(parsed.error, null);
+  assert.equal(parsed.rows.length, 1);
+  assert.equal(parsed.unreadable.length, 0);
+});
+
+test("DigiFinn keeps a zero quantity as a closed position", () => {
+  const parsed = parsePortfolioMatrix([
+    PORTFOLIO_HEADER, PORTFOLIO_ROW, PORTFOLIO_ZERO_QTY,
+  ], "holdings.xlsx", "Holdings");
+  assert.equal(parsed.error, null);
+  assert.equal(parsed.rows.length, 1);
+  assert.equal(parsed.unreadable.length, 0);
 });
 
 const NEGATIVE = ["TESTNEG", "INE000000099", 10, -5];

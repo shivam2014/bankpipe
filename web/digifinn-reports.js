@@ -11,8 +11,8 @@ import { parseCsv, cleanCell, parseNumber, parseMoney, parsePayouts, parseCashfl
 import { parseBondLabel, inferFace } from "./bonds.js";
 import { findHeaderRow, headerKey, headerMessage, cellText, readDate,
   readNumber, readMoney, refusalResult, refusalOf, tableWhere, parseDate,
-  parseDateDetail, isTotalLabel, isDateLike, isNumericLike,
-  isRepeatedHeader } from "./table-schema.js";
+  parseDateDetail, parseAmount, isTotalLabel, isDateLike, isNumericLike,
+  isRepeatedHeader, isReportPhrase, isSecurityName } from "./table-schema.js";
 
 const norm = (s) => cleanCell(s).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
@@ -215,30 +215,51 @@ function portfolioFromRows(matrix, fileName = "", sheet = "") {
       if (!isin && !label) { skipped++; continue; }
       if (!/^IN[A-Z0-9]{10}$/.test(isin)) {
         // A total, a repeated header or a footer is not a holding. Only a
-        // printed value that could be an ISIN is a malformed ISIN. An absent
-        // ISIN on a row with a name and a number is not enough evidence: a
-        // footer carries both too, and guessing here refuses a valid file.
+        // printed value that could be an ISIN is a malformed ISIN. A blank
+        // ISIN is refused only when the row still has the other facts of a
+        // holding; a report phrase, a date or a single total number is a
+        // report line and is skipped.
         if (isRepeatedHeader(row, PORTFOLIO_SCHEMA)) { skipped++; continue; }
         if (isTotalLabel(label) || isTotalLabel(isin)) { skipped++; continue; }
         skipped++;
         unidentified++;
-        if (isin && !isNumericLike(isin) && !isDateLike(isin)) {
+        if (isin && !isNumericLike(isin) && !isDateLike(isin)
+          && !isReportPhrase(isin)) {
           unreadable.push({ sheet, row: r + 1, column: "ISIN", value: isin,
             reason: "is not a readable ISIN" });
+        } else if (!isin && isSecurityName(label)) {
+          const quantity = parseAmount(cellText(row, cols, "quantity"));
+          if (quantity !== null && quantity !== 0) {
+            unreadable.push({ sheet, row: r + 1, column: "ISIN",
+              reason: "is empty, and an ISIN is required" });
+          }
         }
         continue;
       }
       const purchase = readDate(row, cols, "purchase_date",
         { where, schema: PORTFOLIO_SCHEMA, rowNumber: r + 1 });
       if (purchase.ambiguous) ambiguousDates++;
+      const quantity = readNumber(row, cols, "quantity",
+        { where, schema: PORTFOLIO_SCHEMA, rowNumber: r + 1, required: true });
+      if (quantity < 0) {
+        const reason = "is negative, so the holding cannot be read";
+        const refusal = refusalOf(where, { column: "Qty", row: r + 1,
+          value: quantity, reason });
+        return { kind: "portfolio", fileName, rows: [], skipped,
+          unreadable: [...unreadable, { sheet, row: r + 1, column: "Qty",
+            value: quantity, reason }],
+          error: refusal.message, refusal };
+      }
+      const cost_paise = readMoney(row, cols, "cost",
+        { where, schema: PORTFOLIO_SCHEMA, rowNumber: r + 1 });
+      // A zero quantity is a closed position, not a live holding.
+      if (!quantity) { skipped++; continue; }
       out.push({
         isin,
         label,
         purchase_date: purchase.iso,
-        quantity: readNumber(row, cols, "quantity",
-          { where, schema: PORTFOLIO_SCHEMA, rowNumber: r + 1, required: true }),
-        cost_paise: readMoney(row, cols, "cost",
-          { where, schema: PORTFOLIO_SCHEMA, rowNumber: r + 1 }),
+        quantity,
+        cost_paise,
         source_row: r + 1,
       });
     }

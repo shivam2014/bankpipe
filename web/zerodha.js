@@ -10,8 +10,9 @@
 // refusal, never a silently empty import.
 
 import { findHeaderRow, headerMessage, cellText, readNumber,
-  refusalOf, refusalResult, parseDate, tableWhere,
-  isTotalLabel, isDateLike, isNumericLike, isRepeatedHeader } from "./table-schema.js";
+  refusalOf, refusalResult, parseDate, parseAmount, tableWhere,
+  isTotalLabel, isDateLike, isNumericLike, isRepeatedHeader,
+  isReportPhrase, isSecurityName } from "./table-schema.js";
 import { isImportAccount } from "./assets.js";
 
 const text = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
@@ -123,21 +124,38 @@ export function parseZerodhaHoldings(matrix, source = {}) {
       if (!ISIN.test(isin)) {
         // A total, a repeated header, a blank separator or a footer is not a
         // holding. Only a printed value that could be an ISIN is a malformed
-        // ISIN. An absent ISIN on a row with numbers is not enough evidence:
-        // a footer carries numbers too, and a guess here refuses a valid file.
+        // ISIN. A blank ISIN is refused only when the row still has the other
+        // facts of a holding; a report phrase, a date or a single total number
+        // is a report line and is skipped.
         if (isRepeatedHeader(row, ZERODHA_HOLDINGS_SCHEMA)) { skipped++; continue; }
         const symbol = cellText(row, cols, "symbol") || text(row[0]);
         if (isTotalLabel(symbol) || isTotalLabel(isin)) { skipped++; continue; }
         if (!row.some((cell) => text(cell))) { skipped++; continue; }
         unidentified++;
-        if (isin && !isNumericLike(isin) && !isDateLike(isin)) {
+        if (isin && !isNumericLike(isin) && !isDateLike(isin)
+          && !isReportPhrase(isin)) {
           unreadable.push({ sheet: where.sheet, row: r + 1, column: "ISIN",
             value: isin, reason: "is not a readable ISIN" });
+        } else if (!isin && isSecurityName(symbol)) {
+          const quantity = parseAmount(cellText(row, cols, "qty"));
+          if (quantity !== null && quantity !== 0) {
+            unreadable.push({ sheet: where.sheet, row: r + 1, column: "ISIN",
+              reason: "is empty, and an ISIN is required" });
+          }
         }
         continue;
       }
       const available = readNumber(row, cols, "qty",
         { where, schema: ZERODHA_HOLDINGS_SCHEMA, rowNumber: r + 1, required: true });
+      if (available < 0) {
+        const reason = "is negative, so the holding cannot be read";
+        const refusal = refusalOf(where, { column: "Quantity Available", row: r + 1,
+          value: available, reason });
+        return { rows: [], asOf: "", clientId: "", skipped,
+          unreadable: [...unreadable, { sheet: where.sheet, row: r + 1,
+            column: "Quantity Available", value: available, reason }],
+          error: refusal.message, refusal };
+      }
       const averagePrice = readNumber(row, cols, "avg",
         { where, schema: ZERODHA_HOLDINGS_SCHEMA, rowNumber: r + 1, required: true });
       if (averagePrice < 0) {

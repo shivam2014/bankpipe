@@ -352,9 +352,14 @@ export function findHeaderRow(rows, schema, { maxScan = HEADER_SCAN_LIMIT } = {}
 
 // A total names itself in the whole cell, so a security called "Total Gas" is
 // not a total. The forms the exports print are Total, Grand Total, Portfolio
-// Total and Sub Total.
-const TOTAL_LABEL =
-  /^(?:(?:grand|portfolio|sub)\s*)*total(?:\s+(?:value|amount|investment|cost))?\s*[:\-]?\s*$/i;
+// Total, Sub Total and longer labels such as Total Investment Value. The tail
+// is a list of total words, not a column whitelist: the label itself has to
+// consume the whole cell.
+const TOTAL_WORD =
+  "(?:value|amount|investment|cost|expected|future|current|market|interest|principal|payment|gain|loss|quantity|qty|units)";
+const TOTAL_LABEL = new RegExp(
+  `^(?:(?:grand|portfolio|sub)\\s*)*total(?:\\s+${TOTAL_WORD})*\\s*(?:\\([^)]*\\))?\\s*[:\\-]?\\s*$`,
+  "i");
 
 /** True for a total row's label or a total marker in the ISIN column. */
 export function isTotalLabel(value) {
@@ -368,6 +373,29 @@ const DATE_LIKE =
 export function isDateLike(value) {
   const s = text(value);
   return !!s && (DATE_LIKE.test(s) || !!parseDate(s));
+}
+
+/** A cell that is only a date, not a security name that carries one. */
+export function isDateOnly(value) {
+  const s = text(value);
+  if (!s) return false;
+  if (parseDate(s)) return true;
+  const match = s.match(DATE_LIKE);
+  return !!match && s.replace(match[0], "").replace(/[^A-Za-z0-9]/g, "") === "";
+}
+
+const REPORT_PHRASE =
+  /\b(?:report|statement|summary|generated|computer|page|note|disclaimer|as\s+of|please|terms?|conditions?|unless|date|invested\s+value|investment\s+value|present\s+value|market\s+value|current\s+value|net\s+worth)\b/i;
+
+/** A report line names itself in prose, not as a security. */
+export function isReportPhrase(value) {
+  return REPORT_PHRASE.test(text(value));
+}
+
+/** A security name is not a total, a report phrase or a date. */
+export function isSecurityName(value) {
+  const s = text(value);
+  return !!s && !isTotalLabel(s) && !isReportPhrase(s) && !isDateOnly(s);
 }
 
 /** A plain number in the ISIN column is a footer token, not an ISIN attempt. */
