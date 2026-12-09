@@ -16043,6 +16043,11 @@ function assetForm(a, factCount, defaultCat, holdings, costTask) {
   const bankAccounts = (window.bpAssetsForFocus || [])
     .filter((x) => categoryOf(x) === "bank")
     .sort((x, y) => String(x.label || x.bank || "").localeCompare(String(y.label || y.bank || "")));
+  // A bank can be deleted while an FD still names it. The link is then dangling,
+  // not evidence of a bank: show the deposit as unlinked and clear it on save.
+  const linkedBankId = a ? String(meta.linked_account_id || "") : "";
+  const linkMissing = !!linkedBankId
+    && !bankAccounts.some((acc) => acc.id === linkedBankId);
   // The New asset list offers containers and simple assets only. An existing
   // standalone bond, FD or folio keeps its category as the selected option even
   // though a new one is no longer created from this screen.
@@ -16126,9 +16131,10 @@ function assetForm(a, factCount, defaultCat, holdings, costTask) {
         <input id="s-owner" value="${esc(a ? a.holder || "" : prefill.holder || "")}" placeholder="Name on the account" autocomplete="off"></label>
       <div class="wide" id="s-fd-link-wrap" data-only="fd" ${cat === "fd" ? "" : 'style="display:none"'}>
         <label class="field">This deposit sits in
-          <select id="s-fd-account" data-prior="${esc(a ? meta.linked_account_id || "" : prefill.accountId || "")}"
+          <select id="s-fd-account" data-prior="${esc(linkedBankId || prefill.accountId || "")}"
             onchange="bpFdPickAccount()">
-            ${a && !meta.linked_account_id ? `<option value="">Not linked</option>` : ""}
+            ${a && (!linkedBankId || linkMissing) ? `<option value="">${
+              linkMissing ? "Not linked — bank removed" : "Not linked"}</option>` : ""}
             ${bankAccounts.map((acc) => `<option value="${esc(acc.id)}" ${
               acc.id === (a ? meta.linked_account_id : prefill.accountId) ? "selected" : ""}>${
               esc(acc.label || acc.bank || acc.id)}${acc.bank && acc.label ? ` · ${esc(acc.bank)}` : ""}${
@@ -16336,18 +16342,23 @@ function restoreBondFact(assetId, holdingId, factKey) {
   const valueEl = fact.querySelector(":scope > .v");
   if (!valueEl) return false;
   valueEl.innerHTML = prior;
+  delete fact.dataset.editing;
   bondFactPrior.delete(key);
   return true;
 }
 window.bpBondFactEdit = (assetId, holdingId, factKey) => {
   const fact = bondFactElement(holdingId, factKey);
   if (!fact) return;
+  // A pencil clicked again while its editor is open must not adopt the editor
+  // as the value to restore. One editor per fact.
+  if (fact.dataset.editing === "1") return;
   const field = fact.dataset.editField;
   const kind = fact.dataset.editKind;
   if (!field || !kind) return;
   const raw = fact.dataset.editRaw || "";
   const valueEl = fact.querySelector(":scope > .v");
   if (!valueEl) return;
+  fact.dataset.editing = "1";
   bondFactPrior.set(bondFactKey(assetId, holdingId, factKey), valueEl.innerHTML);
   const keydown = `onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}`
     + `else if(event.key==='Escape'){event.preventDefault();`
@@ -16444,6 +16455,7 @@ window.bpBondFactSave = async (assetId, holdingId, factKey) => {
     return fail(String(error?.message || error));
   }
   bondFactPrior.delete(bondFactKey(assetId, holdingId, factKey));
+  delete fact.dataset.editing;
   window.bpAssetRefresh(assetId);
 };
 function renderBondHoldingForm() {

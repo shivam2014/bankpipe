@@ -129,6 +129,13 @@ try {
     await store.createAccount({ id: "fd-unlinked", label: "Unlinked FD",
       category: "fd", subtype: "fd", principal_paise: 10000000, rate_bps: 700,
       start_date: "2025-01-01", maturity_date: "2027-01-01" });
+    await store.createAccount({ id: "bank-gone", label: "Gone Bank",
+      category: "bank", subtype: "savings", number: "99990000000002" });
+    await store.createAccount({ id: "fd-dangling", label: "Dangling FD",
+      category: "fd", subtype: "fd", principal_paise: 10000000, rate_bps: 700,
+      start_date: "2025-01-01", maturity_date: "2027-01-01",
+      meta: JSON.stringify({ linked_account_id: "bank-gone" }) });
+    await store.deleteAccount("bank-gone");
     const lots = [
       { label: "11.90% TWO UNIT BOND 03 Dec 2028", security_id: "INE000000201",
         quantity: 2, face_paise: 10000000, cost_paise: 20000000,
@@ -213,17 +220,20 @@ try {
     const card = ${cardBy("NOOP VALUE BOND")};
     card.querySelector('[data-fact="statement-value"] .bond-inline-edit').click();
     await new Promise((done) => setTimeout(done, 150));
+    card.querySelector('[data-fact="statement-value"] .bond-inline-edit').click();
     document.querySelector("#view h1").dataset.probe = "kept";
     document.getElementById("bond-inline-value").dispatchEvent(new Event("blur"));
     await new Promise((done) => setTimeout(done, 300));
     const row = (await (await import("./db.js")).listHoldings("demat-1"))
       .find((item) => item.security_id === "INE000000203");
     return { source: row.value_source, asOf: row.as_of,
-      marker: document.querySelector("#view h1")?.dataset.probe || "" };
+      marker: document.querySelector("#view h1")?.dataset.probe || "",
+      editor: !!document.getElementById("bond-inline-value") };
   })()`);
   assert.equal(noop.source, "CAS", "a no-op blur keeps the statement source");
   assert.equal(noop.asOf, "2026-09-30");
   assert.equal(noop.marker, "kept", "a no-op blur does not repaint the page");
+  assert.equal(noop.editor, false, "a second pencil click does not stack an editor");
 
   // 3. Clearing only the coupon stays cleared, even though the name prints it.
   const coupon = await evaluate(`(async () => {
@@ -252,6 +262,49 @@ try {
   assert.equal(coupon.analyticsFace, 10000000, "the principal still reaches the totals");
   assert.doesNotMatch(coupon.factText, /9\.00?%/,
     "the row does not read the old rate back from the label");
+
+  const gaps = await evaluate(`(() => {
+    const details = document.querySelector("details.hold-needs");
+    if (details) details.open = true;
+    return {
+      summary: details?.querySelector("summary")?.innerText || "",
+      rows: details?.innerText || "",
+      bar: document.querySelector(".bond-summary")?.innerText || "",
+    };
+  })()`);
+  assert.match(gaps.rows, /coupon missing/i,
+    "the disclosure names the cleared coupon as the need");
+  assert.match(gaps.bar, /Principal left/,
+    "the book totals still carry the principal");
+  assert.match(gaps.bar, /₹/);
+
+  const fetched = await evaluate(`(async () => {
+    const realFetch = window.fetch;
+    window.fetch = async (url, opts) => {
+      if (String(url).includes("/__market/bond")) {
+        return new Response(JSON.stringify({
+          details: { source: "SMEST", coupon: 9.5, maturity: "2029-12-03",
+            face: 100000, frequency: "Yearly", nextInterest: "2027-12-03",
+            rating: { text: "AA" }, issuer: "TEST ISSUER" },
+          market: null,
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return realFetch(url, opts);
+    };
+    try {
+      await window.bpBondFetchAll("demat-1");
+    } finally {
+      window.fetch = realFetch;
+    }
+    await new Promise((done) => setTimeout(done, 300));
+    const row = (await (await import("./db.js")).listHoldings("demat-1"))
+      .find((item) => item.security_id === "INE000000202");
+    return { coupon: row.coupon_pct, source: row.coupon_source,
+      maturity: row.maturity };
+  })()`);
+  assert.equal(fetched.coupon, null, "Fetch online does not refill a cleared coupon");
+  assert.equal(fetched.source, "cleared");
+  assert.equal(fetched.maturity, "2027-12-03", "the stored maturity is kept");
 
   // 4. Select mode hides every button and pencil inside the card label.
   const select = await evaluate(`(async () => {
@@ -289,13 +342,34 @@ try {
   assert.equal(fd.before, "", "an unlinked FD opens on Not linked");
   assert.equal(fd.link, "", "saving an unlinked FD does not attach the first bank");
 
+  // 6. A link whose bank was deleted shows as unlinked and saves empty.
+  const dangling = await evaluate(`(async () => {
+    window.bpAsset("fd-dangling");
+    await new Promise((done) => setTimeout(done, 900));
+    const picker = document.getElementById("s-fd-account");
+    const before = picker?.value ?? "missing";
+    const option = picker?.selectedOptions[0]?.textContent || "";
+    await window.bpAssetSave("fd-dangling");
+    await new Promise((done) => setTimeout(done, 900));
+    const store = await import("./db.js");
+    const row = (await store.listAccounts()).find((item) => item.id === "fd-dangling");
+    let meta = {};
+    try { meta = JSON.parse(row.meta || "{}"); } catch (e) {}
+    return { before, option, link: meta.linked_account_id || "" };
+  })()`);
+  assert.equal(dangling.before, "", "a dangling FD opens on the blank option");
+  assert.match(dangling.option, /bank removed/i);
+  assert.equal(dangling.link, "", "saving a dangling FD clears the stale link");
+
   console.log(JSON.stringify({
     ok: true,
     face: face.shown,
     noopSource: noop.source,
     coupon: coupon.source,
+    fetchedCoupon: fetched.coupon,
     select: { buttons: select.buttons, pencils: select.pencils },
     fdLink: fd.link,
+    danglingLink: dangling.link,
   }, null, 2));
 } finally {
   if (socket) socket.close();
