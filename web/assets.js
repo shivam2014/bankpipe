@@ -18,6 +18,30 @@ export const CATEGORIES = [
   { id: "other", label: "Other", types: ["other"] },
 ];
 
+// What the New asset screen may create. A category is a container or a simple
+// asset, never a thing that lives inside another. A bond lives in a demat, a
+// fixed deposit in a bank account, and fund units in a demat's mutual funds tab,
+// so none of those is a New asset category.
+//
+// Existing standalone bond portfolios and fund folios keep opening: they are in
+// CATEGORIES above and their forms still read them. Creating new ones is
+// deferred, not removed from the model. Equity is a class of a demat, never a
+// category: a legacy account whose type says equity still belongs to the demat
+// that holds it.
+export const NEW_ASSET_CATEGORIES = Object.freeze([
+  { id: "bank", label: "Bank account" },
+  { id: "demat", label: "Demat" },
+  { id: "gold", label: "Gold" },
+  { id: "cash", label: "Cash" },
+  { id: "property", label: "Property" },
+  { id: "insurance", label: "Insurance" },
+]);
+
+// A new demat is the container that holds bonds, equities and funds. A folio is
+// an RTA account, not a demat, so it is not offered as a new demat kind; a fund
+// folio that already exists keeps its "mutual fund" subtype.
+export const NEW_DEMAT_KINDS = Object.freeze(["equity"]);
+
 const LEGACY = {
   savings: "bank", current: "bank", demat: "demat", fd: "fd", cash: "cash",
   bond: "bonds", bonds: "bonds", gold: "gold", property: "property",
@@ -134,6 +158,17 @@ export function categoryOf(asset) {
 
 export function categoryLabel(id) {
   return (CATEGORIES.find((c) => c.id === id) || { label: "Other" }).label;
+}
+
+// The one line the Assets hero uses for the holdings dates. One date when every
+// account shares it, otherwise the first and last with the word "to". The
+// formatter is passed in so the page keeps its own dateLabel spelling.
+export function holdingsDateLabel(dates, formatDay = (day) => String(day || "")) {
+  const days = [...new Set((dates || []).map((day) => String(day || "").slice(0, 10))
+    .filter(Boolean))].sort();
+  if (!days.length) return "";
+  if (days.length === 1) return `holdings ${formatDay(days[0])}`;
+  return `holdings ${formatDay(days[0])} to ${formatDay(days[days.length - 1])}`;
 }
 
 export function typesFor(id) {

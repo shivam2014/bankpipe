@@ -6,7 +6,7 @@ import { splitMatured } from "./bonds.js";
 import {
   BOND_SECTIONS, BOND_GAP_COPY, bondFacts, bondRowView, bondCardHtml,
   bondBookSummary, bondCardGap, bondCoverageText, bondGapBannerHtml, moneyText,
-  bondDateLabel, bondGapCopy, bondTermGapCopy, bondHoldingGaps,
+  bondDateLabel, bondGapCopy, bondTermGapCopy, bondHoldingGaps, bondNeedsDetails,
 } from "./bond-book.js";
 
 // A fully specified live lot: coupon, maturity, a BSE mark, a part repayment
@@ -98,6 +98,7 @@ function sectionOf(html, section) {
 
 function actionLabels(html) {
   return [...html.matchAll(/<[^>]*data-bond-action="[^"]*"[^>]*>([\s\S]*?)<\/(?:button|a)>/g)]
+    .filter((match) => !match[0].includes('data-bond-action="edit-field"'))
     .map((match) => match[1].replace(/<[^>]*>/g, "").trim())
     .filter(Boolean);
 }
@@ -178,25 +179,33 @@ test("the interest progress is the one tinted block and sits in Returns", () => 
   assert.doesNotMatch(card, /bond-progress-empty/);
 });
 
-test("the card has no disclosure and no ledger remnant", () => {
+test("the card has only the More menu as a disclosure", () => {
   const card = bondCardHtml(bondRowView(row), "acct-1");
-  assert.doesNotMatch(card, /<details/);
-  assert.doesNotMatch(card, /<summary/);
+  assert.equal((card.match(/<details/g) || []).length, 1);
+  assert.match(card, /<details class="more-menu bond-card-more">/);
   assert.doesNotMatch(card, /bond-breakdown/);
   assert.doesNotMatch(card, /class="bl-/);
 });
 
-test("the card names all four actions and no glyph-only edit", () => {
+test("the card keeps the named actions and gives stored facts a pencil", () => {
   const card = bondCardHtml(bondRowView(row), "acct-1");
-  assert.deepEqual(sorted(actionLabels(card)), ["Edit", "Refresh", "Remove", "SMEST ↗"]);
-  assert.doesNotMatch(card, /✎/, "no icon-only action survives");
+  assert.deepEqual(sorted(actionLabels(card)),
+    ["Edit all fields", "Refresh", "Remove", "SMEST ↗"]);
+  assert.doesNotMatch(card, /data-bond-action="edit"/, "the single Edit button is gone");
+  const pencils = (card.match(/data-bond-action="edit-field"/g) || []).length;
+  assert.ok(pencils >= 7, "each stored fact carries a pencil");
+  assert.match(card, /aria-label="Edit Invested"/);
+  assert.match(card, /data-bond-action="edit-all"[\s\S]*?>Edit all fields<\/button>/,
+    "the full form is one press away");
+  assert.doesNotMatch(card, /data-edit-field="coupon_pct"/,
+    "a coupon read from the name is a guess, not a stored fact");
 });
 
-test("a missing market value keeps Enter it inline", () => {
+test("a missing market value keeps Enter inline", () => {
   const view = { ...bondRowView({ ...row, value_paise: null, as_of: null }),
     matured: false };
   const card = bondCardHtml(view, "acct-1");
-  assert.equal(actionLabels(card).filter((label) => label === "Enter it").length, 1);
+  assert.equal(actionLabels(card).filter((label) => label === "Enter").length, 1);
   assert.match(sectionOf(card, "Market value"), /data-fact="market-value"/);
   assert.match(sectionOf(card, "Market value"), /not recorded · <button class="vupdate"/);
   assert.match(sectionOf(card, "Market value"),
@@ -414,7 +423,7 @@ test("a matured lot leads with Value in net worth and carries no future facts", 
   assert.doesNotMatch(card, /class="bond-progress"/);
   assert.doesNotMatch(card, /data-fact="next-interest"/);
   assert.doesNotMatch(card, /data-fact="market-value"/);
-  assert.match(sectionOf(card, "Purchase"), /data-fact="face-value"[^>]*><span class="k">Face value<\/span>/);
+  assert.match(sectionOf(card, "Purchase"), /data-fact="face-value"[^>]*><span class="k">Face value/);
 });
 
 // A row with no schedule: the foot is the only provenance on the card, so the
@@ -600,28 +609,29 @@ test("a bare card names the dealer report and keeps only its present facts", () 
   assert.match(card,
     /No cost, coupon or maturity yet\. Your dealer's report has the cost, coupon and maturity\. <button type="button" class="bond-gap-link"/);
   assert.match(card, /onclick="bpBondDealerImport\(&quot;acct-1&quot;\)">Import<\/button>/);
-  assert.deepEqual(factKeys(card), ["statement-value", "market-value", "units",
+  assert.deepEqual(factKeys(card), ["statement-value", "units",
     "face-at-issue", "sources"]);
   for (const key of ["total-if-held", "invested", "coupon", "maturity", "per-unit",
-    "current-yield", "gain-if-sold", "interest-progress"]) {
+    "current-yield", "gain-if-sold", "interest-progress", "market-value"]) {
     assert.equal(factKeys(card).includes(key), false, `${key} is not a bare-card fact`);
   }
-  assert.equal((card.match(/—/g) || []).length, 1,
-    "only the one empty Market value remains");
+  assert.equal((card.match(/—/g) || []).length, 0,
+    "a statement figure needs no empty market-value row");
 });
 
 test("the bare card keeps the statement's figure in its own name", () => {
   const card = bondCardHtml(bondRowView(bare), "acct-1");
   assert.match(card,
-    /data-fact="statement-value"[^>]*><span class="k">Statement value<\/span><span class="v ">₹ 25,000\.00<span class="sub ">as on 31 Oct 2026, from the CAS<\/span>/);
+    /data-fact="statement-value"[^>]*><span class="k">Statement value<button[\s\S]*?<span class="v ">₹ 25,000\.00<span class="sub ">as on 31 Oct 2026, from the CAS<\/span>/);
   assert.match(card,
-    /data-fact="face-at-issue"[^>]*><span class="k">Face value<\/span><span class="v ">₹ 1,00,000\.00<\/span>/);
+    /data-fact="face-at-issue"[^>]*><span class="k">Face at issue<button[\s\S]*?<span class="v ">₹ 1,000\.00<span class="sub ">per unit/);
   assert.doesNotMatch(card,
     /data-fact="face-at-issue"[\s\S]*?face-at-issue[\s\S]*?as on 31 Oct 2026/,
     "the face does not borrow the value's date or source");
-  assert.match(card,
-    /data-fact="market-value"[\s\S]*?<span class="v ">—<span class="sub ">not recorded · <button class="vupdate"/);
-  assert.equal((card.match(/Enter it/g) || []).length, 1);
+  assert.equal(factKeys(card).includes("market-value"), false,
+    "an empty market row does not sit beside the statement figure");
+  assert.match(card, /data-bond-action="enter-value"[^>]*>Enter market value<\/button>/);
+  assert.match(card, /<summary class="mini-btn" aria-label="More actions for this bond">More<\/summary>/);
 });
 
 test("an explicit repayment survives a card with no analytics", () => {
@@ -771,7 +781,7 @@ test("the at-cost value names the source that supplied the cost", () => {
 test("an at-cost flag does not change a lot that has a market value", () => {
   const card = bondCardHtml(bondRowView(row), "acct-1", { atCost: true });
   assert.match(sectionOf(card, "Market value"),
-    /<span class="k">Market value<\/span><span class="v ">₹ 8,14,400\.00/);
+    /data-fact="market-value"[^>]*><span class="k">Market value<button[\s\S]*?<span class="v ">₹ 8,14,400\.00/);
   assert.deepEqual(sectionTitles(card), BOND_SECTIONS);
 });
 
@@ -780,7 +790,7 @@ test("a cost-only lot outside an at-cost account keeps the old wording", () => {
     value_source: "", as_of: "" });
   const card = bondCardHtml(view, "acct-1");
   assert.match(card, /Market value<\/span><span class="v ">—<span class="sub ">not recorded · <button/);
-  assert.match(card, /Enter it/);
+  assert.match(card, /Enter/);
   assert.match(card, /needs a market value/);
 });
 
@@ -841,11 +851,11 @@ test("a terms line keeps the cost and market facts and names the gap", () => {
     "one gap line, not two");
 });
 
-test("a terms line with no market value keeps Enter it", () => {
+test("a terms line with no market value keeps Enter", () => {
   const view = bondRowView({ ...termsOnly, value_paise: null });
   const card = bondCardHtml(view, "acct-1");
   assert.equal(factKeys(card).filter((key) => key === "market-value").length, 1);
-  assert.equal((card.match(/Enter it/g) || []).length, 1);
+  assert.equal((card.match(/>Enter<\/button>/g) || []).length, 1);
 });
 
 test("a coupon-only bond gets the terms line and keeps its coupon", () => {
@@ -948,6 +958,63 @@ test("a bond with no name at all is counted, a label is a name", () => {
   assert.equal(gaps.missingName, 1);
 });
 
+test("one bond counts once, under its first missing fact", () => {
+  const need = bondNeedsDetails([casTerms, casCoupon]);
+  assert.equal(need.holdings, 2);
+  assert.equal(need.need, 2, "two bonds, not five missing facts");
+  assert.equal(need.items[0].first, "cost");
+  assert.deepEqual(need.items[0].missing, ["cost", "rating", "coupon"]);
+  assert.equal(need.items[1].first, "coupon");
+  assert.deepEqual(need.items[1].missing, ["coupon"]);
+  assert.equal(bondNeedsDetails([row]).need, 0, "a complete bond is not on the list");
+});
+
+test("the face pencil edits one unit, never the total", () => {
+  const twoUnits = { ...row, id: "two-units", quantity: 2, face_paise: 100000,
+    cost_paise: 19900000 };
+  const face = bondFacts(bondRowView(twoUnits)).find((fact) => fact.key === "face-at-issue");
+  assert.equal(face.value, moneyText(100000), "the row shows the unit, not 2,00,000");
+  assert.equal(face.edit.raw, 100000, "a blur writes the same per-unit number");
+  assert.match(face.sub, /per unit/);
+
+  const inferred = bondFacts(bondRowView({ ...twoUnits, face_paise: null }))
+    .find((fact) => fact.key === "face-at-issue");
+  assert.equal(inferred.edit, null, "an inferred face has no pencil");
+  assert.match(inferred.sub, /inferred/);
+});
+
+test("guessed or cleared terms get no pencil and no label fallback", () => {
+  const guessed = bondFacts(bondRowView({ ...dashedRow, coupon_pct: null,
+    maturity: "" }));
+  assert.equal(guessed.find((fact) => fact.key === "coupon").edit, null);
+  assert.equal(guessed.find((fact) => fact.key === "maturity").edit, null);
+
+  const cleared = bondRowView({ ...row, coupon_pct: null,
+    coupon_source: "cleared", maturity: "", maturity_source: "cleared" });
+  assert.equal(cleared.coupon, null, "the name does not refill a cleared coupon");
+  assert.equal(cleared.maturity, "", "the name does not refill a cleared maturity");
+  assert.equal(cleared.couponGuessed, false);
+  assert.equal(cleared.maturityGuessed, false);
+  const facts = bondFacts(cleared);
+  assert.equal(facts.some((fact) => fact.key === "coupon"), false,
+    "a cleared coupon is absent, not a guessed fact");
+  assert.equal(facts.some((fact) => fact.key === "maturity"), false,
+    "a cleared maturity is absent, not a guessed fact");
+});
+
+test("select mode hides the row actions and shows one tick", () => {
+  const card = bondCardHtml(bondRowView(row), "acct-1",
+    { selecting: true, selected: true });
+  assert.match(card, /<input type="checkbox" data-holding-id="lot-1"[^>]* checked/);
+  assert.match(card, /onchange="bpHoldingPick\(&quot;lot-1&quot;, this\.checked\)"/);
+  assert.doesNotMatch(card, /data-bond-action="remove"/);
+  assert.doesNotMatch(card, /data-bond-action="refresh"/);
+  assert.doesNotMatch(card, /<button/,
+    "a card label holds no button");
+  assert.doesNotMatch(card, /data-edit-field/,
+    "fact pencils hide while selecting");
+});
+
 test("the banner is one clickable sentence with a trailing arrow", () => {
   const text = "16 bonds need cost and terms — import a dealer report";
   const button = bondGapBannerHtml({ text }, "acct-1");
@@ -971,19 +1038,19 @@ test("a stored coupon survives a name that only carries the date", () => {
   assert.match(bondCardHtml(view, ""), /data-fact="coupon"[\s\S]*?8%/);
 });
 
-test("a cost line with an account keeps the Enter it action", () => {
+test("a cost line with an account keeps the Enter action", () => {
   const card = bondCardHtml(bondRowView(costLine), "acct-1");
   assert.equal(factKeys(card).filter((key) => key === "market-value").length, 1);
-  assert.equal((card.match(/Enter it/g) || []).length, 1);
+  assert.equal((card.match(/>Enter<\/button>/g) || []).length, 1);
 });
 
-test("a market-only card keeps every fact, one Enter it and no gap line", () => {
+test("a market-only card keeps every fact, one Enter and no gap line", () => {
   const view = { ...bondRowView({ ...row, value_paise: null, as_of: null }),
     matured: false };
   const card = bondCardHtml(view, "acct-1");
   assert.deepEqual(factKeys(card), LIVE_KEYS);
   assert.doesNotMatch(card, /bond-gap-line/);
-  assert.equal((card.match(/Enter it/g) || []).length, 1);
+  assert.equal((card.match(/>Enter<\/button>/g) || []).length, 1);
 });
 
 test("a CAS value with a broker cost stays a statement figure", () => {
@@ -998,13 +1065,13 @@ test("a CAS value with a broker cost stays a statement figure", () => {
   const card = bondCardHtml(view, "acct-1");
   const keys = factKeys(card);
   assert.equal(keys.includes("statement-value"), true);
-  assert.equal(keys.indexOf("statement-value") + 1, keys.indexOf("market-value"),
-    "the statement figure sits before the empty market value");
+  assert.equal(keys.includes("market-value"), false,
+    "no empty market row sits beside the statement figure");
   assert.doesNotMatch(sectionTitles(card).join("|"), /Market value/,
     "a statement figure gets no MARKET VALUE heading");
   assert.match(sectionOf(card, "Market value"),
     /data-fact="statement-value"[\s\S]*?from the CAS/);
-  assert.match(card, /data-fact="market-value"[\s\S]*?not recorded/);
+  assert.match(card, /data-bond-action="enter-value"[^>]*>Enter market value<\/button>/);
   for (const key of ["gain-if-sold", "current-yield", "per-unit"]) {
     assert.match(sectionOf(card, "Market value") + sectionOf(card, "Returns"),
       new RegExp(`data-fact="${key}"[^>]*>[\\s\\S]*?<span class="v ">—<span class="sub ">needs a market value`),
