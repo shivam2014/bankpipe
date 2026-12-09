@@ -56,8 +56,8 @@ export function casConfirmCopy({ depository = "", statementAsOf = "", accountAsO
       ? `; the other ${restParts.join(" and ")} stay` : ""}.`
     : "";
   const stayedText = linkedStayed.map((item) =>
-    `The linked cost record ${item.label} did not change; the ${item.units} units stay.`)
-    .join(" ");
+    `The live units in the linked cost record ${item.label} did not change; the `
+    + `${item.units} units stay.`).join(" ");
   const refusedText = refusedCredits
     ? `The statement's ${refusedCredits} credit${refusedCredits === 1 ? "" : "s"} `
       + `ha${refusedCredits === 1 ? "s" : "ve"} no purchase or transfer wording and `
@@ -155,9 +155,11 @@ export function casConfirmHtml(state = {}) {
   const key = String(state.key || "cas-host");
   const places = Number(state.places) || 1;
   const linked = Array.isArray(state.linked) ? state.linked : [];
+  const stayed = Array.isArray(state.linkedStayed) ? state.linkedStayed : [];
+  const linkedCount = linked.length + stayed.length;
   const accountsText = `${places} holding account${places === 1 ? "" : "s"}`;
-  const linkedText = linked.length
-    ? ` and ${linked.length} linked cost record${linked.length === 1 ? "" : "s"}` : "";
+  const linkedText = linkedCount
+    ? ` and ${linkedCount} linked cost record${linkedCount === 1 ? "" : "s"}` : "";
   return `<div class="card pad import-wrong">
         <b>${escapeHtml(copy.title)}</b>
         <div class="muted">${escapeHtml(copy.detail)}</div>

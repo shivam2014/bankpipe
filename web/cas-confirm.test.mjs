@@ -127,7 +127,10 @@ test("the confirm copy says a linked record with no consumed units did not chang
     linkedStayed: [{ label: "Cost portfolio A", units: 100 }],
   });
   assert.match(copy.detail,
-    /The linked cost record Cost portfolio A did not change; the 100 units stay\./);
+    /The live units in the linked cost record Cost portfolio A did not change; the 100 units stay\./);
+  const html = casConfirmHtml({ key: "cas-host", places: 1,
+    linkedStayed: [{ label: "Cost portfolio A", units: 100 }] });
+  assert.match(html, /It writes into 1 holding account and 1 linked cost record\./);
 });
 
 test("the confirm says an undated file will clear the provisional account date", () => {
