@@ -417,7 +417,7 @@ export function isReportPhrase(value) {
 
 // A footer names a report and carries its date. A security can carry a date as
 // its maturity, but it does not name itself a report.
-const FOOTER_WORD = /\b(?:report|statement|generated|as\s+on)\b/i;
+const FOOTER_WORD = /\b(?:report|statement|generated|as\s+on|as\s+of)\b/i;
 
 /** True for a footer phrase that names a report and carries a date. */
 export function isFooterPhrase(value) {

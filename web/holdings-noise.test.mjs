@@ -35,6 +35,7 @@ test("a report phrase is the whole label, not a word inside a name", () => {
 test("a footer phrase names a report and carries a date", () => {
   assert.equal(isFooterPhrase("Report generated on 26 Oct 2026"), true);
   assert.equal(isFooterPhrase("Statement as on 26 Oct 2026"), true);
+  assert.equal(isFooterPhrase("As of 26 Oct 2026"), true);
   assert.equal(isFooterPhrase("HDFC Investment Trust"), false);
   assert.equal(isFooterPhrase("9.50% TEST BOND 31 DEC 2030"), false);
 });
