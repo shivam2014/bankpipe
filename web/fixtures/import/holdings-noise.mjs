@@ -16,6 +16,8 @@ export const ZERODHA_SECURITY_WITH_OLD_REPORT_WORD =
   ["HDFC SUMMARY INDUSTRIES", "", 25, 100];
 export const ZERODHA_SECURITY_WITH_OLD_REPORT_WORD_VALID =
   ["HDFC SUMMARY INDUSTRIES", "INE000000028", 70, 191.2386];
+export const ZERODHA_TOTAL_FUND = ["Total Return Fund", "INE000000028", 70, 191.2386];
+export const ZERODHA_TOTAL_FUND_NO_ISIN = ["Total Return Fund", "", 70, 191.2386];
 export const ZERODHA_NEGATIVE_QTY = ["TESTNEG", "INE000000099", -5, 100];
 export const ZERODHA_ZERO_QTY = ["TESTZERO", "INE000000010", 0, 100];
 
@@ -40,6 +42,12 @@ export const PORTFOLIO_SECURITY_WITH_OLD_REPORT_WORD = [
 export const PORTFOLIO_SECURITY_WITH_OLD_REPORT_WORD_VALID = [
   "INE000000028", "HDFC SUMMARY INDUSTRIES 2030", "23 Oct 2026", 70, 100000,
 ];
+export const PORTFOLIO_TOTAL_FUND = [
+  "INE000000028", "Total Return Fund", "23 Oct 2026", 70, 100000,
+];
+export const PORTFOLIO_TOTAL_FUND_NO_ISIN = [
+  "", "Total Return Fund", "23 Oct 2026", 70, 100000,
+];
 export const PORTFOLIO_NEGATIVE_QTY = [
   "INE000000099", "9.00% TEST BOND 31 DEC 2027", "", -5, 100000,
 ];
@@ -59,6 +67,8 @@ export const ZERODHA_NOISE = {
     ["", "This is a computer generated report", "", ""],
   "summary block with Invested Value in the ISIN column":
     ["Summary", "Invested Value", 100000, 120000],
+  "report label with a trailing colon":
+    ["Summary", "Invested Value:", 100000, 120000],
   "blank separator": [],
   "repeated header": [...ZERODHA_HEADER],
   "footer date with a number in the ISIN column":
@@ -84,6 +94,8 @@ export const PORTFOLIO_NOISE = {
     ["This is a computer generated report", "", "", "", ""],
   "summary block with Invested Value in the ISIN column":
     ["Invested Value", "Summary", "", 100000, 120000],
+  "report label with a trailing colon":
+    ["Invested Value:", "Summary", "", 100000, 120000],
   "blank separator": [],
   "repeated header": [...PORTFOLIO_HEADER],
   "footer date with a number in the ISIN column":

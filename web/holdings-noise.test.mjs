@@ -10,11 +10,13 @@ import { unreadableMessage, isReportPhrase, isTotalLabel } from "./table-schema.
 import { ZERODHA_HEADER, ZERODHA_ROW, ZERODHA_MISSING_ISIN,
   ZERODHA_SECURITY_WITH_REPORT_WORD, ZERODHA_SECURITY_WITH_REPORT_WORD_VALID,
   ZERODHA_SECURITY_WITH_OLD_REPORT_WORD, ZERODHA_SECURITY_WITH_OLD_REPORT_WORD_VALID,
+  ZERODHA_TOTAL_FUND, ZERODHA_TOTAL_FUND_NO_ISIN,
   ZERODHA_NEGATIVE_QTY, ZERODHA_ZERO_QTY, PORTFOLIO_HEADER, PORTFOLIO_ROW,
   PORTFOLIO_MISSING_ISIN, PORTFOLIO_SECURITY_WITH_REPORT_WORD,
   PORTFOLIO_SECURITY_WITH_REPORT_WORD_VALID,
   PORTFOLIO_SECURITY_WITH_OLD_REPORT_WORD,
   PORTFOLIO_SECURITY_WITH_OLD_REPORT_WORD_VALID,
+  PORTFOLIO_TOTAL_FUND, PORTFOLIO_TOTAL_FUND_NO_ISIN,
   PORTFOLIO_NEGATIVE_QTY, PORTFOLIO_ZERO_QTY,
   ZERODHA_NOISE, PORTFOLIO_NOISE, zerodhaMatrix, portfolioMatrix }
   from "./fixtures/import/holdings-noise.mjs";
@@ -24,6 +26,8 @@ test("a report phrase is the whole label, not a word inside a name", () => {
   assert.equal(isReportPhrase("HDFC INVESTMENT TRUST"), false);
   assert.equal(isReportPhrase("Summary"), true);
   assert.equal(isReportPhrase("This is a computer generated report"), true);
+  assert.equal(isReportPhrase("Invested Value:"), true);
+  assert.equal(isReportPhrase("Invested Value."), true);
 });
 
 test("any label that starts with a total prefix is a total", () => {
@@ -135,6 +139,24 @@ test("Zerodha imports a real name that contains a report word with a valid ISIN"
   assert.equal(parsed.unreadable.length, 0);
 });
 
+test("Zerodha imports Total Return Fund with a valid ISIN", () => {
+  const parsed = parseZerodhaHoldings([
+    ZERODHA_HEADER, ZERODHA_TOTAL_FUND,
+  ], { file: "kite.csv", sheet: "Equity" });
+  assert.equal(parsed.error, null);
+  assert.equal(parsed.rows.length, 1);
+  assert.equal(parsed.unreadable.length, 0);
+});
+
+test("Zerodha skips Total Return Fund with a blank ISIN as a total", () => {
+  const parsed = parseZerodhaHoldings([
+    ZERODHA_HEADER, ZERODHA_ROW, ZERODHA_TOTAL_FUND_NO_ISIN,
+  ], { file: "kite.csv", sheet: "Equity" });
+  assert.equal(parsed.error, null);
+  assert.equal(parsed.rows.length, 1);
+  assert.equal(parsed.unreadable.length, 0);
+});
+
 test("Zerodha refuses a negative quantity with a valid ISIN", () => {
   const parsed = parseZerodhaHoldings([
     ZERODHA_HEADER, ZERODHA_ROW, ZERODHA_NEGATIVE_QTY,
@@ -175,6 +197,24 @@ test("DigiFinn refuses a real name that contains a report word with a blank ISIN
 test("DigiFinn imports a real name that contains a report word with a valid ISIN", () => {
   const parsed = parsePortfolioMatrix([
     PORTFOLIO_HEADER, PORTFOLIO_SECURITY_WITH_OLD_REPORT_WORD_VALID,
+  ], "holdings.xlsx", "Holdings");
+  assert.equal(parsed.error, null);
+  assert.equal(parsed.rows.length, 1);
+  assert.equal(parsed.unreadable.length, 0);
+});
+
+test("DigiFinn imports Total Return Fund with a valid ISIN", () => {
+  const parsed = parsePortfolioMatrix([
+    PORTFOLIO_HEADER, PORTFOLIO_TOTAL_FUND,
+  ], "holdings.xlsx", "Holdings");
+  assert.equal(parsed.error, null);
+  assert.equal(parsed.rows.length, 1);
+  assert.equal(parsed.unreadable.length, 0);
+});
+
+test("DigiFinn skips Total Return Fund with a blank ISIN as a total", () => {
+  const parsed = parsePortfolioMatrix([
+    PORTFOLIO_HEADER, PORTFOLIO_ROW, PORTFOLIO_TOTAL_FUND_NO_ISIN,
   ], "holdings.xlsx", "Holdings");
   assert.equal(parsed.error, null);
   assert.equal(parsed.rows.length, 1);

@@ -406,9 +406,13 @@ const REPORT_LABELS = new Set([
   "net worth",
 ]);
 
-/** A report line names itself with the whole label, never a word inside one. */
+/**
+ * A report line names itself with the whole label, never a word inside one.
+ * A printed colon or full stop is punctuation, not part of the name.
+ */
 export function isReportPhrase(value) {
-  return REPORT_LABELS.has(text(value).toLowerCase());
+  const label = text(value).toLowerCase().replace(/[.:]+$/, "").trim();
+  return REPORT_LABELS.has(label);
 }
 
 /** A security name is not a total, a report phrase or a date. */

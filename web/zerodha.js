@@ -121,6 +121,8 @@ export function parseZerodhaHoldings(matrix, source = {}) {
     for (let r = header.index + 1; r < rows.length; r++) {
       const row = rows[r] || [];
       const isin = cellText(row, cols, "isin").toUpperCase();
+      // A readable ISIN wins over any name. Totals live in the no-ISIN branch
+      // below, so a fund named "Total Return Fund" is still a holding.
       if (!ISIN.test(isin)) {
         // A total, a repeated header, a blank separator or a footer is not a
         // holding. Only a printed value that could be an ISIN is a malformed

@@ -213,6 +213,8 @@ function portfolioFromRows(matrix, fileName = "", sheet = "") {
       const isin = cellText(row, cols, "isin").toUpperCase();
       const label = cellText(row, cols, "label");
       if (!isin && !label) { skipped++; continue; }
+      // A readable ISIN wins over any name. Totals live in the no-ISIN branch
+      // below, so a fund named "Total Return Fund" is still a holding.
       if (!/^IN[A-Z0-9]{10}$/.test(isin)) {
         // A total, a repeated header or a footer is not a holding. Only a
         // printed value that could be an ISIN is a malformed ISIN. A blank
