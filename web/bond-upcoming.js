@@ -46,6 +46,7 @@ export function bondMaturityItems(accounts, holdingsByAccount = {},
         date: terms.maturity,
         days,
         value,
+        inferred: !(storedFace > 0) && perUnit !== null,
         matured: terms.maturity < today,
         name: bondLabelName(holding.label) || holding.label
           || holding.security_id || "Bond",

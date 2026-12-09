@@ -179,23 +179,26 @@ test("the interest progress is the one tinted block and sits in Returns", () => 
   assert.doesNotMatch(card, /bond-progress-empty/);
 });
 
-test("the card has no disclosure and no ledger remnant", () => {
+test("the card has only the More menu as a disclosure", () => {
   const card = bondCardHtml(bondRowView(row), "acct-1");
-  assert.doesNotMatch(card, /<details/);
-  assert.doesNotMatch(card, /<summary/);
+  assert.equal((card.match(/<details/g) || []).length, 1);
+  assert.match(card, /<details class="more-menu bond-card-more">/);
   assert.doesNotMatch(card, /bond-breakdown/);
   assert.doesNotMatch(card, /class="bl-/);
 });
 
 test("the card keeps the named actions and gives stored facts a pencil", () => {
   const card = bondCardHtml(bondRowView(row), "acct-1");
-  assert.deepEqual(sorted(actionLabels(card)), ["Refresh", "Remove", "SMEST ↗"]);
+  assert.deepEqual(sorted(actionLabels(card)),
+    ["Edit all fields", "Refresh", "Remove", "SMEST ↗"]);
   assert.doesNotMatch(card, /data-bond-action="edit"/, "the single Edit button is gone");
   const pencils = (card.match(/data-bond-action="edit-field"/g) || []).length;
-  assert.ok(pencils >= 8, "each stored fact carries a pencil");
+  assert.ok(pencils >= 7, "each stored fact carries a pencil");
   assert.match(card, /aria-label="Edit Invested"/);
-  assert.doesNotMatch(card, /data-edit-field="total-if-held"/,
-    "a derived total has no pencil");
+  assert.match(card, /data-bond-action="edit-all"[\s\S]*?>Edit all fields<\/button>/,
+    "the full form is one press away");
+  assert.doesNotMatch(card, /data-edit-field="coupon_pct"/,
+    "a coupon read from the name is a guess, not a stored fact");
 });
 
 test("a missing market value keeps Enter inline", () => {
@@ -219,7 +222,7 @@ test("a missing figure says why instead of a bare dash", () => {
     /<span class="k">Principal returned<\/span><span class="v ">—<span class="sub ">none yet<\/span>/);
   const noDate = { ...bondRowView({ ...row, purchase_date: "" }), matured: false };
   assert.match(sectionOf(bondCardHtml(noDate, "acct-1"), "Purchase"),
-    /Purchase date<button[\s\S]*?<span class="v ">—<span class="sub ">not in the statement<\/span>/);
+    /<span class="k">Purchase date<\/span><span class="v ">—<span class="sub ">not in the statement<\/span>/);
 });
 
 test("a coupon and maturity read from the name are both marked guesses", () => {
@@ -621,7 +624,7 @@ test("the bare card keeps the statement's figure in its own name", () => {
   assert.match(card,
     /data-fact="statement-value"[^>]*><span class="k">Statement value<button[\s\S]*?<span class="v ">₹ 25,000\.00<span class="sub ">as on 31 Oct 2026, from the CAS<\/span>/);
   assert.match(card,
-    /data-fact="face-at-issue"[^>]*><span class="k">Face value<button[\s\S]*?<span class="v ">₹ 1,00,000\.00<\/span>/);
+    /data-fact="face-at-issue"[^>]*><span class="k">Face at issue<button[\s\S]*?<span class="v ">₹ 1,000\.00<span class="sub ">per unit/);
   assert.doesNotMatch(card,
     /data-fact="face-at-issue"[\s\S]*?face-at-issue[\s\S]*?as on 31 Oct 2026/,
     "the face does not borrow the value's date or source");
@@ -786,7 +789,7 @@ test("a cost-only lot outside an at-cost account keeps the old wording", () => {
   const view = bondRowView({ ...row, id: "at-cost-2", value_paise: null,
     value_source: "", as_of: "" });
   const card = bondCardHtml(view, "acct-1");
-  assert.match(card, /Market value<button[\s\S]*?<span class="v ">—<span class="sub ">not recorded · <button/);
+  assert.match(card, /Market value<\/span><span class="v ">—<span class="sub ">not recorded · <button/);
   assert.match(card, /Enter/);
   assert.match(card, /needs a market value/);
 });
@@ -966,6 +969,39 @@ test("one bond counts once, under its first missing fact", () => {
   assert.equal(bondNeedsDetails([row]).need, 0, "a complete bond is not on the list");
 });
 
+test("the face pencil edits one unit, never the total", () => {
+  const twoUnits = { ...row, id: "two-units", quantity: 2, face_paise: 100000,
+    cost_paise: 19900000 };
+  const face = bondFacts(bondRowView(twoUnits)).find((fact) => fact.key === "face-at-issue");
+  assert.equal(face.value, moneyText(100000), "the row shows the unit, not 2,00,000");
+  assert.equal(face.edit.raw, 100000, "a blur writes the same per-unit number");
+  assert.match(face.sub, /per unit/);
+
+  const inferred = bondFacts(bondRowView({ ...twoUnits, face_paise: null }))
+    .find((fact) => fact.key === "face-at-issue");
+  assert.equal(inferred.edit, null, "an inferred face has no pencil");
+  assert.match(inferred.sub, /inferred/);
+});
+
+test("guessed or cleared terms get no pencil and no label fallback", () => {
+  const guessed = bondFacts(bondRowView({ ...dashedRow, coupon_pct: null,
+    maturity: "" }));
+  assert.equal(guessed.find((fact) => fact.key === "coupon").edit, null);
+  assert.equal(guessed.find((fact) => fact.key === "maturity").edit, null);
+
+  const cleared = bondRowView({ ...row, coupon_pct: null,
+    coupon_source: "cleared", maturity: "", maturity_source: "cleared" });
+  assert.equal(cleared.coupon, null, "the name does not refill a cleared coupon");
+  assert.equal(cleared.maturity, "", "the name does not refill a cleared maturity");
+  assert.equal(cleared.couponGuessed, false);
+  assert.equal(cleared.maturityGuessed, false);
+  const facts = bondFacts(cleared);
+  assert.equal(facts.some((fact) => fact.key === "coupon"), false,
+    "a cleared coupon is absent, not a guessed fact");
+  assert.equal(facts.some((fact) => fact.key === "maturity"), false,
+    "a cleared maturity is absent, not a guessed fact");
+});
+
 test("select mode hides the row actions and shows one tick", () => {
   const card = bondCardHtml(bondRowView(row), "acct-1",
     { selecting: true, selected: true });
@@ -973,6 +1009,10 @@ test("select mode hides the row actions and shows one tick", () => {
   assert.match(card, /onchange="bpHoldingPick\(&quot;lot-1&quot;, this\.checked\)"/);
   assert.doesNotMatch(card, /data-bond-action="remove"/);
   assert.doesNotMatch(card, /data-bond-action="refresh"/);
+  assert.doesNotMatch(card, /<button/,
+    "a card label holds no button");
+  assert.doesNotMatch(card, /data-edit-field/,
+    "fact pencils hide while selecting");
 });
 
 test("the banner is one clickable sentence with a trailing arrow", () => {

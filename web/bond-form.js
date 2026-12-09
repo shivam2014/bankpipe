@@ -54,6 +54,36 @@ export function bondFrequencyValue(frequency = "", other = "") {
   return raw;
 }
 
+// The stored spellings are older than the binder's list. A value outside the
+// list opens Other with the stored text, so choosing it again is a no-op.
+export function bondFrequencyOption(value) {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  if (/month/i.test(text)) return "Monthly";
+  if (/quarter/i.test(text)) return "Quarterly";
+  if (/half|semi/i.test(text)) return "Half-yearly";
+  if (/annual|year/i.test(text)) return "Yearly";
+  if (/cumul|matur|bullet/i.test(text)) return "At maturity";
+  return "Other";
+}
+
+// True only when a typed inline value differs from the fact that was there.
+// A focus and blur with no typing must never rewrite provenance.
+export function bondFactChanged({ kind = "text", value = null, original = "",
+  selected = "" } = {}) {
+  const before = String(original ?? "");
+  if (kind === "money" || kind === "number" || kind === "percent") {
+    const was = before === "" ? null : Number(before);
+    return String(value ?? "") !== String(was ?? "");
+  }
+  if (kind === "frequency") {
+    return String(selected || "") === "Other"
+      ? String(value || "").trim() !== before.trim()
+      : String(selected || "") !== bondFrequencyOption(before);
+  }
+  return String(value ?? "").trim() !== before.trim();
+}
+
 /**
  * Validate and normalise what the lean bond form carries.
  *
@@ -140,11 +170,11 @@ export function bondFactPatch(field, value, today = new Date().toISOString().sli
       return { frequency: String(value || "").trim() };
     case "coupon_pct":
       return clear
-        ? { coupon_pct: null, coupon_source: "", coupon_as_of: "" }
+        ? { coupon_pct: null, coupon_source: "cleared", coupon_as_of: today }
         : { coupon_pct: Number(value), coupon_source: "Manual", coupon_as_of: today };
     case "maturity":
       return clear
-        ? { maturity: "", maturity_source: "", maturity_as_of: "" }
+        ? { maturity: "", maturity_source: "cleared", maturity_as_of: today }
         : { maturity: String(value).slice(0, 10), maturity_source: "Manual",
           maturity_as_of: today };
     case "value_paise":

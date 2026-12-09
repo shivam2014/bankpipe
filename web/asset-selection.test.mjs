@@ -201,12 +201,14 @@ test("a failure stops the loop, names the asset and leaves the rest untouched", 
   assert.deepEqual(result.remaining, ["other-1"]);
 });
 
-test("a snapshot failure still deletes, and the error is reported", async () => {
+test("a snapshot failure deletes nothing", async () => {
   const store = fakeStore([bank]);
   store.snapshotDb = async () => { throw new Error("locked"); };
   const result = await bulkDeleteAssets({ store, ids: ["bank-1"] });
-  assert.deepEqual(store.calls.deletes, ["bank-1"]);
+  assert.deepEqual(store.calls.deletes, [], "no asset is removed without a restore point");
   assert.equal(result.snapshotError, "locked");
+  assert.equal(result.blocked, "snapshot");
+  assert.deepEqual(result.remaining, ["bank-1"]);
 });
 
 test("nothing ticked means no snapshot and no delete", async () => {

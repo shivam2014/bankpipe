@@ -605,6 +605,10 @@ test("the disclosure prints the account sentences before the bond rows", () => {
   assert.match(card, /const attention = importGaps\.gaps/);
   assert.match(card, /attention\.map\(\(gap\) =>/);
   assert.match(card, /esc\(gap\.text\)/);
+  assert.match(card, /needWord\[missing\[0\]\]/,
+    "the disclosure names only the first missing fact");
+  assert.doesNotMatch(card, /missing\.map\(/,
+    "a bond is not listed with every missing fact at once");
   assert.ok(card.indexOf("attention.map") < card.indexOf("needRows.map"),
     "the account sentences lead the per-bond rows");
 });

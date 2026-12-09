@@ -209,8 +209,10 @@ export function bondRowView(h) {
   // only returns when it has a date. Read the rate from the label too, so a
   // coupon-only row can still show the term it has.
   const labelCoupon = String(h.label || "").match(/(\d+(?:\.\d+)?)\s*%/);
-  const couponFromLabel = parsed?.couponPct
-    ?? (labelCoupon ? Number(labelCoupon[1]) : null);
+  const couponCleared = String(h.coupon_source ?? h.couponSource ?? "")
+    .trim().toLowerCase() === "cleared";
+  const couponFromLabel = couponCleared ? null
+    : (parsed?.couponPct ?? (labelCoupon ? Number(labelCoupon[1]) : null));
   const couponTerm = storedCoupon(h);
   const hasStoredCoupon = couponTerm.stored;
   const couponSource = hasStoredCoupon ? (couponTerm.source || "stored")
@@ -465,6 +467,7 @@ function heldTotalOf(v, matured) {
  */
 export function bondFacts(v, {
   matured = !!v.matured, assetId = "", currency = DEFAULT_CURRENCY, atCost = false,
+  selecting = false,
 } = {}) {
   const money = (x) => moneyText(x, currency);
   const dateLabel = bondDateLabel;
@@ -514,7 +517,7 @@ export function bondFacts(v, {
     : rowSourceKey === "cas" ? "cost from the CAS"
       : rowSourceKey === "manual" ? "cost entered by hand"
         : "";
-  const enterValue = assetId && v.h.id
+  const enterValue = assetId && v.h.id && !selecting
     ? `<button class="vupdate" data-bond-action="enter-value"
         onclick="bpBondHoldingEdit(${jsArg(assetId)},${jsArg(v.h.id)},true)">${
         atCostValue ? "Enter market value" : "Enter"}</button>`
@@ -537,7 +540,13 @@ export function bondFacts(v, {
   const faceFallback = !v.ba && facePaise !== null && facePaise > 0 && qty > 0
     ? facePaise * qty : null;
   const faceValue = v.faceAtIssue || faceFallback || null;
-  const faceFromStatement = !v.faceAtIssue && faceFallback !== null;
+  // face_paise is the face of one unit. The card shows the unit it edits, so
+  // typing a number can never turn a two-unit lot into a doubled total.
+  const facePerUnit = facePaise !== null && facePaise > 0 ? facePaise
+    : (faceValue !== null && qty > 0 ? Math.round(faceValue / qty) : null);
+  const faceInferred = !(facePaise !== null && facePaise > 0) && facePerUnit !== null;
+  const faceSource = faceInferred ? "inferred" : bondTermSourceText(v.faceSource, v.faceAsOf);
+  const faceUnitSub = [ "per unit", faceSource ].filter(Boolean).join(" · ");
   const gap = bondCardGap(v, { matured });
   const facts = [];
 
@@ -635,8 +644,8 @@ export function bondFacts(v, {
         value: money(atCostValue ? v.cost : v.value), sub: marketSub,
         actionHtml: enterValue,
         present: atCostValue || v.value !== null,
-        edit: atCostValue ? null
-          : { field: "value_paise", kind: "money", raw: v.value },
+        edit: !atCostValue && v.value !== null
+          ? { field: "value_paise", kind: "money", raw: v.value } : null,
         section: "Market value", kind: "fact",
       });
     }
@@ -664,7 +673,7 @@ export function bondFacts(v, {
         : "rating missing",
       tone: changeTone, subTone: changeTone,
       present: !!v.rating,
-      edit: { field: "rating", kind: "text", raw: v.rating },
+      edit: v.rating ? { field: "rating", kind: "text", raw: v.rating } : null,
       section: "Market value", kind: "fact",
     });
   }
@@ -674,34 +683,31 @@ export function bondFacts(v, {
     value: money(v.cost),
     sub: v.cost === null ? "not recorded" : "",
     present: v.cost !== null,
-    edit: { field: "cost_paise", kind: "money", raw: v.cost },
+    edit: v.cost !== null ? { field: "cost_paise", kind: "money", raw: v.cost } : null,
     section: "Purchase", kind: "fact",
   });
   facts.push({
     key: "units", label: "Units", value: qty || "—",
     sub: qty ? "" : "not recorded",
     present: qty > 0,
-    edit: { field: "quantity", kind: "number", raw: qty || "" },
+    edit: qty > 0 ? { field: "quantity", kind: "number", raw: qty } : null,
     section: "Purchase", kind: "fact",
   });
   facts.push({
     key: "purchase-date", label: "Purchase date", value: v.bought ? dateLabel(v.bought) : "—",
     sub: v.bought ? "" : "not in the statement",
     present: !!v.bought,
-    edit: { field: "purchase_date", kind: "date", raw: v.bought },
+    edit: v.bought ? { field: "purchase_date", kind: "date", raw: v.bought } : null,
     section: "Purchase", kind: "fact",
   });
   facts.push({
     key: matured ? "face-value" : "face-at-issue",
-    label: matured || faceFromStatement ? "Face value" : "Face at issue",
-    value: faceValue ? money(faceValue) : "—",
-    sub: faceValue
-      ? (faceFromStatement ? ""
-        : (!matured && !(Number(v.h.face_paise) > 0) ? "inferred from invested"
-          : bondTermSourceText(v.faceSource, v.faceAsOf)))
-      : "not in the statement",
-    present: !!faceValue,
-    edit: { field: "face_paise", kind: "money", raw: faceValue },
+    label: matured ? "Face value" : "Face at issue",
+    value: facePerUnit ? money(facePerUnit) : "—",
+    sub: facePerUnit ? faceUnitSub : "not in the statement",
+    present: !!facePerUnit,
+    edit: facePerUnit && !faceInferred
+      ? { field: "face_paise", kind: "money", raw: facePerUnit } : null,
     section: "Purchase", kind: "fact",
   });
   facts.push({
@@ -712,7 +718,8 @@ export function bondFacts(v, {
         : bondTermSourceText(v.couponSource, v.couponAsOf)),
     subTone: v.couponGuessed ? "amber" : "",
     present: v.coupon !== null && v.coupon !== undefined,
-    edit: { field: "coupon_pct", kind: "percent", raw: v.coupon },
+    edit: v.coupon !== null && v.coupon !== undefined && !v.couponGuessed
+      ? { field: "coupon_pct", kind: "percent", raw: v.coupon } : null,
     section: "Purchase", kind: "fact",
   });
   facts.push({
@@ -726,14 +733,16 @@ export function bondFacts(v, {
     // An unreadable date is a present fact about the name: keep the dash and
     // its note even on a gap card, or the card cannot say why it is missing.
     present: !!v.maturity || v.maturityUnread,
-    edit: { field: "maturity", kind: "date", raw: v.maturity },
+    edit: v.maturity && !v.maturityGuessed && !v.maturityUnread
+      ? { field: "maturity", kind: "date", raw: v.maturity } : null,
     section: "Purchase", kind: "fact",
   });
   facts.push({
     key: "frequency", label: "Payment frequency", value: esc(v.frequency),
     sub: v.h.frequency ? "" : "not in the statement",
     present: !!v.h.frequency,
-    edit: { field: "frequency", kind: "frequency", raw: v.h.frequency || "" },
+    edit: v.h.frequency
+      ? { field: "frequency", kind: "frequency", raw: v.h.frequency } : null,
     section: "Purchase", kind: "fact",
   });
   facts.push({
@@ -841,10 +850,14 @@ function actionButtons(v, assetId, { matured = false, statementOnly = false } = 
     ${assetId && v.h.id && !matured ? `<button class="mini-btn" data-bond-action="refresh"
       title="Ask SMEST for this bond's terms and BSE for its last traded price"
       onclick="bpBondFetchAll(${jsArg(assetId)},${jsArg(v.h.id)})">Refresh</button>` : ""}
-    ${statementOnly && assetId && v.h.id ? `<details class="more-menu bond-card-more">
+    ${assetId && v.h.id ? `<details class="more-menu bond-card-more">
       <summary class="mini-btn" aria-label="More actions for this bond">More</summary>
-      <div class="menu-pop"><button data-bond-action="enter-value"
-        onclick="bpBondHoldingEdit(${jsArg(assetId)},${jsArg(v.h.id)},true)">Enter market value</button></div>
+      <div class="menu-pop">
+        <button data-bond-action="edit-all"
+          onclick="bpBondHoldingEdit(${jsArg(assetId)},${jsArg(v.h.id)})">Edit all fields</button>
+        ${statementOnly ? `<button data-bond-action="enter-value"
+          onclick="bpBondHoldingEdit(${jsArg(assetId)},${jsArg(v.h.id)},true)">Enter market value</button>` : ""}
+      </div>
     </details>` : ""}
     ${assetId && v.h.id ? `<button class="mini-btn" data-bond-action="remove"
       onclick="bpBondHoldingDelete(${jsArg(assetId)},${jsArg(v.h.id)})">Remove</button>` : ""}`;
@@ -866,7 +879,7 @@ export function bondCardHtml(v, assetId, {
   importVia = "broker", atCost = false, selecting = false, selected = false,
 } = {}) {
   const money = (x) => moneyText(x, currency);
-  const facts = bondFacts(v, { matured, assetId, currency, atCost });
+  const facts = bondFacts(v, { matured, assetId, currency, atCost, selecting });
   const sources = facts.find((f) => f.kind === "sources");
   const issuer = String(v.h.issuer || "").trim();
   const badge = matured
@@ -884,7 +897,7 @@ export function bondCardHtml(v, assetId, {
       v.h.source === "manual" ? "added by hand" : ""].filter(Boolean).join(" · ");
   const importAction = importVia === "page"
     ? "go('import')" : `bpBondDealerImport(${jsArg(importTarget)})`;
-  const importLink = importTarget
+  const importLink = importTarget && !selecting
     ? `<button type="button" class="bond-gap-link" data-bond-action="import-broker"
         onclick="${importAction}">Import</button>` : "";
   // A statement value is a value. The line must not say the card has none just
@@ -931,13 +944,13 @@ export function bondCardHtml(v, assetId, {
     return `<div class="bond-section" data-section="${section}">
       ${title}
       <div class="bond-grid${gridClass}">${items.map((f) => {
-        const pencil = assetId && v.h.id && f.edit
+        const pencil = !selecting && assetId && v.h.id && f.edit
           ? `<button type="button" class="icon-btn bond-inline-edit"
             data-bond-action="edit-field" title="Edit ${esc(String(f.label).toLowerCase())}"
             aria-label="Edit ${esc(f.label)}"
             onclick="bpBondFactEdit(${jsArg(assetId)},${jsArg(v.h.id)},${jsArg(f.key)})">✎</button>`
           : "";
-        return factHtml(f, pencil);
+        return factHtml(selecting ? { ...f, edit: null } : f, pencil);
       }).join("")}</div>
       ${progress ? progressBlock(progress, money) : ""}</div>`;
   };

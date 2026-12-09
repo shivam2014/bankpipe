@@ -85,3 +85,18 @@ test("a delete that fails stops and names the row still there", async () => {
   assert.equal(result.failed, "2");
   assert.deepEqual(result.remaining, ["3"]);
 });
+
+test("a failed snapshot deletes nothing", async () => {
+  const deletes = [];
+  const store = {
+    listHoldings: async () => [{ id: 1 }, { id: 2 }],
+    snapshotDb: async () => { throw new Error("quota"); },
+    deleteHolding: async (id) => deletes.push(id),
+  };
+  const result = await bulkDeleteHoldings({ store, assetId: "demat-1",
+    ids: ["1", "2"] });
+  assert.deepEqual(result.deleted, []);
+  assert.equal(result.blocked, "snapshot");
+  assert.match(result.snapshotError, /quota/);
+  assert.deepEqual(deletes, [], "no row is removed without a restore point");
+});

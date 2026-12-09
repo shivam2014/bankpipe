@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { bondFactPatch, bondFormLabel, bondFormPlan } from "./bond-form.js";
+import { bondFactChanged, bondFactPatch, bondFormLabel, bondFormPlan,
+  bondFrequencyOption } from "./bond-form.js";
 
 const TODAY = "2026-12-09";
 const minimal = { name: "TEST BOND", units: "2", cost: 19900000 };
@@ -64,8 +65,33 @@ test("an inline value becomes manual with today's date", () => {
   assert.deepEqual(bondFactPatch("coupon_pct", 8.1, TODAY),
     { coupon_pct: 8.1, coupon_source: "Manual", coupon_as_of: TODAY });
   assert.deepEqual(bondFactPatch("maturity", "", TODAY),
-    { maturity: "", maturity_source: "", maturity_as_of: "" });
+    { maturity: "", maturity_source: "cleared", maturity_as_of: TODAY });
   assert.deepEqual(bondFactPatch("quantity", "3", TODAY), { quantity: 3 });
   assert.deepEqual(bondFactPatch("security_id", "ine000000123", TODAY),
     { security_id: "INE000000123" });
+});
+
+test("a focus and blur with no typing is not a change", () => {
+  assert.equal(bondFactChanged({ kind: "money", value: 2500000,
+    original: "2500000" }), false, "a statement value keeps its CAS source");
+  assert.equal(bondFactChanged({ kind: "percent", value: 7.4,
+    original: "7.4" }), false, "a stored coupon keeps its source");
+  assert.equal(bondFactChanged({ kind: "date", value: "2030-02-10",
+    original: "2030-02-10" }), false);
+  assert.equal(bondFactChanged({ kind: "text", value: "AA", original: "AA" }), false);
+  assert.equal(bondFactChanged({ kind: "frequency", value: "Yearly",
+    original: "Annual", selected: "Yearly" }), false,
+  "the friendlier spelling is the same stored term");
+  assert.equal(bondFrequencyOption("Cumulative"), "At maturity");
+  assert.equal(bondFactChanged({ kind: "money", value: 2600000,
+    original: "2500000" }), true);
+  assert.equal(bondFactChanged({ kind: "frequency", value: "At maturity",
+    original: "Annual", selected: "At maturity" }), true);
+});
+
+test("a cleared term is marked, not left for the label to refill", () => {
+  assert.deepEqual(bondFactPatch("coupon_pct", null, TODAY),
+    { coupon_pct: null, coupon_source: "cleared", coupon_as_of: TODAY });
+  assert.deepEqual(bondFactPatch("maturity", null, TODAY),
+    { maturity: "", maturity_source: "cleared", maturity_as_of: TODAY });
 });

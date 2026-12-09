@@ -62,6 +62,7 @@ test("a missing face is inferred from cost; a missing date is skipped", () => {
   const inferred = upcoming.find((row) => row.holding.id === "lot-inferred");
   assert.ok(inferred);
   assert.equal(inferred.value, 10000000, "one unit at the inferred 1,000 face");
+  assert.equal(inferred.inferred, true, "the row can say the face was inferred");
   assert.equal(upcoming.some((row) => row.holding.id === "lot-undated"), false);
 });
 

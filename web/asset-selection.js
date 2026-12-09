@@ -119,11 +119,15 @@ export async function bulkDeleteAssets({ store, ids, label = "" }) {
   const snapshotLabel = label || `Before deleting ${present.length} `
     + `asset${present.length === 1 ? "" : "s"}`;
   let snapshot = null;
-  let snapshotError = "";
   try {
+    if (typeof store.snapshotDb !== "function") {
+      throw new Error("no snapshot store");
+    }
     snapshot = await store.snapshotDb(snapshotLabel);
   } catch (error) {
-    snapshotError = String(error?.message || error);
+    return { deleted: [], missing, failed: null, remaining: present,
+      snapshot: null, snapshotError: String(error?.message || error),
+      blocked: "snapshot" };
   }
   const deleted = [];
   for (let index = 0; index < present.length; index += 1) {
@@ -133,9 +137,9 @@ export async function bulkDeleteAssets({ store, ids, label = "" }) {
       deleted.push(id);
     } catch (error) {
       return { deleted, missing, failed: id, error: String(error?.message || error),
-        remaining: present.slice(index + 1), snapshot, snapshotError };
+        remaining: present.slice(index + 1), snapshot, snapshotError: "" };
     }
   }
   return { deleted, missing, failed: null, remaining: [],
-    snapshot, snapshotError };
+    snapshot, snapshotError: "" };
 }

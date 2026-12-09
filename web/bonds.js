@@ -68,12 +68,17 @@ export const isDisposed = (row) => !!String(row?.disposed_at || "").trim();
 // latest date, because a series or issue date can sit earlier in the name.
 export function bondMaturity(row) {
   const stored = isoDay(row?.maturity) || isoDay(row?.maturity_date);
+  const storedSource = String(row?.maturitySource ?? row?.maturity_source ?? "").trim();
+  // A term the person cleared is a decision, not a missing column. The old
+  // spelling in the name must not come back as a guess after the clear.
+  if (storedSource.toLowerCase() === "cleared") {
+    return { maturity: "", source: "cleared", guessed: false };
+  }
   if (stored) {
-    const source = String(row?.maturitySource ?? row?.maturity_source ?? "").trim();
     return {
       maturity: stored,
-      source: source || "stored",
-      guessed: termSourceKind(source) === "label",
+      source: storedSource || "stored",
+      guessed: termSourceKind(storedSource) === "label",
     };
   }
   const category = String(row?.category || row?.kind || "").trim().toLowerCase();
@@ -92,9 +97,12 @@ export function bondMaturity(row) {
 export function bondTermGaps(row) {
   const category = String(row?.category || "").trim().toLowerCase();
   if (category !== "bond") return { noCoupon: false, noMaturity: false };
-  // A stored zero is still a stored term.
-  const hasCoupon = storedCoupon(row).stored
-    || /\d+(?:\.\d+)?\s*%/.test(String(row?.label || ""));
+  // A stored zero is still a stored term. A cleared term is a decision: the
+  // spelling left in the name must not come back as a guess.
+  const cleared = String(row?.coupon_source ?? row?.couponSource ?? "")
+    .trim().toLowerCase() === "cleared";
+  const hasCoupon = !cleared && (storedCoupon(row).stored
+    || /\d+(?:\.\d+)?\s*%/.test(String(row?.label || "")));
   const hasMaturity = !!bondMaturity(row).maturity;
   return { noCoupon: !hasCoupon, noMaturity: !hasMaturity };
 }

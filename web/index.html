@@ -1769,7 +1769,7 @@ import { bondCardHtml, bondBookSummary, bondCoverageText,
   bondNeedsDetails, bondRowView, bondSortValue } from "./bond-book.js";
 import { bondHoldingPatch, bondKeptLine } from "./bond-holding.js";
 import { BOND_FORM_FREQUENCIES, bondFormLabel, bondFormPlan, bondFactPatch,
-  bondFrequencyValue } from "./bond-form.js";
+  bondFactChanged, bondFrequencyOption, bondFrequencyValue } from "./bond-form.js";
 import { bulkDeleteHoldings, holdingDeleteBarText, holdingDeleteConfirmText,
   holdingSelectionSummary } from "./holding-selection.js";
 import { bondMaturityItems, bondUpcomingItems, bondWhenText } from "./bond-upcoming.js";
@@ -2977,7 +2977,7 @@ window.bpHoldingsTargets = async () => {
   const host = document.getElementById("h-target");
   if (!host) return;
   if (!targets.length) {
-    host.innerHTML = `<div class="card pad">Add a bond or demat asset first, then import
+    host.innerHTML = `<div class="card pad">Add a demat account first, then import
       its holdings.</div>`;
     return;
   }
@@ -15248,7 +15248,7 @@ function holdingsCard(allRows, assetId, account) {
           ${needRows.map(({ h, missing }) => `<div class="need-row">
             <span><b>${esc(h.label || h.security_id || "Bond")}</b>${
               h.security_id ? ` · ${esc(h.security_id)}` : ""}</span>
-            <span class="need-what">${missing.map((key) => needWord[key] || key).join(", ")}</span>
+            <span class="need-what">${needWord[missing[0]] || missing[0]}</span>
           </div>`).join("")}
         </div>
       </details>`
@@ -16127,7 +16127,6 @@ function assetForm(a, factCount, defaultCat, holdings, costTask) {
       <div class="wide" id="s-fd-link-wrap" data-only="fd" ${cat === "fd" ? "" : 'style="display:none"'}>
         <label class="field">This deposit sits in
           <select id="s-fd-account" onchange="bpFdPickAccount()">
-            <option value="">Not linked — a deposit on its own</option>
             ${bankAccounts.map((acc) => `<option value="${esc(acc.id)}" ${
               acc.id === (a ? meta.linked_account_id : prefill.accountId) ? "selected" : ""}>${
               esc(acc.label || acc.bank || acc.id)}${acc.bank && acc.label ? ` · ${esc(acc.bank)}` : ""}${
@@ -16307,18 +16306,6 @@ window.bpBondHoldingEdit = (assetId, holdingId, focusValue = false) => {
   go("bondHolding");
 };
 // --- a pencil on one bond fact ---------------------------------------------
-// The binder's frequency list is friendlier than the stored spellings. A value
-// outside the list opens Other with the stored text, so nothing is lost.
-function bondInlineFrequency(value) {
-  const text = String(value || "").trim();
-  if (!text) return "";
-  if (/month/i.test(text)) return "Monthly";
-  if (/quarter/i.test(text)) return "Quarterly";
-  if (/half|semi/i.test(text)) return "Half-yearly";
-  if (/annual|year/i.test(text)) return "Yearly";
-  if (/cumul|matur|bullet/i.test(text)) return "At maturity";
-  return "Other";
-}
 window.bpBondInlineFreq = (select, assetId, holdingId, factKey) => {
   const other = document.getElementById("bond-inline-other");
   if (!select || !other) return;
@@ -16350,7 +16337,7 @@ window.bpBondFactEdit = (assetId, holdingId, factKey) => {
     control = `<input id="bond-inline-value" class="inline-input" type="date"
       value="${esc(raw)}" ${keydown} onblur="bpBondFactSave(${jsArg(assetId)},${jsArg(holdingId)},${jsArg(factKey)})">`;
   } else if (kind === "frequency") {
-    const current = bondInlineFrequency(raw);
+    const current = bondFrequencyOption(raw);
     control = `<select id="bond-inline-value" class="inline-input"
         onchange="bpBondInlineFreq(this,${jsArg(assetId)},${jsArg(holdingId)},${jsArg(factKey)})">
         <option value="">Not set</option>
@@ -16420,6 +16407,11 @@ window.bpBondFactSave = async (assetId, holdingId, factKey) => {
     }
   }
   if (field === "quantity" && value === null) return fail("Enter the units.");
+  const original = String(fact.dataset.editRaw ?? "");
+  if (!bondFactChanged({ kind, value, original, selected: control.value })) {
+    window.bpBondFactCancel(assetId);
+    return;
+  }
   const patch = bondFactPatch(field, value);
   if (!patch) return fail("That field cannot be edited here.");
   fact.dataset.saving = "1";
@@ -16452,7 +16444,7 @@ function renderBondHoldingForm() {
     window.bpHoldingFetchedTerms = null;
     const val = (n) => (h && h[n] !== null && h[n] !== undefined ? h[n] : "");
     const leanAdd = !holdingId;
-    const freq = bondInlineFrequency(h?.frequency || "");
+    const freq = bondFrequencyOption(h?.frequency || "");
     const moneyIn = (p) => (p === null || p === undefined || p === "") ? "" : inr(p);
     const kept = bondKeptLine(h, currency());
     const freqSelect = `<select id="bh-freq" onchange="bpBondFormFreq()">
@@ -16464,7 +16456,10 @@ function renderBondHoldingForm() {
         style="display:${freq === "Other" ? "" : "none"}">Other frequency
         <input id="bh-freq-other" placeholder="e.g. every two years"
           value="${freq === "Other" ? esc(h?.frequency || "") : ""}"></label>`;
-    const fullFields = `<label class="field">Interest rate (% a year)
+    const fullFields = `<label class="field wide">Issuer
+        <input id="bh-issuer" value="${esc(val("issuer") || window.bpHoldingIssuer || "")}"
+          placeholder="Issuer name" autocomplete="off"></label>
+      <label class="field">Interest rate (% a year)
         <input id="bh-coupon" value="${esc(parts.coupon)}" inputmode="decimal"
           oninput="bpBondLabelPreview()"></label>
       <label class="field">Maturity date
@@ -16771,34 +16766,47 @@ window.bpBondHoldingSave = async (assetId, holdingId) => {
   const maturitySource = termSource(maturityChanged || maturityLookupWins,
     maturity, fetched?.maturity);
   try {
+    const patch = bondHoldingPatch({
+      label: bondFormLabel({ name, coupon, maturity }),
+      isin: val("bh-isin"),
+      units, cost,
+      face,
+      faceSource: face !== null && faceChanged ? "Manual" : "",
+      faceAsOf: face !== null && faceChanged ? today : "",
+      value, valueTouched,
+      asOf: val("bh-value-date"),
+      purchaseDate: buyDate,
+      rating: val("bh-rating"),
+      frequency,
+      payout: raw("bh-payout"),
+      interestDate: val("bh-payout-date"),
+      issuer: val("bh-issuer") || window.bpHoldingIssuer || "",
+      redemptions: window.bpHoldingRedemptions || "",
+      coupon: (couponChanged || storedCoupon || couponLookupWins || !prior)
+        ? coupon : undefined,
+      couponSource,
+      couponAsOf: termAsOf(couponChanged || couponLookupWins, coupon, fetched?.coupon),
+      maturity: (maturityChanged || storedMaturity || maturityLookupWins || !prior)
+        ? maturity : "",
+      maturitySource,
+      maturityAsOf: termAsOf(maturityChanged || maturityLookupWins, maturity,
+        fetched?.maturity),
+    });
+    // A stored term the person cleared stays cleared. The old spelling in the
+    // name must not return as a guess on the next render.
+    if (coupon === null && storedCoupon) {
+      patch.coupon_pct = null;
+      patch.coupon_source = "cleared";
+      patch.coupon_as_of = today;
+    }
+    if (!maturity && storedMaturity) {
+      patch.maturity = "";
+      patch.maturity_source = "cleared";
+      patch.maturity_as_of = today;
+    }
     await store.upsertHolding(assetId, {
       id: Number(holdingId) || holdingId,
-      ...bondHoldingPatch({
-        label: bondFormLabel({ name, coupon, maturity }),
-        isin: val("bh-isin"),
-        units, cost,
-        face,
-        faceSource: face !== null && faceChanged ? "Manual" : "",
-        faceAsOf: face !== null && faceChanged ? today : "",
-        value, valueTouched,
-        asOf: val("bh-value-date"),
-        purchaseDate: buyDate,
-        rating: val("bh-rating"),
-        frequency,
-        payout: raw("bh-payout"),
-        interestDate: val("bh-payout-date"),
-        issuer: window.bpHoldingIssuer || "",
-        redemptions: window.bpHoldingRedemptions || "",
-        coupon: (couponChanged || storedCoupon || couponLookupWins || !prior)
-          ? coupon : undefined,
-        couponSource,
-        couponAsOf: termAsOf(couponChanged || couponLookupWins, coupon, fetched?.coupon),
-        maturity: (maturityChanged || storedMaturity || maturityLookupWins || !prior)
-          ? maturity : "",
-        maturitySource,
-        maturityAsOf: termAsOf(maturityChanged || maturityLookupWins, maturity,
-          fetched?.maturity),
-      }),
+      ...patch,
       ...adoptionReset(prior),
     });
     window.bpAsset(assetId, "bond");
@@ -17923,14 +17931,16 @@ window.bpHoldingBulkDelete = async () => {
   if (!confirm(holdingDeleteConfirmText(ids.length))) return;
   const store = await import("./db.js");
   const result = await bulkDeleteHoldings({ store, assetId, ids });
+  if (result.snapshotError) {
+    alert("Nothing was deleted: the snapshot could not be saved. "
+      + `${result.snapshotError}`);
+    return;
+  }
   window.bpHoldingSelecting = false;
   window.bpHoldingSel = new Set();
   if (result.failed) {
     alert(`Could not delete one holding: ${result.error || result.failed}. `
       + "The rows already deleted stay deleted.");
-  } else if (result.snapshotError) {
-    alert(`The holdings were deleted, but the snapshot could not be saved: `
-      + `${result.snapshotError}`);
   }
   window.bpAssetRefresh(assetId);
 };
@@ -18072,6 +18082,12 @@ window.bpAssetBulkDelete = async () => {
       label: `Before deleting ${count} asset${count === 1 ? "" : "s"}` });
   } catch (e) {
     alert("Could not delete the selected assets: " + (e.message || e));
+    window.bpAssetBulkBarUpdate();
+    return;
+  }
+  if (result.snapshotError) {
+    alert("Nothing was deleted: the snapshot could not be saved. "
+      + `${result.snapshotError}`);
     window.bpAssetBulkBarUpdate();
     return;
   }
@@ -18584,6 +18600,7 @@ async function renderRealUpcoming(host) {
       date: item.date,
       days: item.days,
       bond: true,
+      bondInferred: item.inferred,
     }));
     const items = [...accountItems, ...bondItems]
       .sort((x, y) => String(x.date).localeCompare(String(y.date)));
@@ -18627,7 +18644,8 @@ async function renderRealUpcoming(host) {
         const d = new Date(x.date + "T00:00:00Z");
         const mon = d.toLocaleString("en-IN", { month: "short", timeZone: "UTC" }).toUpperCase();
         const label = x.cat === "insurance" ? "policy amount"
-          : x.bond ? "face value" : "at maturity";
+          : x.bond ? (x.bondInferred ? "face value inferred" : "face value")
+            : "at maturity";
         return `<a class="tl-row" href="#" onclick="${assetOpen(x.a)};return false">
           <div class="tl-rail"><span class="tl-dot" style="background:${catDot(x.cat)}"></span></div>
           <div class="tl-date"><span class="m">${mon}</span>

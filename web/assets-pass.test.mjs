@@ -74,6 +74,7 @@ test("the account page adds bonds with the lean form and an import path", () => 
   assert.match(form, /Add a bond/);
   assert.match(form, /Required: name, units and what you paid\. Terms can wait\./);
   assert.match(form, /Import a statement<\/button>[\s\S]*?from a broker or the CAS/);
+  assert.match(form, /id="bh-issuer"/, "the full form carries the issuer");
   assert.match(form, /bpBondHoldingSave/);
   const save = html.slice(html.indexOf("window.bpBondHoldingSave ="),
     html.indexOf("window.bpBondHoldingDelete ="));
@@ -111,7 +112,7 @@ test("Home and Upcoming read bond lots, and Home still excludes matured", () => 
   assert.doesNotMatch(home, /bondMaturityItems/);
   assert.match(upcoming, /bondMaturityItems\(assets, holdingsByAccount, today\)/);
   assert.match(upcoming, /bond: true/);
-  assert.match(upcoming, /x\.bond \? "face value" : "at maturity"/);
+  assert.match(upcoming, /x\.bond \? \(x\.bondInferred \? "face value inferred" : "face value"\)/);
   assert.match(html, /holdingsDateLabel\(dates, dateLabel\)/);
   assert.match(html, /\["demat", "bonds"\]\.includes\(categoryOf\(a\)\)/);
 });
