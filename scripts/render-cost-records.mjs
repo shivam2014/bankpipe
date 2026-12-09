@@ -160,11 +160,22 @@ function pageScript({ scene }) {
     window.bpAsset(id);
     await sleep(1400);
   };
+  const readTopRow = () => {
+    const row = document.querySelector(".asset-actions-main");
+    return [...(row?.querySelectorAll("button") || [])].map((button) => {
+      const box = button.getBoundingClientRect();
+      return { text: button.textContent.replace(/\\s+/g, " ").trim(),
+        cls: button.className, h: Math.round(box.height),
+        radius: getComputedStyle(button).borderTopLeftRadius,
+        left: Math.round(box.left), top: Math.round(box.top) };
+    });
+  };
 
   if (${JSON.stringify(scene)} === "assets" || ${JSON.stringify(scene)} === "plural") {
     go("assets");
     await sleep(1100);
     checkNoTask("Assets");
+    state.topRow = readTopRow();
     const allAccounts = await store.listAccounts();
     const costCount = allAccounts.filter((account) => {
       try { return !!JSON.parse(account.meta || "{}").cost_only; } catch (e) { return false; }
@@ -176,6 +187,29 @@ function pageScript({ scene }) {
       throw new Error("the hero says " + heroLabel + ", want " + heroWant);
     }
     state.hero = heroLabel;
+  }
+  if (${JSON.stringify(scene)} === "assets-select") {
+    go("assets");
+    await sleep(1100);
+    const toggle = () => document.getElementById("asset-select-toggle");
+    if (!toggle()) throw new Error("the Delete assets button is missing");
+    state.beforeClass = toggle().className;
+    toggle().click();
+    await sleep(500);
+    const after = toggle();
+    const bar = document.getElementById("asset-bulk-bar");
+    const cancel = [...(bar?.querySelectorAll("button") || [])]
+      .find((button) => button.textContent.trim() === "Cancel");
+    const box = after?.getBoundingClientRect();
+    state.topRow = readTopRow();
+    state.afterClass = after?.className || "";
+    state.afterFill = after ? getComputedStyle(after).backgroundColor : "";
+    state.afterText = after ? getComputedStyle(after).color : "";
+    state.bgColor = getComputedStyle(document.body).backgroundColor;
+    state.cancel = cancel?.textContent.trim() || "";
+    state.bulkTop = bar ? Math.round(bar.getBoundingClientRect().top) : null;
+    state.deleteBottom = box ? Math.round(box.bottom) : null;
+    window.scrollTo(0, 0);
   }
   if (${JSON.stringify(scene)} === "orphan") {
     await open(${JSON.stringify(ORPHAN_ID)});
@@ -285,6 +319,10 @@ const SHOTS = [
   { scene: "assets", width: 390, height: 844, theme: "dark" },
   { scene: "assets", width: 1280, height: 900, theme: "light" },
   { scene: "assets", width: 1280, height: 900, theme: "dark" },
+  { scene: "assets-select", width: 390, height: 844, theme: "light" },
+  { scene: "assets-select", width: 390, height: 844, theme: "dark" },
+  { scene: "assets-select", width: 1280, height: 900, theme: "light" },
+  { scene: "assets-select", width: 1280, height: 900, theme: "dark" },
   { scene: "orphan", width: 390, height: 844, theme: "light" },
   { scene: "orphan", width: 390, height: 844, theme: "dark" },
   { scene: "orphan", width: 1280, height: 900, theme: "light" },
@@ -338,6 +376,43 @@ function report(state, shot) {
   }
   if (state.overflow) {
     throw new Error(`render-cost-records (${where}): the page scrolls sideways`);
+  }
+  if (shot.scene === "assets") {
+    const labels = state.topRow.map((item) => item.text);
+    if (labels.join("|") !== "New asset|Import a statement|Delete assets") {
+      throw new Error(`render-cost-records (${where}): top row ${JSON.stringify(labels)}`);
+    }
+    const first = state.topRow[0];
+    if (!state.topRow.every((item) =>
+      item.h === first.h && item.radius === first.radius)) {
+      throw new Error(`render-cost-records (${where}): buttons differ in size: `
+        + JSON.stringify(state.topRow));
+    }
+    const del = state.topRow[2];
+    if (!/btn danger asset-delete-link/.test(del.cls) || /linkish/.test(del.cls)) {
+      throw new Error(`render-cost-records (${where}): delete class ${del.cls}`);
+    }
+  }
+  if (shot.scene === "assets-select") {
+    const labels = state.topRow.map((item) => item.text);
+    if (labels.join("|") !== "Delete assets") {
+      throw new Error(`render-cost-records (${where}): selecting row `
+        + JSON.stringify(labels));
+    }
+    if (!/asset-delete-link on/.test(state.afterClass)) {
+      throw new Error(`render-cost-records (${where}): not filled: ${state.afterClass}`);
+    }
+    if (state.afterFill === "rgba(0, 0, 0, 0)" || state.afterText !== state.bgColor) {
+      throw new Error(`render-cost-records (${where}): fill ${state.afterFill} / `
+        + `text ${state.afterText} / page ${state.bgColor}`);
+    }
+    if (state.cancel !== "Cancel") {
+      throw new Error(`render-cost-records (${where}): cancel ${state.cancel}`);
+    }
+    if (state.bulkTop == null || state.deleteBottom == null
+      || state.bulkTop <= state.deleteBottom) {
+      throw new Error(`render-cost-records (${where}): the bulk bar is not below the row`);
+    }
   }
   if (state.notice) {
     console.log(`${where}: "${state.line}" · ${state.buttons.join(" | ")}`);

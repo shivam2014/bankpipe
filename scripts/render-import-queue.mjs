@@ -451,7 +451,6 @@ const SCENARIOS = [
     name: "demat-mismatch",
     seed: [mismatchedDematAccount(), iciciOverlapAccount()],
     entries: [digifinnDematEntry("9999000000000907", overlapRows)],
-    menu: true,
     focus: true,
     wide: true,
     checks: (state) => {
@@ -465,8 +464,8 @@ const SCENARIOS = [
         wrong.push(`the chooser is not one section: ${JSON.stringify({
           picker: state.picker, oldChooser: state.oldChooser })}`);
       }
-      if (!prompt || !/^Choose an account for this file\./.test(prompt.text)) {
-        wrong.push(`the chooser prompt is not the next step: ${JSON.stringify(prompt)}`);
+      if (!prompt || !/^Which account holds this file\?$/.test(prompt.text)) {
+        wrong.push(`the chooser prompt is not the question: ${JSON.stringify(prompt)}`);
       } else {
         if (prompt.color !== prompt.bodyColor) {
           wrong.push(`the chooser prompt is not body ink: ${JSON.stringify(prompt)}`);
@@ -475,51 +474,74 @@ const SCENARIOS = [
           wrong.push(`the chooser prompt is ${prompt.size}px`);
         }
       }
-      if (!/^2 accounts match this file\.$/.test(state.noteDetails[0] || "")) {
-        wrong.push(`the count is not the second line: ${JSON.stringify(state.noteDetails)}`);
+      if (state.noteDetails[0]) {
+        wrong.push(`the chooser repeats a count: ${JSON.stringify(state.noteDetails)}`);
       }
-      const zerodha = state.menuCards.find((card) => /Demat · Zerodha · …8002/.test(card.name));
-      const icici = state.menuCards.find((card) => /ICICI Direct · …3122/.test(card.name));
-      const create = state.menuCards.find((card) => /New account/.test(card.name));
+      if (!state.radioGroups.length
+        || state.radioGroups[0].role !== "radiogroup"
+        || state.radioGroups[0].label !== "Which account holds this file?") {
+        wrong.push(`the radio group is missing: ${JSON.stringify(state.radioGroups)}`);
+      }
+      const zerodha = state.radios.find((row) => /Demat · Zerodha · …8002/.test(row.name));
+      const icici = state.radios.find((row) => /ICICI Direct · …3122/.test(row.name));
+      const create = state.radios.find((row) => /New account/.test(row.name));
       if (!zerodha) {
-        wrong.push(`the 16-of-16 account is missing: ${JSON.stringify(state.menuCards)}`);
+        wrong.push(`the 16-of-16 account is missing: ${JSON.stringify(state.radios)}`);
       } else {
         if (!/16 of 16 ISINs match/.test(zerodha.meta)) wrong.push(`zerodha meta: ${zerodha.meta}`);
         if (!zerodha.recommended) wrong.push("the best overlap is not recommended");
-        if (!/Correct the account's demat/.test(zerodha.warning)) {
-          wrong.push(`the demat warning is missing: ${JSON.stringify(zerodha.warning)}`);
+        if (!zerodha.checked) wrong.push("the recommended row is not preselected");
+        if (zerodha.inputType !== "radio" || !zerodha.label) {
+          wrong.push(`the recommended row is not one radio label: ${JSON.stringify(zerodha)}`);
         }
         if (!/View holdings \(16\)/.test(zerodha.holdings) || !zerodha.holdingsInside) {
-          wrong.push(`the 16 holdings are not inside the card: ${JSON.stringify(zerodha)}`);
+          wrong.push(`the 16 holdings are not in the row: ${JSON.stringify(zerodha)}`);
         }
-        if (zerodha.cardBorder === "0px" || zerodha.choiceBorder !== "0px") {
-          wrong.push(`the option is not one card: ${JSON.stringify(zerodha)}`);
-        }
-        if (zerodha.pillBorder === "0px" || zerodha.pillTransform === "uppercase") {
-          wrong.push(`the recommendation is not a pill: ${JSON.stringify(zerodha)}`);
-        }
+        if (zerodha.border === "0px") wrong.push("the radio row has no border");
+        if (zerodha.useButtons) wrong.push("the pending row has a per-row button");
+        if (zerodha.warning) wrong.push(`the demat warning is back: ${zerodha.warning}`);
       }
-      if (!icici) wrong.push(`the 4-of-16 candidate is missing: ${JSON.stringify(state.menuCards)}`);
-      else if (!/4 of 16 ISINs match/.test(icici.meta)) wrong.push(`icici meta: ${icici.meta}`);
-      else if (/Add the demat/.test(icici.warning)) {
-        wrong.push(`an empty demat is warned: ${JSON.stringify(icici.warning)}`);
-      }
-      const focused = state.menuCards.find((card) => card.cardFocus);
-      if (!focused) wrong.push("the focused account card is missing");
-      else if (focused.cardOutlineStyle !== "solid" || focused.cardOutline !== "2px") {
-        wrong.push(`the outer card has no focus ring: ${JSON.stringify(focused)}`);
-      } else if (focused.choiceOutlineStyle !== "none") {
-        wrong.push(`the inner choice draws a second ring: ${JSON.stringify(focused)}`);
-      }
-      if (!/or create a new account/.test(state.createDivider)) {
-        wrong.push(`no create divider: ${JSON.stringify(state.createDivider)}`);
-      }
-      if (!create) wrong.push(`the create card is not a new account: ${JSON.stringify(state.menuCards)}`);
+      if (!icici) wrong.push(`the 4-of-16 candidate is missing: ${JSON.stringify(state.radios)}`);
       else {
-        if (/DigiFinn demat/.test(`${create.name} ${create.meta}`)) {
-          wrong.push(`the create card invented a DP: ${JSON.stringify(create)}`);
+        if (!/4 of 16 ISINs match/.test(icici.meta)) wrong.push(`icici meta: ${icici.meta}`);
+        if (icici.checked) wrong.push("a non-recommended row is preselected");
+        if (icici.recommended) wrong.push("a second row carries the recommendation");
+      }
+      if (!create) wrong.push(`the New account row is missing: ${JSON.stringify(state.radios)}`);
+      else {
+        if (create.meta !== "16 holdings") {
+          wrong.push(`the New account row is not only its count: ${create.meta}`);
         }
-        if (create.recommended) wrong.push("the create card is recommended beside real matches");
+        if (/Demat|From this file/.test(`${create.name} ${create.meta}`)) {
+          wrong.push(`the New account row carries demat text: ${JSON.stringify(create)}`);
+        }
+        if (/DigiFinn demat/.test(`${create.name} ${create.meta}`)) {
+          wrong.push(`the create row invented a DP: ${JSON.stringify(create)}`);
+        }
+        if (create.recommended) wrong.push("the create row is recommended beside real matches");
+        if (create.checked) wrong.push("the create row is preselected beside real matches");
+        if (create.pressLabel !== "Create a new account and import") {
+          wrong.push(`the create row has no named press: ${create.pressLabel}`);
+        }
+      }
+      if (state.radios.some((row) => row.useButtons)) {
+        wrong.push("a pending radio row carries a write button");
+      }
+      if (state.radios.some((row) => row.warning)) {
+        wrong.push("a pending radio row carries a demat warning");
+      }
+      const groupNames = new Set(state.radios.map((row) => row.inputName));
+      if (groupNames.size !== 1 || ![...groupNames][0]) {
+        wrong.push(`the radio rows do not share one group: ${JSON.stringify([...groupNames])}`);
+      }
+      if (state.radioPress !== "Import to Demat · Zerodha · …8002"
+        || !state.radioPressVisible) {
+        wrong.push(`the one press does not name the choice: ${JSON.stringify(state.radioPress)}`);
+      }
+      const focused = state.radios.find((row) => row.focus);
+      if (!focused) wrong.push("the focused radio row is missing");
+      else if (focused.outlineStyle !== "solid" || focused.outline !== "2px") {
+        wrong.push(`the radio row has no focus ring: ${JSON.stringify(focused)}`);
       }
       if (state.docWidth > state.width + 1) {
         wrong.push(`sideways scroll: ${state.docWidth} > ${state.width}`);
@@ -596,21 +618,37 @@ const SCENARIOS = [
     },
   },
   {
-    name: "create-first-divider",
+    name: "create-first-radio",
     seed: [account],
     entries: [brokerEntry(UNMATCHED_ID)],
-    menu: true,
     checks: (state) => {
       const wrong = [];
       if (state.rows !== 1) wrong.push(`rows: ${state.rows}`);
-      if (!/^New account/.test(state.menuCards[0]?.name || "")) {
-        wrong.push(`the create card is not first: ${JSON.stringify(state.menuCards)}`);
+      if (state.pills[0] !== "Needs an account") {
+        wrong.push(`pill: ${JSON.stringify(state.pills)}`);
       }
-      if (!state.menuCards.some((card) => /Zerodha/.test(card.name))) {
-        wrong.push(`the account on file is missing: ${JSON.stringify(state.menuCards)}`);
+      const create = state.radios[0];
+      if (!create || !/^New account/.test(create.name)) {
+        wrong.push(`the create row is not first: ${JSON.stringify(state.radios)}`);
+      } else {
+        if (!create.checked || !create.recommended) {
+          wrong.push(`the create row is not the preselect: ${JSON.stringify(create)}`);
+        }
+        if (create.meta !== "17 holdings") {
+          wrong.push(`the create row is not only its count: ${create.meta}`);
+        }
+        if (/Demat|From this file/.test(`${create.name} ${create.meta}`)) {
+          wrong.push(`the create row carries demat text: ${JSON.stringify(create)}`);
+        }
       }
-      if (!/or choose an account on file/.test(state.createDivider)) {
-        wrong.push(`the leading create has no account divider: ${JSON.stringify(state.createDivider)}`);
+      if (!state.radios.some((row) => /Zerodha/.test(row.name))) {
+        wrong.push(`the account on file is missing: ${JSON.stringify(state.radios)}`);
+      }
+      if (state.radios.some((row) => row.useButtons)) {
+        wrong.push("a pending radio row carries a write button");
+      }
+      if (state.radioPress !== "Create a new account and import") {
+        wrong.push(`the one press: ${JSON.stringify(state.radioPress)}`);
       }
       return wrong;
     },
@@ -624,7 +662,7 @@ const SCENARIOS = [
       const wrong = [];
       if (state.rows !== 1) wrong.push(`rows: ${state.rows}`);
       if (state.pills[0] !== "Ready") wrong.push(`pill: ${JSON.stringify(state.pills)}`);
-      if (state.accounts[0] !== "New account From this file") {
+      if (state.accounts[0] !== "New account") {
         wrong.push(`account line: ${JSON.stringify(state.accounts)}`);
       }
       if (state.accounts.some((line) => /^·| · /.test(line))) {
@@ -719,7 +757,9 @@ function pageScript(scenario) {
   }
   if (${scenario.focus ? "true" : "false"}) {
     const choice = document.querySelector(
-      ".import-account-option.on .import-account-choice")
+      ".import-account-radio-row.on .import-radio-input")
+      || document.querySelector(".import-account-radio-row .import-radio-input")
+      || document.querySelector(".import-account-option.on .import-account-choice")
       || document.querySelector(".import-account-option .import-account-choice");
     choice?.focus();
     await sleep(150);
@@ -763,6 +803,33 @@ function pageScript(scenario) {
         pill: !!(summary && summary.querySelector(".import-pill")),
         evidence: text(summary && summary.querySelector(".import-row-facts")) };
     });
+  const radioGroups = [...host.querySelectorAll(".import-account-radios")]
+    .map((group) => ({ role: group.getAttribute("role"),
+      label: group.getAttribute("aria-label"),
+      choiceKey: group.dataset.choiceKey || "" }));
+  const radios = [...host.querySelectorAll(".import-account-radio-row")]
+    .map((row) => {
+      const input = row.querySelector(".import-radio-input");
+      const details = row.querySelector(".import-choice-holdings");
+      return { name: text(row.querySelector(".import-choice-name")),
+        meta: text(row.querySelector(".import-choice-meta")),
+        checked: !!input?.checked,
+        inputName: input?.name || "",
+        inputType: input?.type || "",
+        label: !!row.querySelector("label.import-account-radio"),
+        recommended: !!row.querySelector(".import-pill.good"),
+        holdings: details ? text(details.querySelector("summary")) : "",
+        holdingsInside: !!details,
+        pressLabel: row.dataset.pressLabel || "",
+        useButtons: row.querySelectorAll(".import-choice-use").length,
+        warning: text(row.querySelector(".import-choice-warning")),
+        focus: row.contains(document.activeElement),
+        border: getComputedStyle(row).borderTopWidth,
+        outline: getComputedStyle(row).outlineWidth,
+        outlineStyle: getComputedStyle(row).outlineStyle };
+    });
+  const radioPress = host.querySelector(".import-radio-press");
+  const radioPressVisible = !!radioPress?.getClientRects().length;
   const changeRects = [...document.querySelectorAll(".import-row-change")]
     .map((node) => {
       // The control's border is the row edge; the Change word sits inside its
@@ -894,6 +961,7 @@ function pageScript(scenario) {
     shortControls: short,
     docWidth: document.documentElement.scrollWidth,
     accountLines, changeRects, pillRights, bubbleMetrics, accountCards,
+    radioGroups, radios, radioPress: text(radioPress), radioPressVisible,
     removeBottom, barTop,
   });
 })()`;
@@ -1116,11 +1184,11 @@ const FLOWS = [
       if (!/^New account/.test(state.createTarget)) {
         wrong.push(`create target: ${state.createTarget}`);
       }
+      if (state.createTarget !== "New account") {
+        wrong.push(`the new-account line kept an evidence tail: ${state.createTarget}`);
+      }
       if (/· New account|· From this file/.test(state.createTarget)) {
         wrong.push(`the evidence line starts with a separator: ${state.createTarget}`);
-      }
-      if (!/ From this file$/.test(state.createTarget)) {
-        wrong.push(`the new-account evidence left the line: ${state.createTarget}`);
       }
       if (!/17 holdings/.test(state.createFacts)) {
         wrong.push(`create consequence: ${state.createFacts}`);
@@ -1213,6 +1281,84 @@ const FLOWS = [
       if (state.zerodhaRows !== 16) wrong.push(`zerodha holdings: ${state.zerodhaRows}`);
       if (state.iciciRows !== 16) wrong.push(`icici holdings: ${state.iciciRows}`);
       if (state.receipts !== 1) wrong.push(`receipts: ${state.receipts}`);
+      return wrong;
+    },
+  },
+  {
+    name: "radio-import",
+    seed: [mismatchedDematAccount(), iciciOverlapAccount()],
+    entries: [digifinnDematEntry("9999000000000907", overlapRows)],
+    body: `
+      const row = () => document.querySelector("#import-inbox-host .import-row");
+      const radios = () => [...row().querySelectorAll(".import-account-radio-row")];
+      const checked = () => row().querySelector(".import-radio-input:checked");
+      const press = () => row().querySelector(".import-radio-press");
+      const nameOf = (input) => text(input.closest(".import-account-radio-row")
+        .querySelector(".import-choice-name"));
+      const before = {
+        prompt: text(row().querySelector(".import-row-note.prompt")),
+        checked: nameOf(checked()),
+        press: text(press()),
+        names: radios().map((item) => text(item.querySelector(".import-choice-name"))),
+        warnings: radios().map((item) => text(item.querySelector(".import-choice-warning"))),
+      };
+      if (!before.checked || !/Demat · Zerodha · …8002/.test(before.checked)) {
+        throw new Error("the recommended account is not preselected: "
+          + JSON.stringify(before));
+      }
+      if (before.warnings.some(Boolean)) {
+        throw new Error("a demat warning is visible: " + JSON.stringify(before.warnings));
+      }
+      // The radios share one native group. Move to the ICICI row, then press
+      // Enter on the radio: Enter is the one write.
+      const icici = radios().find((item) =>
+        /ICICI Direct · …3122/.test(text(item.querySelector(".import-choice-name"))));
+      const iciciInput = icici?.querySelector(".import-radio-input");
+      if (!iciciInput) throw new Error("the ICICI radio is missing");
+      iciciInput.click();
+      await sleep(150);
+      const picked = { checked: nameOf(checked()), press: text(press()) };
+      if (!/ICICI Direct · …3122/.test(picked.checked)) {
+        throw new Error("the radio did not move: " + JSON.stringify(picked));
+      }
+      const pressText = picked.press;
+      if (pressText !== "Import to ICICI Direct · …3122") {
+        throw new Error("the press does not name the picked account: " + pressText);
+      }
+      checked().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await waitFor(() => document.querySelectorAll(".import-row-receipt").length === 1,
+        "the receipt");
+      const zerodha = await store.listHoldings("demat-zerodha-0907");
+      const iciciRows = await store.listHoldings("demat-icici-3122");
+      return JSON.stringify({ before, picked, pressText,
+        receipts: document.querySelectorAll(".import-row-receipt").length,
+        zerodhaRows: zerodha.length, iciciRows: iciciRows.length,
+        plans: (window.bpImportInbox.plans || []).length });
+    `,
+    checks: (state) => {
+      const wrong = [];
+      if (state.before.prompt !== "Which account holds this file?") {
+        wrong.push(`prompt: ${JSON.stringify(state.before.prompt)}`);
+      }
+      if (!/Demat · Zerodha · …8002/.test(state.before.checked || "")) {
+        wrong.push(`preselection: ${JSON.stringify(state.before.checked)}`);
+      }
+      if (state.before.press !== "Import to Demat · Zerodha · …8002") {
+        wrong.push(`press before: ${JSON.stringify(state.before.press)}`);
+      }
+      if (state.before.warnings.some(Boolean)) {
+        wrong.push(`warnings: ${JSON.stringify(state.before.warnings)}`);
+      }
+      if (!/ICICI Direct · …3122/.test(state.picked.checked || "")) {
+        wrong.push(`radio did not move: ${JSON.stringify(state.picked.checked)}`);
+      }
+      if (state.pressText !== "Import to ICICI Direct · …3122") {
+        wrong.push(`press after: ${JSON.stringify(state.pressText)}`);
+      }
+      if (state.receipts !== 1) wrong.push(`receipts: ${state.receipts}`);
+      if (state.zerodhaRows !== 16) wrong.push(`zerodha holdings: ${state.zerodhaRows}`);
+      if (state.iciciRows !== 16) wrong.push(`icici holdings: ${state.iciciRows}`);
+      if (state.plans !== 0) wrong.push(`plans left: ${state.plans}`);
       return wrong;
     },
   },

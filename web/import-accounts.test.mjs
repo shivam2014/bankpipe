@@ -842,16 +842,72 @@ test("both choosers print the same option row", () => {
 
 test("the pending chooser asks once, in body ink", () => {
   const status = between("function bpImportPlanStatus", "function bpImportPlanAccountDetails");
-  assert.match(status, /note: "Choose an account for this file\.", noteTone: "prompt"/);
-  assert.match(status, /noteDetail: count > 1 \? `\$\{count\} accounts match this file\.`/,
-    "the count is the second, muted line");
+  assert.match(status, /const radio = bpImportAccountRadioChoice\(bundle\)/);
+  assert.match(status,
+    /note: radio \? "Which account holds this file\?" : "Choose an account for this file\."/);
+  assert.match(status, /noteDetail: radio \? "" : count > 1/,
+    "the radio list has no second count line");
   const details = between("function bpImportPlanAccountDetails",
     "function bpImportPlanReviewDetails");
   assert.match(details, /<div class="import-row-account-picker">/);
+  assert.match(details, /bpImportAccountRadioListHtml\(bundle, plan\.key\)/);
   assert.doesNotMatch(details, /<summary>Choose the account<\/summary>/,
     "the chooser is not a second prompt");
   assert.match(html, /\.import-row-note\.prompt\{[^}]*color:var\(--ink\)/);
   assert.match(html, /\.import-row-note-detail\{[^}]*color:var\(--muted\)/);
+});
+
+test("the pending account chooser is a preselected radio list with one press", () => {
+  const list = between("function bpImportAccountRadioListHtml",
+    "function bpImportAccountOptionHtml");
+  assert.match(list, /role="radiogroup"/);
+  assert.match(list, /selectedId = bpImportPendingTargetId\(bundle\)/);
+  assert.match(list, /bpImportAccountRadioRowHtml/);
+  const row = between("function bpImportAccountRadioRowHtml",
+    "function bpImportAccountRadioListHtml");
+  assert.match(row, /type="radio"/);
+  assert.match(row, /<label class="import-account-radio">/,
+    "each row is one label");
+  assert.match(row, /selected \? " checked" : ""/);
+  assert.match(row, /import-pill good">Recommended/);
+  assert.match(row, /bpImportChoiceHoldingsHtml\(match, bundle\)/);
+  assert.doesNotMatch(row, /import-choice-use|bpImportAccountOptionHtml/,
+    "the pending row has no per-row write");
+  const pending = between("function bpImportPendingTargetId", "function bpImportRadioPressText");
+  assert.match(pending, /bpImportSuggestedId\(bundle\)/,
+    "the recommended account is the preselection");
+  assert.match(pending, /state\.pendingTargets/);
+  const actions = between("function bpImportPlanActions", "function bpImportPlanRowHtml");
+  assert.match(actions, /import-radio-press/);
+  assert.match(actions, /bpImportRadioImport\(/);
+  const press = between("window.bpImportRadioImport", "// The row's Create");
+  assert.match(press, /state\.choices\[bundleKey\] = target/);
+  assert.match(press, /bpImportInboxPrepare/);
+  assert.match(press, /bpImportApplyPlan/);
+  const pick = between("window.bpImportRadioPick", "window.bpImportRadioImport");
+  assert.match(pick, /pendingTargets\[choiceKey\]/);
+  assert.doesNotMatch(pick, /bpImportInboxPrepare|bpImportApplyPlan/,
+    "moving the radio does not write");
+  assert.match(html, /\.import-account-radio-row:focus-within\{[^}]*outline:2px solid/);
+  assert.match(html, /\.import-account-radio-row\.on\{[^}]*border-color:var\(--muted\)/);
+  assert.match(html, /\.import-radio-press\{[^}]*min-height:44px/);
+});
+
+test("the account chooser carries no demat comparison or warning", () => {
+  assert.doesNotMatch(html, /bpImportDematWarning|bpImportDematEvidence|bpImportDematGap/,
+    "the chooser no longer compares account numbers");
+  assert.doesNotMatch(html, /import-choice-warning/,
+    "the amber demat warning is gone");
+  assert.doesNotMatch(html, /bpImportCreateSourceLine/,
+    "the New account row carries no demat description");
+  const row = between("function bpImportAccountRadioRowHtml",
+    "function bpImportAccountRadioListHtml");
+  assert.match(row, /`\$\{rowCount\} holding\$\{rowCount === 1 \? "" : "s"\}`/,
+    "the New account row says only what it would hold");
+  assert.doesNotMatch(row, /Demat|From this file|sourceLine/);
+  const press = between("function bpImportRadioPressText",
+    "function bpImportAccountRadioRowHtml");
+  assert.match(press, /"Create a new account and import"/);
 });
 
 test("Remove sits in the row header, not under the menu", () => {
@@ -1510,19 +1566,10 @@ test("a weak overlap is recommended and every candidate opens its holdings", () 
     "function bpImportSingleAccountMenu");
   assert.match(option, /bpImportChoiceHoldingsHtml\(match, bundle\)/);
   assert.match(option, /import-account-option/, "the option is the card");
-  assert.match(option, /import-choice-warning/,
-    "the demat mismatch is its own warning line");
-  assert.match(option, /bpImportDematWarning\(match, bundle\)/);
+  assert.doesNotMatch(option, /import-choice-warning|bpImportDematWarning/,
+    "the Change menu no longer carries a demat warning");
   assert.match(option, /import-pill good">Recommended/,
     "the recommendation is the same pill used elsewhere");
-  const evidence = between("function bpImportDematEvidence", "function bpImportSuggestedId");
-  assert.match(evidence, /different demat/,
-    "a different printed demat is named on the option, not hidden");
-  const warning = between("function bpImportDematWarning", "function bpImportChoiceEvidence");
-  assert.match(warning, /if \(!gap\.account\) return ""/,
-    "an empty demat is left to the writer");
-  assert.doesNotMatch(warning, /Add the demat before importing/,
-    "an empty demat is not a warning");
   assert.match(html, /\.import-account-option:focus-within\{[^}]*outline:2px solid var\(--green\)/,
     "the focus ring sits on the outer card");
   assert.match(html, /\.import-account-option \.import-account-choice:focus[^{]*\{[^}]*outline:none/,
@@ -1533,10 +1580,11 @@ test("a create option is separated and never invents a depository participant", 
   const menu = between("function bpImportSingleAccountMenu",
     "function bpImportAccountMenuHtml");
   assert.match(menu, /or create a new account/);
-  assert.match(menu, /bpImportCreateSourceLine\(bundle\)/);
+  assert.doesNotMatch(menu, /bpImportCreateSourceLine/,
+    "the broker create option prints only its holding count");
   assert.doesNotMatch(menu, /createProposal\(/, "the broker create option names no DP");
   const target = between("function bpImportPlanTarget", "function bpImportEntryConsequence");
-  assert.match(target, /text: "New account"/);
+  assert.match(target, /text: "New account", evidence: ""/);
   assert.doesNotMatch(target, /createProposal\(\{ family: bundle\.family/);
 });
 

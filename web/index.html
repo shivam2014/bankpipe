@@ -149,10 +149,15 @@ a.srow:hover{background:rgba(15,18,22,.03)}
 .selrow:focus-within{outline:2px solid var(--green);outline-offset:-2px;
  border-radius:8px}
 .select-hint{margin:-4px 2px 12px;font-size:12px;color:var(--muted)}
-.asset-actions{display:flex;flex-direction:column;align-items:flex-start;gap:8px;
- margin-bottom:14px}
-.asset-actions-main{display:flex;gap:8px;flex-wrap:wrap}
-.asset-delete-link{align-self:flex-start}
+.asset-actions{display:flex;align-items:center;justify-content:flex-start;gap:8px;
+ flex-wrap:wrap;margin-bottom:14px}
+.asset-actions-main{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.asset-actions .asset-delete-link:hover{color:var(--red);
+ border-color:color-mix(in srgb,var(--red) 60%,transparent)}
+.asset-actions .asset-delete-link.on{background:var(--red);border-color:var(--red);
+ color:var(--bg)}
+.asset-actions .asset-delete-link.on:hover{background:var(--red);border-color:var(--red);
+ color:var(--bg)}
 .empty-note{font-size:13.5px;margin-bottom:0}
 .bulk-bar{position:sticky;top:56px;z-index:4;display:flex;align-items:center;
  gap:8px;flex-wrap:wrap;margin:0 0 12px;padding:9px 10px;background:var(--card);
@@ -968,12 +973,39 @@ a.mini-btn{text-decoration:none;display:inline-flex;align-items:center;gap:4px}
 .import-account-option.is-create{border-style:dashed;background:var(--bg)}
 .import-account-option .import-account-choice{border:0;border-radius:0;background:transparent}
 .import-account-option .import-account-choice:hover{border-color:transparent}
+/* A pending account choice is a radio list, not a row of buttons. Each row is
+   one label; the press below the list is the only write. */
+.import-account-radios{display:grid;gap:6px;margin-top:7px}
+.import-account-radio-row{display:grid;grid-template-columns:minmax(0,1fr) auto;
+ gap:0 12px;align-items:center;border:1px solid var(--line);border-radius:10px;
+ background:var(--card);padding:0 11px}
+.import-account-radio-row.on{border-color:var(--muted);background:var(--hair)}
+.import-account-radio-row.is-create{border-style:dashed;background:var(--bg)}
+.import-account-radio-row:focus-within{outline:2px solid var(--green);outline-offset:2px}
+.import-account-radio{display:flex;align-items:flex-start;gap:9px;min-width:0;
+ min-height:44px;padding:10px 0;cursor:pointer}
+.import-radio-input{flex:0 0 auto;width:18px;height:18px;margin:2px 0 0;
+ accent-color:var(--green);cursor:pointer}
+.import-radio-input:focus,.import-radio-input:focus-visible{outline:none}
+.import-radio-main{min-width:0;display:block}
+.import-account-radio-row .import-choice-name{overflow-wrap:break-word}
+.import-account-radio-row .import-choice-meta{overflow-wrap:anywhere}
+.import-account-radio-row .import-choice-holdings{grid-column:2;justify-self:end;
+ margin:0;padding:0;border:0}
+.import-account-radio-row .import-choice-holdings[open]{grid-column:1/-1;
+ justify-self:stretch}
+.import-radio-press{min-height:44px;white-space:normal;text-align:left;
+ justify-content:flex-start;flex:1 1 100%;overflow-wrap:anywhere}
+@media (max-width:520px){
+  .import-account-radio-row{grid-template-columns:minmax(0,1fr);gap:0}
+  .import-account-radio-row .import-choice-holdings{grid-column:1;justify-self:start;
+    margin-top:-6px;padding-bottom:2px}
+  .import-account-radio-row .import-choice-holdings[open]{grid-column:1}
+}
 .import-account-or{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);
  margin:2px 0}
 .import-account-or::before,.import-account-or::after{content:"";height:1px;background:var(--hair);
  flex:1}
-.import-choice-warning{padding:0 11px 9px;font-size:12px;line-height:1.45;color:var(--amber)}
-.import-choice-warning b{font-weight:680}
 /* One option is one card. The card body selects it too, but the footer button
    is the visible affordance; View holdings stays a secondary text link. The
    footer wraps instead of widening a narrow card. */
@@ -7357,8 +7389,8 @@ window.bpCasFiles = async (files) => {
 const bpImportInboxState = () => {
   if (!window.bpImportInbox) {
     window.bpImportInbox = { entries: [], bundles: [], plans: [], accountRows: null,
-      accountError: "", choices: {}, acceptAsk: {}, readQueue: null, receipts: [],
-      message: "", messageKind: "", preparing: false, pending: false,
+      accountError: "", choices: {}, pendingTargets: {}, acceptAsk: {}, readQueue: null,
+      receipts: [], message: "", messageKind: "", preparing: false, pending: false,
       applying: false, batchBusy: false };
   }
   return window.bpImportInbox;
@@ -8466,7 +8498,6 @@ function bpImportMatchHtml(bundle) {
   // other choice would save nothing.
   const matches = bpImportAccountCandidates(bundle);
   const chosen = bundle.createChoice ? "__create__" : (bundle.targetId || "");
-  const sourceLine = bpImportCreateSourceLine(bundle);
   const rowCount = (bundle.rows || []).length;
   const createOffered = !!bundle.createOffered && rowCount > 0;
   // The matcher already decides when a match is strong enough to attach. That
@@ -8486,7 +8517,7 @@ function bpImportMatchHtml(bundle) {
   // is still a choice, so it stays on the card below the suggested one.
   const createRow = createOffered ? bpImportAccountOptionHtml({
     match: null, bundle, choiceKey: bundle.key, chosen: chosen === "__create__",
-    suggested: suggested === "__create__", creating: true, sourceLine, rowCount,
+    suggested: suggested === "__create__", creating: true, rowCount,
   }) : "";
   const createFirst = suggested === "__create__";
   const createDivider = createRow && accountRows.length
@@ -9219,15 +9250,14 @@ function bpImportPlanTarget(plan, bundle = plan.head) {
       evidence: "" };
   }
   if (bundle.createChoice) {
-    return { text: "New account", evidence: bpImportCreateSourceLine(bundle) };
+    return { text: "New account", evidence: "" };
   }
   if (!bundle.targetId) return null;
   const row = bpImportAccountRow(bundle.targetId);
   const label = row ? bpImportAccountDisplay(row.account) : "";
   if (!label) return null;
   const match = (bundle.match?.matches || []).find((item) => item.id === bundle.targetId);
-  const evidence = [!match?.identity && match?.hits ? matchLine(match) : "",
-    bpImportDematEvidence(match, bundle)].filter(Boolean).join(" · ");
+  const evidence = !match?.identity && match?.hits ? matchLine(match) : "";
   const matched = !!match && (match.identity || bundle.match?.attachId === match.id);
   return { text: `${matched ? "Matches" : "Goes to"} ${label}`, evidence };
 }
@@ -9347,39 +9377,6 @@ function bpImportAccountCandidates(bundle, { forCas = false, target = null } = {
   return out;
 }
 
-// A printed demat is evidence the option can carry, never a gate. One account
-// may share every ISIN while carrying a different demat, so the card says what
-// the file printed and what the account would need before the write.
-function bpImportDematGap(match, bundle) {
-  if (!bundle || match?.identity) return null;
-  const printed = fileIdentity({ accountKey: bundle.accountKey,
-    accountKind: bundle.accountKind });
-  if (!printed || (printed.kind !== "bo" && printed.kind !== "demat")) return null;
-  const fileDemat = boId(printed.value).boId;
-  if (!fileDemat) return null;
-  const accountDemat = match.account?.boId || boId(match.account?.number || "").boId;
-  if (accountDemat === fileDemat) return null;
-  return { file: tail(printed.value), account: accountDemat ? tail(accountDemat) : "" };
-}
-
-function bpImportDematEvidence(match, bundle) {
-  const gap = bpImportDematGap(match, bundle);
-  if (!gap) return "";
-  return gap.account
-    ? `different demat (file ${gap.file})`
-    : `file demat ${gap.file} not on this account`;
-}
-
-function bpImportDematWarning(match, bundle) {
-  const gap = bpImportDematGap(match, bundle);
-  if (!gap) return "";
-  // An empty demat is the writer's job: the import fills it. Only a different
-  // demat already on file is a warning the person must settle first.
-  if (!gap.account) return "";
-  return `This file prints demat ${gap.file}. This account's demat is ${gap.account}. `
-    + "Correct the account's demat before importing.";
-}
-
 function bpImportChoiceEvidence(match) {
   if (match.identityKind) return `${match.identityKind} match`;
   const parts = [];
@@ -9393,17 +9390,8 @@ function bpImportChoiceEvidence(match) {
   return parts.join(" · ");
 }
 
-// A create option never invents a depository participant. It names the demat
-// the file actually printed, or says only that the account comes from the file.
-function bpImportCreateSourceLine(bundle) {
-  const printed = fileIdentity({ accountKey: bundle?.accountKey,
-    accountKind: bundle?.accountKind });
-  if (printed && (printed.kind === "bo" || printed.kind === "demat")) {
-    return `Demat ${tail(printed.value)} from this file`;
-  }
-  return "From this file";
-}
-
+// A create option never invents a depository participant. The chooser's New
+// account row names only what it would hold.
 function bpImportSuggestedId(bundle, { forCas = false, target = null } = {}) {
   if (bundle.payout) return bundle.match?.bestId || "";
   const match = forCas ? target?.match : bundle.match;
@@ -9452,19 +9440,117 @@ function bpImportChoiceHoldingsHtml(match, bundle = null) {
   </details>`;
 }
 
-// One option row for every chooser. The first decision and the Change menu
-// print the same marks, so the recommendation cannot vanish or turn into a
-// second word for the same thing. The option is the card: the choice, its
-// warning and its holdings all live inside one border.
-function bpImportAccountOptionHtml({ match = null, bundle = null, choiceKey, chosen,
-  suggested, creating = false, proposal = "", sourceLine = "", rowCount = 0 }) {
-  const name = creating ? (proposal ? "Create a new account" : "New account")
-    : match.brokerAccount ? bpImportAttachLabel(match) : match.label;
+// The account name a chooser prints. The create row names the account it would
+// make, never a depository participant the file did not print.
+function bpImportAccountOptionName(match, creating = false, proposal = "") {
+  if (creating) return proposal ? "Create a new account" : "New account";
+  return match.brokerAccount ? bpImportAttachLabel(match) : match.label;
+}
+
+// A pending broker file asks one question with a radio list. The match is by
+// the ISINs or bond names the file and the account share; a printed demat or
+// account number is not a reliable identifier for that choice.
+function bpImportAccountRadioChoice(bundle) {
+  return !!bundle && bundle.family !== "cas" && !bundle.payout && !bundle.targetId
+    && (bundle.match?.matches || []).length > 0;
+}
+
+function bpImportAccountRadioEvidence(match) {
+  if (match.hits && match.basis === "bond") {
+    return `${match.hits} of ${match.of} bond name${match.of === 1 ? "" : "s"} match`;
+  }
+  if (match.hits) {
+    return `${match.hits} of ${match.of} ISIN${match.of === 1 ? "" : "s"} match`;
+  }
+  return match.of ? "No ISINs or bond names match" : "No holdings to compare";
+}
+
+// The radio list preselects one row. The person's pick survives a re-render;
+// the suggested account is the default, and the first candidate is the floor.
+function bpImportPendingTargetId(bundle) {
+  const state = bpImportInboxState();
+  const matches = bpImportAccountCandidates(bundle);
+  const ids = new Set(matches.map((match) => match.id));
+  const offered = !!bundle.createOffered && (bundle.rows || []).length > 0;
+  const saved = String(state.pendingTargets?.[bundle.key] || "");
+  if (saved === "__create__" && offered) return saved;
+  if (saved && ids.has(saved)) return saved;
+  const suggested = bpImportSuggestedId(bundle);
+  if (suggested === "__create__" && offered) return suggested;
+  if (suggested && ids.has(suggested)) return suggested;
+  return matches[0]?.id || (offered ? "__create__" : "");
+}
+
+function bpImportRadioPressText(bundle, target) {
+  if (target === "__create__") return "Create a new account and import";
+  const match = bpImportAccountCandidates(bundle).find((item) => item.id === target);
+  return match ? `Import to ${match.label || bpImportAccountOptionName(match)}`
+    : "Import this file";
+}
+
+function bpImportAccountRadioRowHtml({ bundle, planKey, match = null, selected,
+  suggested, creating = false, rowCount = 0 }) {
+  const name = creating ? "New account"
+    : (match.label || match.account?.label || "Account");
   const meta = creating
-    ? [proposal, `${rowCount} holding${rowCount === 1 ? "" : "s"}`, sourceLine]
+    ? `${rowCount} holding${rowCount === 1 ? "" : "s"}`
+    : bpImportAccountRadioEvidence(match);
+  const id = creating ? "__create__" : match.id;
+  const pressLabel = bpImportRadioPressText(bundle, id);
+  return `<div class="import-account-radio-row${selected ? " on" : ""}${
+    creating ? " is-create" : ""}" data-press-label="${esc(pressLabel)}">
+    <label class="import-account-radio">
+      <input class="import-radio-input" type="radio"
+        name="import-account-${esc(bundle.key)}" value="${esc(id)}"${
+        selected ? " checked" : ""}
+        onchange="bpImportRadioPick(this)"
+        onkeydown="if(event.key==='Enter'){event.preventDefault();bpImportRadioImport(${
+          jsArg(planKey)}, ${jsArg(bundle.key)})}">
+      <span class="import-radio-main">
+        <span class="import-choice-name">${esc(name)}${suggested
+          ? ' <span class="import-pill good">Recommended</span>' : ""}</span>
+        <span class="import-choice-meta">${esc(meta)}</span>
+      </span>
+    </label>
+    ${creating ? "" : bpImportChoiceHoldingsHtml(match, bundle)}
+  </div>`;
+}
+
+function bpImportAccountRadioListHtml(bundle, planKey) {
+  const matches = bpImportAccountCandidates(bundle);
+  const selectedId = bpImportPendingTargetId(bundle);
+  const suggested = bpImportSuggestedId(bundle);
+  const ordered = [...matches];
+  if (suggested && suggested !== "__create__") {
+    const at = ordered.findIndex((match) => match.id === suggested);
+    if (at > 0) ordered.unshift(ordered.splice(at, 1)[0]);
+  }
+  const rowCount = (bundle.rows || []).length;
+  const createOffered = !!bundle.createOffered && rowCount > 0;
+  const accountRows = ordered.map((match) => bpImportAccountRadioRowHtml({
+    bundle, planKey, match, selected: match.id === selectedId,
+    suggested: match.id === suggested,
+  }));
+  const createRow = createOffered ? bpImportAccountRadioRowHtml({
+    bundle, planKey, match: null, selected: selectedId === "__create__",
+    suggested: suggested === "__create__", creating: true, rowCount,
+  }) : "";
+  const rows = suggested === "__create__"
+    ? [createRow, ...accountRows] : [...accountRows, createRow];
+  return `<div class="import-account-radios" role="radiogroup"
+    aria-label="Which account holds this file?" data-choice-key="${esc(bundle.key)}">
+    ${rows.filter(Boolean).join("")}</div>`;
+}
+
+// One option row for the settled Change menu. The pending chooser is a radio
+// list above; both print the same recommendation mark.
+function bpImportAccountOptionHtml({ match = null, bundle = null, choiceKey, chosen,
+  suggested, creating = false, proposal = "", rowCount = 0 }) {
+  const name = bpImportAccountOptionName(match, creating, proposal);
+  const meta = creating
+    ? [proposal, `${rowCount} holding${rowCount === 1 ? "" : "s"}`]
       .filter(Boolean).join(" · ")
     : bpImportChoiceEvidence(match);
-  const warning = creating ? "" : bpImportDematWarning(match, bundle);
   const id = creating ? "__create__" : match.id;
   return `<div class="import-account-option${chosen ? " on" : ""}${
     creating ? " is-create" : ""}">
@@ -9479,8 +9565,6 @@ function bpImportAccountOptionHtml({ match = null, bundle = null, choiceKey, cho
       </span>
       <span class="import-choice-hits">${chosen ? "Selected" : ""}</span>
     </button>
-    ${warning ? `<div class="import-choice-warning"><b>Check the demat.</b> ${
-      esc(warning)}</div>` : ""}
     <div class="import-choice-footer">
       <button type="button" class="btn ${suggested ? "primary" : "ghost"} import-choice-use"
         aria-pressed="${chosen ? "true" : "false"}"${chosen
@@ -9508,10 +9592,9 @@ function bpImportSingleAccountMenu(bundle, choiceKey, current,
     ? !target?.targetId && (target?.rows || []).length > 0
     : !!bundle.createOffered && (bundle.rows || []).length > 0;
   const proposal = forCas && target ? bpImportCasProposal(target) : "";
-  const sourceLine = forCas ? "" : bpImportCreateSourceLine(bundle);
   const create = canCreate ? bpImportAccountOptionHtml({
     match: null, bundle, choiceKey, chosen: current === "__create__",
-    suggested: suggested === "__create__", creating: true, proposal, sourceLine,
+    suggested: suggested === "__create__", creating: true, proposal,
     rowCount: forCas ? (target?.rows || []).length : (bundle.rows || []).length,
   }) : "";
   // The create card is a fallback, not a peer of the accounts the file already
@@ -9552,7 +9635,7 @@ function bpImportAccountControlHtml(bundle, target) {
   // while the choice was open; once settled it is noise. The full option cards,
   // including their holdings, stay inside the Change menu, where a choice is
   // pending. The row meta already carries the count, so a bare overlap count is
-  // dropped here; a demat warning still belongs on the settled line.
+  // dropped here; any other evidence stays.
   const evidence = String(target.evidence || "").split(" · ")
     .filter((part) => !/^\d+\s+of\s+\d+\s+ISINs?\s+match$/i.test(part.trim()))
     .join(" · ");
@@ -9614,9 +9697,11 @@ function bpImportPlanStatus(plan) {
   if (plan.ready) return { key: "ready", label: "Ready", tone: "good", note: "" };
   if (plan.needsChoice) {
     const count = Number((bundle.match?.matches || []).length);
+    const radio = bpImportAccountRadioChoice(bundle);
     return { key: "account", label: "Needs an account", tone: "warn",
-      note: "Choose an account for this file.", noteTone: "prompt",
-      noteDetail: count > 1 ? `${count} accounts match this file.` : "" };
+      note: radio ? "Which account holds this file?" : "Choose an account for this file.",
+      noteTone: "prompt",
+      noteDetail: radio ? "" : count > 1 ? `${count} accounts match this file.` : "" };
   }
   if (!bundle.targetId) {
     return { key: "account", label: "Needs an account", tone: "warn",
@@ -9682,7 +9767,10 @@ function bpImportPlanAccountDetails(plan, status) {
   // says what to do; an empty disclosure would only repeat it.
   if (bundle.payout && !bundle.match?.matches?.length) return "";
   const body = bundle.family === "cas"
-    ? bpImportCasAccountsHtml(bundle) : bpImportMatchHtml(bundle);
+    ? bpImportCasAccountsHtml(bundle)
+    : bpImportAccountRadioChoice(bundle)
+      ? bpImportAccountRadioListHtml(bundle, plan.key)
+      : bpImportMatchHtml(bundle);
   if (!body) return "";
   if (bundle.family !== "cas" && bundle.create && !bundle.createChoice
     && !bundle.needsChoice) return "";
@@ -9732,6 +9820,15 @@ function bpImportPlanActions(plan, status, entry, first = true, press = false) {
   } else if (bundle.movementBlocked) {
     buttons.push(`<button class="btn" onclick="bpAssetNew('demat', { number: ${
       jsArg(bundle.movementMissing?.[0] || "")} })">Add the account</button>`);
+  } else if (status.key === "account" && bpImportAccountRadioChoice(bundle)) {
+    // The radio list is the choice; this press is the only write. Its label
+    // names the selected account and updates in place when the radio moves.
+    const target = bpImportPendingTargetId(bundle);
+    if (target) {
+      buttons.push(`<button class="btn primary import-radio-press"
+        onclick="bpImportRadioImport(${jsArg(plan.key)}, ${jsArg(bundle.key)})">${
+        esc(bpImportRadioPressText(bundle, target))}</button>`);
+    }
   } else if (status.key === "account"
     || (status.key === "ready" && bpImportCasNewTargets(bundle).length)) {
     const newTargets = bpImportCasNewTargets(bundle);
@@ -10164,8 +10261,11 @@ function bpImportInboxRender() {
   // from a control the person is already using.
   if (!empty && (!document.activeElement || document.activeElement === document.body)
     && !host.querySelector(".import-row-pw input")) {
-    host.querySelector(".import-row-more.import-row-account[open] .import-account-choice")
-      ?.focus?.({ preventScroll: true });
+    const firstChoice = host.querySelector(
+      ".import-row-account-picker .import-radio-input:checked, "
+      + ".import-row-account-picker .import-radio-input, "
+      + ".import-row-more.import-row-account[open] .import-account-choice");
+    firstChoice?.focus?.({ preventScroll: true });
   }
   host.closest(".import-queue-card")?.toggleAttribute("hidden", empty);
   bpImportSyncShell();
@@ -10693,6 +10793,48 @@ window.bpImportChoose = async (key, accountId) => {
   }
   await bpImportInboxPrepare();
   bpImportInboxSettleStatus();
+};
+
+// A radio row changes the pending choice only. Nothing is written until the
+// named press below the list runs.
+window.bpImportRadioPick = (input) => {
+  const state = bpImportInboxState();
+  const group = input.closest(".import-account-radios");
+  const choiceKey = group?.dataset.choiceKey || "";
+  if (!choiceKey) return;
+  state.pendingTargets[choiceKey] = input.value;
+  for (const row of group.querySelectorAll(".import-account-radio-row")) {
+    row.classList.toggle("on", row.contains(input));
+  }
+  const row = input.closest(".import-account-radio-row");
+  const press = input.closest(".import-row")?.querySelector(".import-radio-press");
+  if (press && row?.dataset.pressLabel) press.textContent = row.dataset.pressLabel;
+};
+
+// The one write for a pending file: record the radio choice, settle the plan
+// and apply it. A create choice reuses the create-and-import path so the same
+// answer cannot be asked twice.
+window.bpImportRadioImport = async (planKey, bundleKey) => {
+  const state = bpImportInboxState();
+  if (state.applying || state.batchBusy) return;
+  const bundle = (state.bundles || []).find((item) => item.key === bundleKey);
+  if (!bundle) return;
+  const target = bpImportPendingTargetId(bundle);
+  if (!target) return;
+  if (target === "__create__") {
+    await window.bpImportCreateAndImport(planKey, bundleKey, bundleKey);
+    return;
+  }
+  state.choices[bundleKey] = target;
+  delete state.acceptAsk[bundleKey];
+  for (const plan of state.plans || []) {
+    if ((plan.bundles || []).includes(bundle)) delete state.acceptAsk[plan.key];
+  }
+  await bpImportInboxPrepare();
+  // The choice can move the plan key, so apply the plan that now owns it.
+  const after = (state.plans || []).find((item) => item.key === planKey)
+    || (state.plans || []).find((item) => (item.bundles || []).includes(bundle));
+  if (after) await window.bpImportApplyPlan(after.key);
 };
 
 // The row's Create is the consent for this file. Creating the account and
@@ -14885,12 +15027,14 @@ async function renderRealAssets(host) {
       </div>`}
       </details>` : "";
     const actions = `<div class="asset-actions">
-      ${selecting ? "" : `<div class="asset-actions-main">
-        <button class="btn primary" id="asset-new" onclick="bpAssetNew()">New asset</button>
-        <button class="btn" onclick="go('import')">Import a statement</button>
+      <div class="asset-actions-main">
+        ${selecting ? "" : `<button class="btn primary" id="asset-new" onclick="bpAssetNew()">New asset</button>
+        <button class="btn" onclick="go('import')">Import a statement</button>`}
+        <button class="btn danger asset-delete-link${selecting ? " on" : ""}"
+          id="asset-select-toggle" aria-pressed="${selecting ? "true" : "false"}"
+          onclick="bpAssetSelectToggle()">Delete assets</button>
       </div>
-      <button class="linkish asset-delete-link" id="asset-select-toggle"
-        onclick="bpAssetSelectToggle()">Delete assets</button>`}</div>`;
+    </div>`;
     const selectHint = selecting ? `<div class="select-hint">Tick the assets to delete.
       Nothing is deleted until you press Delete.</div>` : "";
     const selectBar = selecting ? `<div class="bulk-bar" id="asset-bulk-bar"
