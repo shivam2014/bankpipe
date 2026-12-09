@@ -390,8 +390,12 @@ test("the printed-total dialog keeps its replace path", () => {
 
 test("the confirm learns the linked cost writes from the same plan", () => {
   assert.match(html, /const linkedPlan = planLinkedSales\(\{ dematPlan: preview,/);
+  assert.match(html, /casLinkedWrite\(entry\.plan\)/);
+  assert.match(html, /casRefusedCreditKey\(item, assetId\)/);
   assert.match(html, /linked: linkedWrites/);
-  assert.match(html, /clearsAccountDate, refusedCredits/);
+  assert.match(html, /linkedStayed/);
+  assert.match(html, /clearedAccounts,/);
+  assert.match(html, /refusedCredits: refusedCreditKeys\.size/);
 });
 
 test("the CAS receipt counts holding accounts, not cost records", () => {

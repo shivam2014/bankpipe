@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { applyCasEvents, applyCasEventsToPortfolio, casEventKey, casLegacyEventKey,
-  casReplacePlan, linkedCostPortfolios, planLinkedSales } from "./cas-apply.js";
+  casLinkedWrite, casReplacePlan, linkedCostPortfolios, planLinkedSales }
+  from "./cas-apply.js";
 
 const ISIN = "INE000000031";
 const sale = (over = {}) => ({ isin: ISIN, date: "2026-08-12", type: "SALE",
@@ -424,4 +425,22 @@ test("a reflected stale full sale does not empty the linked cost portfolio", () 
   assert.equal(live[0].quantity, 100);
   assert.equal(live[0].cost_paise, 100000);
   assert.equal(plan.sold.length, 0);
+});
+
+test("the linked write reports consumed units, not the printed sale", () => {
+  const rows = [lot({ quantity: 60, cost_paise: 60000 })];
+  const event = sale({ quantity: 100, openingPaise: 10000, debitPaise: 10000,
+    closingPaise: 0 });
+  const plan = applyCasEventsToPortfolio(rows, [event], { assetId: "cost-a",
+    asOf: "2026-10-31" });
+  assert.equal(plan.sold.length, 1);
+  assert.equal(plan.sold[0].disposed_quantity, 100);
+  assert.equal(plan.applied[0].matchedQuantity, 60);
+  assert.deepEqual(casLinkedWrite(plan), { units: 60, printed: 100, remainder: 40 });
+});
+
+test("the linked write reports zero consumed as a guard", () => {
+  const plan = { applied: [{ status: "applied", quantity: 100, matchedQuantity: 0 }],
+    sold: [{ disposed_quantity: 100 }] };
+  assert.deepEqual(casLinkedWrite(plan), { units: 0, printed: 100, remainder: 100 });
 });

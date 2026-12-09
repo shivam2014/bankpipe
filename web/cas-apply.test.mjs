@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { casApplyRows, casClosedRow, casHoldingLabel, casImportHoldings,
   casManualTargetEvents, casManualTargetRows, casNextAccountMeta,
+  casRefusedCreditKey,
   casUnhomedMovements,
   casReplacePlan, casSafety } from "./cas-apply.js";
 
@@ -664,4 +665,15 @@ test("a manual target takes an unnamed movement even with no row", () => {
   // Only the account the person named manually gets the override.
   assert.deepEqual(casUnhomedMovements({ events: [event], targets,
     manualTarget: "demat-2" }), [event]);
+});
+
+test("only a wording refusal counts as a refused bare credit", () => {
+  const refusal = "a credit with no purchase or transfer wording is not added";
+  assert.equal(casRefusedCreditKey({ reason: refusal, txn_key: "d1|abc" }, "d1"), "abc");
+  assert.equal(casRefusedCreditKey({ reason: refusal, txn_key: "d2|abc" }, "d2"), "abc",
+    "the same event under another demat keeps the same unscoped key");
+  assert.equal(casRefusedCreditKey({ reason: "no holding to add this purchase to",
+    txn_key: "d1|abc" }, "d1"), "");
+  assert.equal(casRefusedCreditKey({ reason: "no movement to apply", side: "credit",
+    txn_key: "d1|abc" }, "d1"), "");
 });

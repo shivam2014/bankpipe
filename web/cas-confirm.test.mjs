@@ -91,17 +91,60 @@ test("the confirm copy names the linked cost record and its units", () => {
   const copy = casConfirmCopy({
     depository: "CDSL", statementAsOf: "2026-11-05", accountAsOf: "2026-10-31",
     incoming: 1, keeping: 1, stale: true, appliedKinds: { sale: 1 },
-    linked: [{ label: "Cost portfolio A", units: 20 }],
+    linked: [{ label: "Cost portfolio A", units: 20, printed: 20, remainder: 0 }],
   });
   assert.match(copy.detail,
     /The statement's 1 sale will be recorded\. It also takes 20 units out of Cost portfolio A, the linked cost record\./);
 });
 
-test("the confirm says an undated file will clear the account date", () => {
-  const copy = casConfirmCopy({ depository: "CDSL", incoming: 1, replacing: 1,
-    clearsAccountDate: true });
+test("the confirm copy reports only the units the linked record consumes", () => {
+  const copy = casConfirmCopy({
+    depository: "CDSL", statementAsOf: "2026-11-05", accountAsOf: "2026-10-31",
+    incoming: 1, keeping: 1, stale: true, appliedKinds: { sale: 1 },
+    linked: [{ label: "Cost portfolio A", units: 60, printed: 100, remainder: 40 }],
+  });
   assert.match(copy.detail,
-    /The file prints no date, so the account's holdings date will be cleared\./);
+    /It also takes 60 units out of Cost portfolio A, the linked cost record; the other 40 units stay\./);
+});
+
+test("the confirm copy uses one plural clause for two linked records", () => {
+  const copy = casConfirmCopy({
+    depository: "CDSL", statementAsOf: "2026-11-05", accountAsOf: "2026-10-31",
+    incoming: 1, keeping: 1, stale: true, appliedKinds: { sale: 1 },
+    linked: [
+      { label: "Cost portfolio A", units: 20, printed: 20, remainder: 0 },
+      { label: "Cost portfolio B", units: 10, printed: 10, remainder: 0 },
+    ],
+  });
+  assert.match(copy.detail,
+    /It also takes 20 units out of Cost portfolio A and 10 units out of Cost portfolio B, the linked cost records\./);
+});
+
+test("the confirm copy says a linked record with no consumed units did not change", () => {
+  const copy = casConfirmCopy({
+    depository: "CDSL", statementAsOf: "2026-11-05", accountAsOf: "2026-10-31",
+    incoming: 1, keeping: 1, stale: true, appliedKinds: { sale: 1 },
+    linkedStayed: [{ label: "Cost portfolio A", units: 100 }],
+  });
+  assert.match(copy.detail,
+    /The linked cost record Cost portfolio A did not change; the 100 units stay\./);
+});
+
+test("the confirm says an undated file will clear the provisional account date", () => {
+  const copy = casConfirmCopy({ depository: "CDSL", incoming: 1, replacing: 1,
+    clearedAccounts: ["Demat · Test DP · …4321"] });
+  assert.match(copy.detail,
+    /The file prints no date, so the holdings date on Demat · Test DP · …4321 will be cleared\./);
+});
+
+test("the stale branch still discloses a provisional date clearing", () => {
+  const copy = casConfirmCopy({
+    depository: "CDSL", statementAsOf: "", accountAsOf: "2026-11-05",
+    incoming: 1, keeping: 1, stale: true,
+    clearedAccounts: ["Provisional account"],
+  });
+  assert.match(copy.detail,
+    /The file prints no date, so the holdings date on Provisional account will be cleared\./);
 });
 
 test("the confirm repeats a refused bare credit", () => {

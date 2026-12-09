@@ -12,14 +12,16 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
  *   incoming?: number, adding?: number, replacing?: number, keeping?: number,
  *   removing?: number, staying?: number, stale?: boolean,
  *   appliedKinds?: object, reflectedKinds?: object,
- *   linked?: Array<{label: string, units: number}>, conflicts?: number,
- *   clearsAccountDate?: boolean, refusedCredits?: number}} input
+ *   linked?: Array<{label: string, units: number, printed?: number,
+ *     remainder?: number}>, linkedStayed?: Array<{label: string, units: number}>,
+ *   conflicts?: number, clearedAccounts?: Array<string>,
+ *   refusedCredits?: number}} input
  * @returns {{title: string, detail: string, action: string}}
  */
 export function casConfirmCopy({ depository = "", statementAsOf = "", accountAsOf = "",
   incoming = 0, adding = 0, replacing = 0, keeping = 0, removing = 0, staying = 0,
   stale = false, appliedKinds = {}, reflectedKinds = {}, linked = [],
-  conflicts = 0, clearsAccountDate = false, refusedCredits = 0 } = {}) {
+  linkedStayed = [], conflicts = 0, clearedAccounts = [], refusedCredits = 0 } = {}) {
   const source = depository ? `${depository} ` : "";
   const KIND_WORDS = {
     purchase: ["purchase", "purchases"],
@@ -44,15 +46,26 @@ export function casConfirmCopy({ depository = "", statementAsOf = "", accountAsO
   const reflectedText = kindList(reflectedKinds);
   const appliedCount = kindTotal(appliedKinds);
   const reflectedCount = kindTotal(reflectedKinds);
-  const linkedText = linked.length
-    ? `It also takes ${linked.map((item) =>
-      `${item.units} unit${item.units === 1 ? "" : "s"} out of ${item.label}, `
-      + "the linked cost record").join(" and ")}.`
+  const linkedBody = linked.map((item) =>
+    `${item.units} unit${item.units === 1 ? "" : "s"} out of ${item.label}`).join(" and ");
+  const restParts = linked.filter((item) => Number(item.remainder) > 0)
+    .map((item) => `${item.remainder} unit${item.remainder === 1 ? "" : "s"}`);
+  const linkedText = linkedBody
+    ? `It also takes ${linkedBody}, the linked cost record${
+      linked.length === 1 ? "" : "s"}${restParts.length
+      ? `; the other ${restParts.join(" and ")} stay` : ""}.`
     : "";
+  const stayedText = linkedStayed.map((item) =>
+    `The linked cost record ${item.label} did not change; the ${item.units} units stay.`)
+    .join(" ");
   const refusedText = refusedCredits
     ? `The statement's ${refusedCredits} credit${refusedCredits === 1 ? "" : "s"} `
       + `ha${refusedCredits === 1 ? "s" : "ve"} no purchase or transfer wording and `
       + "will not be added."
+    : "";
+  const clearedText = clearedAccounts.length
+    ? ` The file prints no date, so the holdings date on ${
+      clearedAccounts.join(" and ")} will be cleared.`
     : "";
   const movementText = [
     appliedText ? `The statement's ${appliedText} will be recorded.` : "",
@@ -60,6 +73,7 @@ export function casConfirmCopy({ depository = "", statementAsOf = "", accountAsO
       reflectedCount === 1 ? "is" : "are"} already reflected in the row on file, so the `
       + "units do not change." : "",
     linkedText,
+    stayedText,
     refusedText,
     conflicts ? "The report on file disagrees about the units." : "",
   ].filter(Boolean).join(" ");
@@ -70,16 +84,13 @@ export function casConfirmCopy({ depository = "", statementAsOf = "", accountAsO
     ? `Import the ${source}statement and ${onlyDisposals ? "record" : "apply"} ${appliedText}?`
     : base;
   if (!stale) {
-    const clearsText = clearsAccountDate
-      ? " The file prints no date, so the account's holdings date will be cleared."
-      : "";
     return {
       title: `Replace ${plural(replacing, "existing holding")} with ${incoming} `
         + `from the ${source}statement?`,
       detail: `${removing
         ? `${plural(removing, "holding")} not named in this statement will be removed.`
         : "No holding will be removed."}${staying
-        ? ` ${plural(staying, "other")} stay unchanged.` : ""}${movementSuffix}${clearsText}`,
+        ? ` ${plural(staying, "other")} stay unchanged.` : ""}${movementSuffix}${clearedText}`,
       action: "Replace and import",
     };
   }
@@ -98,7 +109,7 @@ export function casConfirmCopy({ depository = "", statementAsOf = "", accountAsO
   if (replacing && keeping) {
     return {
       title: title(`Import the ${source}statement?`),
-      detail: `${valued} ${keepText}${replaceText}${adding ? ` ${addText}` : ""}${movementSuffix}`,
+      detail: `${valued} ${keepText}${replaceText}${adding ? ` ${addText}` : ""}${movementSuffix}${clearedText}`,
       action: "Import",
     };
   }
@@ -106,14 +117,14 @@ export function casConfirmCopy({ depository = "", statementAsOf = "", accountAsO
     return {
       title: title(`Add ${adding} new holding${adding === 1 ? "" : "s"} from the `
         + `${source}statement and keep ${keeping} on file?`),
-      detail: `${valued} ${keepText} ${addText}${movementSuffix}`,
+      detail: `${valued} ${keepText} ${addText}${movementSuffix}${clearedText}`,
       action: "Add and import",
     };
   }
   if (keeping) {
     return {
       title: title(`Keep the account as it is and import the ${source}statement?`),
-      detail: `${valued} ${keepText} No new holding will be added.${movementSuffix}`,
+      detail: `${valued} ${keepText} No new holding will be added.${movementSuffix}${clearedText}`,
       action: appliedCount ? "Apply and import" : "Keep and import",
     };
   }
@@ -122,14 +133,14 @@ export function casConfirmCopy({ depository = "", statementAsOf = "", accountAsO
       title: title(`Add ${adding} new holding${adding === 1 ? "" : "s"} from the `
         + `${source}statement without replacing the account?`),
       detail: `${valued} The rows on file are not replaced by this file's units, value `
-        + `or date. ${addText}${movementSuffix}`,
+        + `or date. ${addText}${movementSuffix}${clearedText}`,
       action: "Add and import",
     };
   }
   return {
     title: title(`Import the ${source}statement without replacing the account?`),
     detail: `${valued} No holding will be added or replaced; the rows on file are not `
-      + `replaced by this file's units, value or date.${movementSuffix}`,
+      + `replaced by this file's units, value or date.${movementSuffix}${clearedText}`,
     action: "Import",
   };
 }

@@ -1515,6 +1515,35 @@ export function applyCasEventsToPortfolio(rows, events, { asOf = "", assetId = "
 }
 
 /**
+ * The units a linked cost portfolio actually consumes. A sale can print more
+ * units than the dated lots can match; the difference stays in the record.
+ * @param {object} plan a planLinkedSales portfolio plan
+ * @returns {{units: number, printed: number, remainder: number}}
+ */
+export function casLinkedWrite(plan = {}) {
+  const applied = (plan.applied || []).filter((item) => item.status === "applied");
+  const units = applied.reduce((sum, item) =>
+    sum + (Number(item.matchedQuantity) || 0), 0);
+  const printed = applied.reduce((sum, item) =>
+    sum + (Number(item.quantity) || 0), 0);
+  return { units, printed, remainder: Math.max(0, printed - units) };
+}
+
+/**
+ * The de-duplicated key for a credit refused only because it has no purchase or
+ * transfer wording. Other skips return an empty key and keep their own reason.
+ * @param {object} item a plan.skipped entry
+ * @param {string} [assetId] the plan's account id, stripped from the txn key
+ * @returns {string}
+ */
+export function casRefusedCreditKey(item = {}, assetId = "") {
+  if (item.reason !== "a credit with no purchase or transfer wording is not added") return "";
+  const key = String(item.txn_key || "");
+  return assetId && key.startsWith(`${assetId}|`)
+    ? key.slice(assetId.length + 1) : key;
+}
+
+/**
  * The one plan the CAS preview and writer use for linked cost portfolios. The
  * demat's sold rows are reconciled to the FIFO cost of the lots actually
  * consumed, and the live demat row's cost is reduced by the same amount.

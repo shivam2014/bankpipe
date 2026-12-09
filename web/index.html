@@ -1848,8 +1848,10 @@ import { reconShape, reconShapeText } from "./recon-diagnostics.js";
 import { casRoute, cleanFundLabel, fundHouseFromLabel, fullAmcName, shortAmcName } from "./cas.js";
 import { casAccountAsOf, casClosedRow, casCostedImportHoldings, casDematRows,
   casGroupByAsset,
-  casHoldingLabel, casImportHoldings, casImportUnits, casManualTargetEvents,
-  casManualTargetRows, casMovementAccountBos, casNextAccountMeta, casRowStampDate,
+  casHoldingLabel, casImportHoldings, casImportUnits, casLinkedWrite,
+  casManualTargetEvents,
+  casManualTargetRows, casMovementAccountBos, casNextAccountMeta, casRefusedCreditKey,
+  casRowStampDate,
   casUnhomedMovements,
   casPreviewAccounts, casReplacePlan, casSafety,
   casWritableHoldings,
@@ -13984,9 +13986,10 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
     const appliedKinds = {};
     const reflectedKinds = {};
     const linkedWrites = [];
+    const linkedStayed = [];
+    const clearedAccounts = [];
+    const refusedCreditKeys = new Set();
     let conflictCount = 0;
-    let refusedCredits = 0;
-    let clearsAccountDate = false;
     const wouldDrop = [];
     for (const [assetId, holdings] of byAsset) {
       const existing = await store.listHoldings(assetId);
@@ -14031,24 +14034,36 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
         bucket[kind] = (bucket[kind] || 0) + 1;
       }
       conflictCount += (preview.conflicts || []).length;
-      refusedCredits += (preview.skipped || [])
-        .filter((item) => item.side === "credit").length;
+      for (const item of preview.skipped || []) {
+        const key = casRefusedCreditKey(item, assetId);
+        if (key) refusedCreditKeys.add(key);
+      }
       if (!String(cas.asOf || "").trim() && provisionalMeta(accountMeta)
         && preview.snapshotOwned) {
-        clearsAccountDate = true;
+        const label = asset?.label || "the provisional account";
+        if (!clearedAccounts.includes(label)) clearedAccounts.push(label);
       }
       const linkedPortfolios = linkedCostPortfolios(assetId, accounts, rowsOf)
         .map((account) => ({ account, rows: rowsOf(account.id) }));
       const linkedPlan = planLinkedSales({ dematPlan: preview, dematAssetId: assetId,
         asOf: casRowStampDate(cas, today), portfolios: linkedPortfolios });
       for (const entry of linkedPlan.portfolios) {
-        const units = (entry.plan.sold || []).reduce((sum, row) =>
-          sum + (Number(row.disposed_quantity) || 0), 0);
-        if (!units) continue;
+        if (!entry.plan.sold.length) continue;
+        const { units, printed, remainder } = casLinkedWrite(entry.plan);
         const id = String(entry.account.id || "");
+        const label = entry.account.label || id;
+        if (!units) {
+          linkedStayed.push({ label, units: printed });
+          continue;
+        }
         const prior = linkedWrites.find((item) => item.id === id);
-        if (prior) prior.units += units;
-        else linkedWrites.push({ id, label: entry.account.label || id, units });
+        if (prior) {
+          prior.units += units;
+          prior.printed += printed;
+          prior.remainder += remainder;
+        } else {
+          linkedWrites.push({ id, label, units, printed, remainder });
+        }
       }
     }
     const replaceGate = replacing && !confirmed && !movementsOnly;
@@ -14109,7 +14124,8 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
         accountAsOf: staleAsOf, incoming, adding, replacing: ownedReplacing,
         keeping, removing, staying, stale,
         appliedKinds, reflectedKinds, linked: linkedWrites,
-        conflicts: conflictCount, clearsAccountDate, refusedCredits });
+        linkedStayed, conflicts: conflictCount, clearedAccounts,
+        refusedCredits: refusedCreditKeys.size });
       ask.scrollIntoView({ block: "nearest", behavior: "smooth" });
       return;
     }
