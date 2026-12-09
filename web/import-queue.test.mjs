@@ -70,6 +70,12 @@ test("the bar counts ready files and names what still waits", () => {
   assert.equal(importButtonLabel(0), "Import 0 ready files");
   assert.equal(importButtonLabel(1), "Import 1 ready file");
   assert.equal(importButtonLabel(3), "Import 3 ready files");
+  assert.equal(importButtonLabel({ files: 2, saves: 0 }), "Import 2 ready files");
+  assert.equal(importButtonLabel({ files: 0, saves: 2 }), "Save 2 payouts");
+  assert.equal(importButtonLabel({ files: 1, saves: 1 }),
+    "Import 1 ready file and save 1 payout");
+  assert.equal(importButtonLabel({ files: 2, saves: 3 }),
+    "Import 2 ready files and save 3 payouts");
   assert.equal(waitingText({ password: 1, account: 2 }),
     "1 needs a password and 2 need an account.");
   assert.equal(waitingText({ review: 1 }), "1 needs a review.");

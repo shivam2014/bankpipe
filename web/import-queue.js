@@ -140,9 +140,20 @@ export function createProposal({ family = "", source = "", key = "",
   return `Create ${name} demat${suffix ? ` ${suffix}` : ""}`;
 }
 
-// One bar, one sentence: how many files can run now. A waiting file never
-// changes the number the button acts on.
+// One bar, one sentence: how many files can run now and how many payout
+// schedules are saved beside them. A waiting file never changes the number the
+// button acts on. A save is named as a save, never counted as an import.
 export function importButtonLabel(ready) {
+  if (ready && typeof ready === "object") {
+    const files = Number(ready.files || 0);
+    const saves = Number(ready.saves || 0);
+    const imports = files
+      ? `Import ${files} ready file${files === 1 ? "" : "s"}` : "";
+    const payouts = saves
+      ? `Save ${saves} payout${saves === 1 ? "" : "s"}` : "";
+    if (imports && payouts) return `${imports} and ${payouts.toLowerCase()}`;
+    return imports || payouts || "Import 0 ready files";
+  }
   const n = Number(ready || 0);
   return `Import ${n} ready file${n === 1 ? "" : "s"}`;
 }

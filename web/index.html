@@ -856,12 +856,6 @@ a.mini-btn{text-decoration:none;display:inline-flex;align-items:center;gap:4px}
 .import-batchbar-copy .muted{display:block;font-size:12px;margin-top:1px}
 .import-batchbar .btn{min-height:48px}
 .import-row + .import-batchbar{margin-top:0}
-@media (max-width:900px){
-  /* The one action stays reachable while a long queue scrolls. It sits above
-     the tab bar, and the tab bar already carries the safe-area inset. */
-  .import-batchbar{position:sticky;bottom:calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 8px);
-    z-index:2}
-}
 .import-shell.has-files .import-drop{padding:14px 16px}
 @media (max-width:640px){
   .import-batchbar .btn{width:100%}
@@ -958,18 +952,28 @@ a.mini-btn{text-decoration:none;display:inline-flex;align-items:center;gap:4px}
 .import-choice-name{font-size:13.5px;font-weight:620;overflow-wrap:anywhere}
 .import-choice-meta{font-size:11px;color:var(--muted);margin-top:1px}
 .import-choice-name,.import-choice-meta{display:block}
-.import-choice-meta .import-pill{padding:0;border:0;font-size:11px;line-height:inherit;
- color:var(--green);text-transform:uppercase;letter-spacing:.04em}
 .import-choice-hits{font-size:12px;font-weight:640;white-space:nowrap;min-width:54px;
  text-align:right}
-.import-account-option{display:grid;min-width:0}
-.import-choice-holdings{margin:0 9px}
+.import-account-option{display:grid;min-width:0;border:1px solid var(--line);border-radius:10px;
+ background:var(--card);overflow:hidden}
+.import-account-option:hover{border-color:var(--muted)}
+.import-account-option.on{border-color:var(--muted)}
+.import-account-option.is-create{border-style:dashed;background:var(--bg)}
+.import-account-option .import-account-choice{border:0;border-radius:0;background:transparent}
+.import-account-option .import-account-choice:hover{border-color:transparent}
+.import-account-or{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);
+ margin:2px 0}
+.import-account-or::before,.import-account-or::after{content:"";height:1px;background:var(--hair);
+ flex:1}
+.import-choice-warning{padding:0 11px 9px;font-size:12px;line-height:1.45;color:var(--amber)}
+.import-choice-warning b{font-weight:680}
+.import-choice-holdings{margin:0;border-top:1px solid var(--hair);padding:0 11px}
 .import-choice-holdings summary{display:flex;justify-content:space-between;gap:10px;
  align-items:center;min-height:44px;cursor:pointer;font-size:12px;color:var(--muted);
  list-style:none}
 .import-choice-holdings summary::-webkit-details-marker{display:none}
 .import-choice-holdings summary:hover{color:var(--ink)}
-.import-choice-holdings-body{padding:0 2px 9px}
+.import-choice-holdings-body{padding:0 0 9px}
 .import-choice-holdings-list{list-style:none;margin:0;padding:0;display:grid;gap:4px;
  font-size:12px}
 .import-choice-holdings-list li{display:grid;grid-template-columns:minmax(0,1fr) auto;
@@ -8440,8 +8444,7 @@ function bpImportMatchHtml(bundle) {
   // other choice would save nothing.
   const matches = bpImportAccountCandidates(bundle);
   const chosen = bundle.createChoice ? "__create__" : (bundle.targetId || "");
-  const proposal = createProposal({ family: bundle.family, key: bundle.accountKey,
-    source: bundle.broker });
+  const sourceLine = bpImportCreateSourceLine(bundle);
   const rowCount = (bundle.rows || []).length;
   const createOffered = !!bundle.createOffered && rowCount > 0;
   // The matcher already decides when a match is strong enough to attach. That
@@ -8460,12 +8463,14 @@ function bpImportMatchHtml(bundle) {
   // Creating says what it would make and how much it would hold. A near match
   // is still a choice, so it stays on the card below the suggested one.
   const createRow = createOffered ? bpImportAccountOptionHtml({
-    choiceKey: bundle.key, chosen: chosen === "__create__",
-    suggested: suggested === "__create__", creating: true, proposal, rowCount,
+    match: null, bundle, choiceKey: bundle.key, chosen: chosen === "__create__",
+    suggested: suggested === "__create__", creating: true, sourceLine, rowCount,
   }) : "";
   const createFirst = suggested === "__create__";
-  const list = (createFirst ? [createRow, ...accountRows] : [...accountRows, createRow])
-    .filter(Boolean).join("");
+  const createDivider = createRow && accountRows.length
+    ? '<div class="import-account-or"><span>or create a new account</span></div>' : "";
+  const list = (createFirst ? [createRow, ...accountRows]
+    : [...accountRows, createDivider, createRow]).filter(Boolean).join("");
   const noMatch = !matches.length && !bundle.targetId
     ? `<div class="import-empty-state">${bundle.family === "icici"
       ? "No demat on file holds these ISINs. Importing creates a new ICICI Direct demat."
@@ -9187,8 +9192,7 @@ function bpImportPlanTarget(plan, bundle = plan.head) {
       evidence: "" };
   }
   if (bundle.createChoice) {
-    return { text: createProposal({ family: bundle.family, key: bundle.accountKey,
-      source: bundle.broker }), evidence: "New account" };
+    return { text: "New account", evidence: bpImportCreateSourceLine(bundle) };
   }
   if (!bundle.targetId) return null;
   const row = bpImportAccountRow(bundle.targetId);
@@ -9316,23 +9320,40 @@ function bpImportAccountCandidates(bundle, { forCas = false, target = null } = {
   return out;
 }
 
-// A printed demat is evidence the option can carry, never a gate. The account
-// that carries it says so through its identity kind; another account says what
-// the file printed so the person can see why it is only a candidate.
-function bpImportDematEvidence(match, bundle) {
-  if (!bundle || match?.identity) return "";
+// A printed demat is evidence the option can carry, never a gate. One account
+// may share every ISIN while carrying a different demat, so the card says what
+// the file printed and what the account would need before the write.
+function bpImportDematGap(match, bundle) {
+  if (!bundle || match?.identity) return null;
   const printed = fileIdentity({ accountKey: bundle.accountKey,
     accountKind: bundle.accountKind });
-  if (!printed || (printed.kind !== "bo" && printed.kind !== "demat")) return "";
+  if (!printed || (printed.kind !== "bo" && printed.kind !== "demat")) return null;
   const fileDemat = boId(printed.value).boId;
-  if (!fileDemat) return "";
+  if (!fileDemat) return null;
   const accountDemat = match.account?.boId || boId(match.account?.number || "").boId;
-  if (!accountDemat) return `file demat ${tail(printed.value)} not on this account`;
-  if (accountDemat !== fileDemat) return `different demat (file ${tail(printed.value)})`;
-  return "";
+  if (accountDemat === fileDemat) return null;
+  return { file: tail(printed.value), account: accountDemat ? tail(accountDemat) : "" };
 }
 
-function bpImportChoiceEvidence(match, bundle = null) {
+function bpImportDematEvidence(match, bundle) {
+  const gap = bpImportDematGap(match, bundle);
+  if (!gap) return "";
+  return gap.account
+    ? `different demat (file ${gap.file})`
+    : `file demat ${gap.file} not on this account`;
+}
+
+function bpImportDematWarning(match, bundle) {
+  const gap = bpImportDematGap(match, bundle);
+  if (!gap) return "";
+  return gap.account
+    ? `This file prints demat ${gap.file}. This account's demat is ${gap.account}. `
+      + "Correct the account's demat before importing."
+    : `This file prints demat ${gap.file}. This account has no demat on file. `
+      + "Add the demat before importing.";
+}
+
+function bpImportChoiceEvidence(match) {
   if (match.identityKind) return `${match.identityKind} match`;
   const parts = [];
   if (match.brokerAccount && !match.hits) parts.push("Filed under this broker");
@@ -9342,9 +9363,18 @@ function bpImportChoiceEvidence(match, bundle = null) {
     parts.push(`${match.hits} of ${match.of} ISIN${match.of === 1 ? "" : "s"} match`);
   } else if (match.of) parts.push("No ISINs or bond names match");
   else parts.push("No holdings to compare");
-  const demat = bpImportDematEvidence(match, bundle);
-  if (demat) parts.push(demat);
   return parts.join(" · ");
+}
+
+// A create option never invents a depository participant. It names the demat
+// the file actually printed, or says only that the account comes from the file.
+function bpImportCreateSourceLine(bundle) {
+  const printed = fileIdentity({ accountKey: bundle?.accountKey,
+    accountKind: bundle?.accountKind });
+  if (printed && (printed.kind === "bo" || printed.kind === "demat")) {
+    return `Demat ${tail(printed.value)} from this file`;
+  }
+  return "From this file";
 }
 
 function bpImportSuggestedId(bundle, { forCas = false, target = null } = {}) {
@@ -9397,28 +9427,33 @@ function bpImportChoiceHoldingsHtml(match, bundle = null) {
 
 // One option row for every chooser. The first decision and the Change menu
 // print the same marks, so the recommendation cannot vanish or turn into a
-// second word for the same thing.
+// second word for the same thing. The option is the card: the choice, its
+// warning and its holdings all live inside one border.
 function bpImportAccountOptionHtml({ match = null, bundle = null, choiceKey, chosen,
-  suggested, creating = false, proposal = "", rowCount = 0 }) {
-  const name = creating ? "Create a new account"
+  suggested, creating = false, proposal = "", sourceLine = "", rowCount = 0 }) {
+  const name = creating ? (proposal ? "Create a new account" : "New account")
     : match.brokerAccount ? bpImportAttachLabel(match) : match.label;
   const meta = creating
-    ? [proposal, `${rowCount} holding${rowCount === 1 ? "" : "s"}`]
+    ? [proposal, `${rowCount} holding${rowCount === 1 ? "" : "s"}`, sourceLine]
       .filter(Boolean).join(" · ")
-    : bpImportChoiceEvidence(match, bundle);
+    : bpImportChoiceEvidence(match);
+  const warning = creating ? "" : bpImportDematWarning(match, bundle);
   const id = creating ? "__create__" : match.id;
-  return `<div class="import-account-option">
+  return `<div class="import-account-option${chosen ? " on" : ""}${
+    creating ? " is-create" : ""}">
     <button type="button" class="import-account-choice${chosen ? " on" : ""}"
       aria-pressed="${chosen ? "true" : "false"}"
       onclick="bpImportChoose(${jsArg(choiceKey)}, ${jsArg(id)})">
       <span class="import-choice-main">
         <span class="import-choice-name">${chosen
-          ? '<span class="import-choice-check" aria-hidden="true">✓</span>' : ""}${esc(name)}</span>
-        <span class="import-choice-meta">${suggested
-          ? '<span class="import-pill good">Recommended</span> · ' : ""}${esc(meta)}</span>
+          ? '<span class="import-choice-check" aria-hidden="true">✓</span>' : ""}${esc(name)}${suggested
+          ? ' <span class="import-pill good">Recommended</span>' : ""}</span>
+        <span class="import-choice-meta">${esc(meta)}</span>
       </span>
       <span class="import-choice-hits">${chosen ? "Selected" : ""}</span>
     </button>
+    ${warning ? `<div class="import-choice-warning"><b>Check the demat.</b> ${
+      esc(warning)}</div>` : ""}
     ${creating ? "" : bpImportChoiceHoldingsHtml(match, bundle)}
   </div>`;
 }
@@ -9437,14 +9472,17 @@ function bpImportSingleAccountMenu(bundle, choiceKey, current,
   const canCreate = forCas
     ? !target?.targetId && (target?.rows || []).length > 0
     : !!bundle.createOffered && (bundle.rows || []).length > 0;
-  const proposal = forCas && target ? bpImportCasProposal(target)
-    : createProposal({ family: bundle.family, key: bundle.accountKey,
-      source: bundle.broker });
+  const proposal = forCas && target ? bpImportCasProposal(target) : "";
+  const sourceLine = forCas ? "" : bpImportCreateSourceLine(bundle);
   const create = canCreate ? bpImportAccountOptionHtml({
-    choiceKey, chosen: current === "__create__",
-    suggested: suggested === "__create__", creating: true, proposal,
+    match: null, bundle, choiceKey, chosen: current === "__create__",
+    suggested: suggested === "__create__", creating: true, proposal, sourceLine,
     rowCount: forCas ? (target?.rows || []).length : (bundle.rows || []).length,
   }) : "";
+  // The create card is a fallback, not a peer of the accounts the file already
+  // fits. A separator keeps it out of the list of candidates.
+  const divider = accounts && create
+    ? '<div class="import-account-or"><span>or create a new account</span></div>' : "";
   // The BO ID is the account's identity. A second account under it is the
   // duplicate the writers refuse, so the menu says why Create is absent
   // instead of leaving a dead end.
@@ -9452,7 +9490,7 @@ function bpImportSingleAccountMenu(bundle, choiceKey, current,
     ? `<div class="import-empty-state">A new account is not offered: this statement's
       BO ID already names this account, so a second one would duplicate it.</div>`
     : "";
-  return `<div class="import-account-list">${accounts}${create}</div>${guard}`;
+  return `<div class="import-account-list">${accounts}${divider}${create}</div>${guard}`;
 }
 
 function bpImportAccountMenuHtml(bundle) {
@@ -10000,13 +10038,16 @@ function bpImportQueueReceipts() {
 
 function bpImportQueueCounts() {
   const state = bpImportInboxState();
-  const counts = { ready: 0, waiting: 0, password: 0, account: 0,
-    review: 0, unread: 0 };
+  const counts = { ready: 0, readyFiles: 0, readySaves: 0, waiting: 0,
+    password: 0, account: 0, review: 0, unread: 0 };
   for (const plan of state.plans || []) {
     const status = bpImportPlanStatus(plan);
     const n = (plan.files || []).length;
-    if (status.key === "ready") counts.ready += n;
-    else if (status.key === "account" || status.key === "gate") {
+    if (status.key === "ready") {
+      counts.ready += n;
+      if (plan.payout) counts.readySaves += n;
+      else counts.readyFiles += n;
+    } else if (status.key === "account" || status.key === "gate") {
       counts.account += n; counts.waiting += n;
     } else if (status.key === "review") {
       counts.review += n; counts.waiting += n;
@@ -10018,8 +10059,9 @@ function bpImportQueueCounts() {
     else if (entry.status === "error") { counts.unread += 1; counts.waiting += 1; }
   }
   for (const entry of window.bpBatch?.entries || []) {
-    if (entry.status === "ready" && !entry.duplicateOf) counts.ready += 1;
-    else if (entry.status === "locked") { counts.password += 1; counts.waiting += 1; }
+    if (entry.status === "ready" && !entry.duplicateOf) {
+      counts.ready += 1; counts.readyFiles += 1;
+    } else if (entry.status === "locked") { counts.password += 1; counts.waiting += 1; }
     else if (entry.status === "needs-account") {
       counts.account += 1; counts.waiting += 1;
     } else if (entry.status === "error") {
@@ -10046,7 +10088,8 @@ function bpImportBatchBarHtml() {
       <span class="muted">${esc(waiting || "Ready when you are.")}</span></div>
     <button class="btn primary"${counts.ready && !busy ? "" : " disabled"}
       onclick="bpImportQueueImport()">${
-      busy ? "Importing…" : importButtonLabel(counts.ready)}</button>
+      busy ? "Importing…" : importButtonLabel({ files: counts.readyFiles,
+        saves: counts.readySaves })}</button>
   </div>`;
 }
 

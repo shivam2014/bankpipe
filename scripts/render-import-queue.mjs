@@ -78,6 +78,25 @@ const bondAccount = {
   holder: "TEST HOLDER", meta: JSON.stringify({}), rows: [],
 };
 
+// A payout schedule lands on rows the account already holds. It is a save, not
+// an import, so the batch bar has to name it as one.
+const payoutAccount = {
+  id: "demat-bonds-7001", label: "Demat · Bonds · …7001", bank: "",
+  category: "demat", subtype: "equity", type: "equity", number: "",
+  holder: "TEST HOLDER", meta: JSON.stringify({ depository: "CDSL", dp: "Test DP" }),
+  rows: [{ security_id: isin(900), label: "TEST BOND 8.5% 2030", category: "bond",
+    quantity: 10, cost_paise: null, value_paise: null, purchase_date: "",
+    as_of: AS_OF, value_source: "cas", source: "cas" }],
+};
+const payoutEntry = () => ({
+  id: "inbox-render-payout", name: "upcoming-payouts.csv", size: 1024,
+  status: "ready", kind: "digifinn-payouts", broker: "digifinn", asOf: AS_OF,
+  accountKey: "", accountKind: "", rows: [], firstBuyByIsin: {},
+  termsByIsin: [], termsByLabel: [], error: "", file: null,
+  parsed: { groups: [{ isin: isin(900), frequency: "annual",
+    interest_date: "2026-12-01", amount_paise: 100000 }] },
+});
+
 // The same demat already holds every row the file names, with the same
 // quantities and values, so re-pointing to it leaves nothing to import. Its
 // label sorts after the Zerodha account, so the automatic match stays there;
@@ -128,6 +147,19 @@ const zerodhaOverlapAccount = () => overlapAccount("demat-zerodha-8002",
   "Demat · Zerodha · …8002", "Zerodha Broking Ltd", 16);
 const iciciOverlapAccount = () => overlapAccount("demat-icici-3122",
   "ICICI Direct · …3122", "ICICI Bank Ltd", 4);
+// The same 16 ISINs under a demat the file did not print. The overlap is full,
+// so the account is still the best candidate, but its demat is not the file's.
+const mismatchedDematAccount = () => ({
+  ...overlapAccount("demat-zerodha-0907", "Demat · Zerodha · …8002",
+    "Zerodha Broking Ltd", 16),
+  number: "9999000000008002",
+});
+const digifinnDematEntry = (demat, entryRows) => ({
+  ...brokerEntry(demat, entryRows),
+  id: `inbox-render-demat-${demat}`,
+  name: `holdings-${demat}.xlsx`,
+  kind: "digifinn-portfolio", broker: "digifinn", accountKind: "bo",
+});
 
 const holding = (over = {}) => ({
   isin: isin(600), label: "TEST EQUITY 1", kind: "equity", quantity: 10,
@@ -210,6 +242,10 @@ function importLayoutWrong(state) {
         + `at ${state.width}`);
     }
   });
+  if (state.barTop != null && state.lastRowBottom != null
+    && state.barTop < state.lastRowBottom) {
+    wrong.push(`the batch bar covers the last row at ${state.width}`);
+  }
   if (state.rows === 1 && state.removeBottom != null && state.barTop != null) {
     const gap = state.barTop - state.removeBottom;
     if (gap < 0 || gap > 13) {
@@ -230,9 +266,9 @@ function importLayoutWrong(state) {
       wrong.push(`an option row is under 44px at ${state.width}: ${JSON.stringify(rows)}`);
     }
     const selected = menu.filter((item) => item.selected);
-    if (selected.length !== 1) {
+    if (selected.length > 1) {
       wrong.push(`selected options: ${selected.length} at ${state.width}`);
-    } else {
+    } else if (selected.length === 1) {
       if (selected[0].check !== "✓") {
         wrong.push(`the selected row has no check at ${state.width}`);
       }
@@ -335,7 +371,7 @@ const SCENARIOS = [
       if (state.menuItems.some((line) => /Bonds · portfolio/.test(line))) {
         wrong.push(`a bond portfolio was offered: ${JSON.stringify(state.menuItems)}`);
       }
-      if (!state.menuItems.some((line) => /^Create a new account/.test(line))) {
+      if (!state.menuItems.some((line) => /^New account/.test(line))) {
         wrong.push(`create choice: ${JSON.stringify(state.menuItems)}`);
       }
       if (state.bar !== "") {
@@ -370,6 +406,77 @@ const SCENARIOS = [
       }
       if (state.docWidth > state.width + 1) {
         wrong.push(`sideways scroll: ${state.docWidth} > ${state.width}`);
+      }
+      return wrong;
+    },
+  },
+  {
+    name: "demat-mismatch",
+    seed: [mismatchedDematAccount(), iciciOverlapAccount()],
+    entries: [digifinnDematEntry("9999000000000907", overlapRows)],
+    menu: true,
+    wide: true,
+    checks: (state) => {
+      const wrong = [];
+      if (state.rows !== 1) wrong.push(`rows: ${state.rows}`);
+      if (state.pills[0] !== "Needs an account") {
+        wrong.push(`pill: ${JSON.stringify(state.pills)}`);
+      }
+      const zerodha = state.menuCards.find((card) => /Demat · Zerodha · …8002/.test(card.name));
+      const icici = state.menuCards.find((card) => /ICICI Direct · …3122/.test(card.name));
+      const create = state.menuCards.find((card) => /New account/.test(card.name));
+      if (!zerodha) {
+        wrong.push(`the 16-of-16 account is missing: ${JSON.stringify(state.menuCards)}`);
+      } else {
+        if (!/16 of 16 ISINs match/.test(zerodha.meta)) wrong.push(`zerodha meta: ${zerodha.meta}`);
+        if (!zerodha.recommended) wrong.push("the best overlap is not recommended");
+        if (!/Correct the account's demat/.test(zerodha.warning)) {
+          wrong.push(`the demat warning is missing: ${JSON.stringify(zerodha.warning)}`);
+        }
+        if (!/View holdings \(16\)/.test(zerodha.holdings) || !zerodha.holdingsInside) {
+          wrong.push(`the 16 holdings are not inside the card: ${JSON.stringify(zerodha)}`);
+        }
+        if (zerodha.cardBorder === "0px" || zerodha.choiceBorder !== "0px") {
+          wrong.push(`the option is not one card: ${JSON.stringify(zerodha)}`);
+        }
+        if (zerodha.pillBorder === "0px" || zerodha.pillTransform === "uppercase") {
+          wrong.push(`the recommendation is not a pill: ${JSON.stringify(zerodha)}`);
+        }
+      }
+      if (!icici) wrong.push(`the 4-of-16 candidate is missing: ${JSON.stringify(state.menuCards)}`);
+      else if (!/4 of 16 ISINs match/.test(icici.meta)) wrong.push(`icici meta: ${icici.meta}`);
+      if (!/or create a new account/.test(state.createDivider)) {
+        wrong.push(`no create divider: ${JSON.stringify(state.createDivider)}`);
+      }
+      if (!create) wrong.push(`the create card is not a new account: ${JSON.stringify(state.menuCards)}`);
+      else {
+        if (/DigiFinn demat/.test(`${create.name} ${create.meta}`)) {
+          wrong.push(`the create card invented a DP: ${JSON.stringify(create)}`);
+        }
+        if (create.recommended) wrong.push("the create card is recommended beside real matches");
+      }
+      if (state.docWidth > state.width + 1) {
+        wrong.push(`sideways scroll: ${state.docWidth} > ${state.width}`);
+      }
+      return wrong;
+    },
+  },
+  {
+    name: "payout-and-import",
+    seed: [account, payoutAccount],
+    entries: [brokerEntry(), payoutEntry()],
+    checks: (state) => {
+      const wrong = [];
+      if (state.rows !== 2) wrong.push(`rows: ${state.rows}`);
+      if (state.pills.some((pill) => pill !== "Ready")) {
+        wrong.push(`pills: ${JSON.stringify(state.pills)}`);
+      }
+      if (state.bar !== "Import 1 ready file and save 1 payout") {
+        wrong.push(`bar: ${JSON.stringify(state.bar)}`);
+      }
+      if (state.barTop != null && state.lastRowBottom != null
+        && state.barTop < state.lastRowBottom) {
+        wrong.push("the bar covers the rows");
       }
       return wrong;
     },
@@ -425,7 +532,7 @@ const SCENARIOS = [
       const wrong = [];
       if (state.rows !== 1) wrong.push(`rows: ${state.rows}`);
       if (state.pills[0] !== "Ready") wrong.push(`pill: ${JSON.stringify(state.pills)}`);
-      if (state.accounts[0] !== "Create Zerodha demat SYN500 New account") {
+      if (state.accounts[0] !== "New account From this file") {
         wrong.push(`account line: ${JSON.stringify(state.accounts)}`);
       }
       if (state.accounts.some((line) => /^·| · /.test(line))) {
@@ -533,6 +640,7 @@ function pageScript(scenario) {
       height: Math.round(node.getBoundingClientRect().height) }));
   const short = controls.filter((item) => item.height > 0 && item.height < 44);
   const accountLines = [...document.querySelectorAll(".import-row-account")]
+    .filter((node) => node.tagName === "SPAN")
     .map((node) => {
       const box = node.getBoundingClientRect();
       const name = node.querySelector("b");
@@ -560,8 +668,10 @@ function pageScript(scenario) {
     return { h: Math.round(node.getBoundingClientRect().height),
       labelH: label ? Math.round(label.getBoundingClientRect().height) : 0 };
   });
-  const menuRowNodes = [...host.querySelectorAll(
-    ".import-row-account-control[open] .import-account-list .import-account-choice")];
+  const openMenuCards = [...host.querySelectorAll(".import-account-option")]
+    .filter((node) => !!node.closest("details")?.open);
+  const menuRowNodes = openMenuCards.map((card) =>
+    card.querySelector(".import-account-choice")).filter(Boolean);
   const menuRows = menuRowNodes.map((node) => {
     const box = node.getBoundingClientRect();
     const hits = node.querySelector(".import-choice-hits");
@@ -573,10 +683,30 @@ function pageScript(scenario) {
       badge: text(hits),
       name: text(node.querySelector(".import-choice-name")) };
   });
-  const menuList = host.querySelector(
-    ".import-row-account-control[open] .import-account-list");
+  const menuList = openMenuCards.length
+    ? openMenuCards[0].closest(".import-account-list") : null;
   const menuLastBottom = menuList
     ? Math.round(menuList.getBoundingClientRect().bottom) : null;
+  const menuCards = openMenuCards.map((card) => {
+    const choice = card.querySelector(".import-account-choice");
+    const pill = choice?.querySelector(".import-pill.good");
+    const details = card.querySelector(".import-choice-holdings");
+    return {
+      name: text(card.querySelector(".import-choice-name")),
+      meta: text(card.querySelector(".import-choice-meta")),
+      recommended: !!pill,
+      pillBorder: pill ? getComputedStyle(pill).borderTopWidth : "",
+      pillTransform: pill ? getComputedStyle(pill).textTransform : "",
+      warning: text(card.querySelector(".import-choice-warning")),
+      holdings: details ? text(details.querySelector("summary")) : "",
+      holdingsInside: !!details,
+      cardBorder: getComputedStyle(card).borderTopWidth,
+      choiceBorder: choice ? getComputedStyle(choice).borderTopWidth : "",
+    };
+  });
+  const createDivider = text(host.querySelector(".import-account-or"));
+  const lastRowBottom = rows.length
+    ? Math.round(rows[rows.length - 1].getBoundingClientRect().bottom) : null;
   const actionButtons = [...host.querySelectorAll(".import-row-actions .btn")];
   const barBox = host.querySelector(".import-batchbar");
   const removeBottom = actionButtons.length
@@ -603,7 +733,7 @@ function pageScript(scenario) {
     plans: (state.plans || []).length,
     pills: rows.map((row) => text(row.querySelector(".import-row-pill"))),
     facts: rows.map((row) => text(row.querySelector(".import-row-facts"))),
-    accounts: rows.map((row) => text(row.querySelector(".import-row-account")))
+    accounts: rows.map((row) => text(row.querySelector("span.import-row-account")))
       .filter(Boolean),
     notes: rows.map((row) => text(row.querySelector(".import-row-note"))),
     groups: rows.map((row) => text(row.querySelector(".import-row-group"))).filter(Boolean),
@@ -616,6 +746,7 @@ function pageScript(scenario) {
     menuItems: [...document.querySelectorAll(
       ".import-row-account-control[open] .import-account-choice")].map(text),
     menuRows, menuLastBottom,
+    menuCards, createDivider, lastRowBottom,
     controls: controls.length,
     shortControls: short,
     docWidth: document.documentElement.scrollWidth,
@@ -806,10 +937,10 @@ const FLOWS = [
       const barAfter = text(document.querySelector(".import-batchbar .btn"));
       const createMenu = await openMenu();
       const create = [...createMenu.querySelectorAll(".import-account-choice")]
-        .find((button) => /^Create a new account/.test(text(button)));
-      if (!create) throw new Error("Create a new account is not offered");
+        .find((button) => /^New account/.test(text(button)));
+      if (!create) throw new Error("the new account is not offered");
       create.click();
-      await waitFor(() => /^Create Zerodha demat/.test(accountText()), "the create target");
+      await waitFor(() => /^New account/.test(accountText()), "the create target");
       const createTarget = accountText();
       const createFacts = facts();
       const createBar = text(document.querySelector(".import-batchbar .btn"));
@@ -831,7 +962,7 @@ const FLOWS = [
       if (!state.names.some((line) => /HDFC/.test(line) && /10 of 17/.test(line))) {
         wrong.push(`HDFC choice: ${JSON.stringify(state.names)}`);
       }
-      if (!state.names.some((line) => /Create a new account/.test(line))) {
+      if (!state.names.some((line) => /New account/.test(line))) {
         wrong.push(`create choice: ${JSON.stringify(state.names)}`);
       }
       if (!/HDFC/.test(state.afterTarget)) wrong.push(`target: ${state.afterTarget}`);
@@ -839,13 +970,13 @@ const FLOWS = [
         wrong.push(`consequence after: ${state.afterFacts}`);
       }
       if (state.barAfter !== "") wrong.push(`bar after: ${JSON.stringify(state.barAfter)}`);
-      if (!/^Create Zerodha demat/.test(state.createTarget)) {
+      if (!/^New account/.test(state.createTarget)) {
         wrong.push(`create target: ${state.createTarget}`);
       }
-      if (/· New account/.test(state.createTarget)) {
+      if (/· New account|· From this file/.test(state.createTarget)) {
         wrong.push(`the evidence line starts with a separator: ${state.createTarget}`);
       }
-      if (!/ New account$/.test(state.createTarget)) {
+      if (!/ From this file$/.test(state.createTarget)) {
         wrong.push(`the new-account evidence left the line: ${state.createTarget}`);
       }
       if (!/17 holdings/.test(state.createFacts)) {
@@ -1112,7 +1243,7 @@ const FLOWS = [
     choices: { "zerodha:SYN500": "__create__" },
     body: `
       const row = () => document.querySelector("#import-inbox-host .import-row");
-      if (!/^Create Zerodha demat SYN500/.test(text(row()?.querySelector(".import-row-account")))) {
+      if (!/^New account/.test(text(row()?.querySelector(".import-row-account")))) {
         throw new Error("the create target is not on the row");
       }
       const primary = row()?.querySelector(".import-row-actions .btn.primary");
@@ -1250,8 +1381,10 @@ const WIDE_SHOTS = [
 ];
 try {
   // RENDER_ONLY=<scenario-or-flow> is for a quick targeted pass; the normal
-  // run renders every state.
+  // run renders every state. RENDER_NO_CHECK=1 captures the shots without
+  // judging them, which is how a before state is recorded against new checks.
   const only = String(process.env.RENDER_ONLY || "");
+  const noCheck = process.env.RENDER_NO_CHECK === "1";
   for (const scenario of SCENARIOS) {
     if (only && scenario.name !== only) continue;
     const pageFile = join(dir, `${scenario.name}.js`);
@@ -1265,21 +1398,23 @@ try {
         width: shot.width, height: shot.height, theme: shot.theme,
       });
       const state = JSON.parse(result.value);
-      const wrong = scenario.checks(state);
-      wrong.push(...importLayoutWrong(state));
-      if (state.bubbles !== 5) wrong.push(`bubbles: ${state.bubbles}`);
-      if (!state.bubbleLabels.some((label) =>
-        label.startsWith("NSDL/CDSL (CAS)"))) {
-        wrong.push(`depository bubble: ${JSON.stringify(state.bubbleLabels)}`);
+      const wrong = noCheck ? [] : scenario.checks(state);
+      if (!noCheck) {
+        wrong.push(...importLayoutWrong(state));
+        if (state.bubbles !== 5) wrong.push(`bubbles: ${state.bubbles}`);
+        if (!state.bubbleLabels.some((label) =>
+          label.startsWith("NSDL/CDSL (CAS)"))) {
+          wrong.push(`depository bubble: ${JSON.stringify(state.bubbleLabels)}`);
+        }
+        if (!state.drop) wrong.push("the drop zone is missing");
+        if (state.docWidth > state.width + 1) {
+          wrong.push(`sideways scroll: ${state.docWidth} > ${state.width}`);
+        }
+        if (state.shortControls.length) {
+          wrong.push(`controls under 44px: ${JSON.stringify(state.shortControls)}`);
+        }
       }
-      if (!state.drop) wrong.push("the drop zone is missing");
-      if (state.docWidth > state.width + 1) {
-        wrong.push(`sideways scroll: ${state.docWidth} > ${state.width}`);
-      }
-      if (state.shortControls.length) {
-        wrong.push(`controls under 44px: ${JSON.stringify(state.shortControls)}`);
-      }
-      if (wrong.length) {
+      if (!noCheck && wrong.length) {
         throw new Error(`render-import-queue: ${scenario.name} ${shot.width} `
           + `${shot.theme} is not the state that was asked for.\n  ${wrong.join("\n  ")}`
           + `\n  full state: ${JSON.stringify(state)}`);
@@ -1300,8 +1435,8 @@ try {
       width: 390, height: 1200, theme: "light",
     });
     const state = JSON.parse(result.value);
-    const wrong = flow.checks(state);
-    if (wrong.length) {
+    const wrong = noCheck ? [] : flow.checks(state);
+    if (!noCheck && wrong.length) {
       throw new Error(`render-import-queue: the ${flow.name} flow is not the behaviour `
         + `that was asked for.\n  ${wrong.join("\n  ")}\n  full state: ${JSON.stringify(state)}`);
     }

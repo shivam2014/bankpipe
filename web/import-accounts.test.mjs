@@ -1122,13 +1122,18 @@ test("the bar renders only when a ready file can run", () => {
   const bar = between("function bpImportBatchBarHtml", "function bpImportInboxRender");
   assert.match(bar, /if \(batchPressOwner\(counts, busy\) !== "bar"\) return ""/,
     "a bar with nothing to run is not drawn");
-  assert.match(bar, /importButtonLabel\(counts\.ready\)/);
+  assert.match(bar, /importButtonLabel\(\{ files: counts\.readyFiles,/,
+    "the bar names imports as imports");
+  assert.match(bar, /saves: counts\.readySaves \}\)/, "the bar names saves as saves");
   assert.match(bar, /counts\.ready && !busy \? "" : " disabled"/);
   assert.match(bar, /waitingText\(counts\)/);
   const counts = between("function bpImportQueueCounts", "function bpImportBatchBarHtml");
   assert.match(counts, /entry\.status === "locked"/);
   assert.match(counts, /counts\.password/,
     "a locked file is named but never added to the ready count");
+  assert.match(counts, /if \(plan\.payout\) counts\.readySaves \+= n;/,
+    "a payout save is counted apart from an import");
+  assert.match(counts, /else counts\.readyFiles \+= n;/);
 });
 
 test("the row's Create writes the account and its rows in one press", () => {
@@ -1476,9 +1481,45 @@ test("a weak overlap is recommended and every candidate opens its holdings", () 
   const option = between("function bpImportAccountOptionHtml",
     "function bpImportSingleAccountMenu");
   assert.match(option, /bpImportChoiceHoldingsHtml\(match, bundle\)/);
+  assert.match(option, /import-account-option/, "the option is the card");
+  assert.match(option, /import-choice-warning/,
+    "the demat mismatch is its own warning line");
+  assert.match(option, /bpImportDematWarning\(match, bundle\)/);
+  assert.match(option, /import-pill good">Recommended/,
+    "the recommendation is the same pill used elsewhere");
   const evidence = between("function bpImportDematEvidence", "function bpImportSuggestedId");
   assert.match(evidence, /different demat/,
     "a different printed demat is named on the option, not hidden");
+});
+
+test("a create option is separated and never invents a depository participant", () => {
+  const menu = between("function bpImportSingleAccountMenu",
+    "function bpImportAccountMenuHtml");
+  assert.match(menu, /or create a new account/);
+  assert.match(menu, /bpImportCreateSourceLine\(bundle\)/);
+  assert.doesNotMatch(menu, /createProposal\(/, "the broker create option names no DP");
+  const target = between("function bpImportPlanTarget", "function bpImportEntryConsequence");
+  assert.match(target, /text: "New account"/);
+  assert.doesNotMatch(target, /createProposal\(\{ family: bundle\.family/);
+});
+
+test("one account option is one bordered card", () => {
+  const card = html.match(/\.import-account-option\{([^}]*)\}/);
+  assert.ok(card, "the option card has a rule");
+  assert.match(card[1], /border:1px solid var\(--line\)/);
+  assert.match(card[1], /border-radius:10px/);
+  const inner = html.match(/\.import-account-option \.import-account-choice\{([^}]*)\}/);
+  assert.ok(inner, "the inner choice has a rule");
+  assert.match(inner[1], /border:0/, "the choice does not draw a second card");
+  const holdings = html.match(/\.import-choice-holdings\{([^}]*)\}/);
+  assert.ok(holdings);
+  assert.match(holdings[1], /border-top:1px solid var\(--hair\)/,
+    "the holdings disclosure is inside the card, separated by a hairline");
+  assert.match(holdings[1], /margin:0/);
+  assert.doesNotMatch(html, /\.import-choice-meta \.import-pill\{/,
+    "the recommendation keeps the standard pill, not a second style");
+  assert.doesNotMatch(html, /\.import-batchbar\{[^}]*position:sticky/,
+    "the batch bar sits after the rows, never over them");
 });
 
 test("one ready file is not a batch", () => {
