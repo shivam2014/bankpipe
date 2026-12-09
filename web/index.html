@@ -15043,7 +15043,6 @@ async function renderRealAssets(host) {
       <button class="btn danger asset-bulk-delete" id="asset-bulk-delete"${selSummary.count ? "" : " disabled"}
         onclick="bpAssetBulkDelete()">${bulkDeleteBarText(selSummary.count,
           selSummary.valuePaise, money)}</button>
-      <button class="btn ghost" onclick="bpAssetSelectOff()">Cancel</button>
       <span class="sr-only" id="asset-bulk-status" role="status" aria-live="polite">${
         selSummary.count ? `${selSummary.count} selected` : "No assets selected"}</span></div>` : "";
     const head = `<h1>Assets${samplePill()}</h1>${receipt}${actions}${selectHint}${selectBar}`;

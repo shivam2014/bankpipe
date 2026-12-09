@@ -198,8 +198,6 @@ function pageScript({ scene }) {
     await sleep(500);
     const after = toggle();
     const bar = document.getElementById("asset-bulk-bar");
-    const cancel = [...(bar?.querySelectorAll("button") || [])]
-      .find((button) => button.textContent.trim() === "Cancel");
     const probe = document.createElement("span");
     probe.style.color = "var(--red)";
     probe.style.display = "none";
@@ -219,7 +217,11 @@ function pageScript({ scene }) {
         cls: button.className, inBar: !!button.closest("#asset-bulk-bar"),
         disabled: !!button.disabled,
         fill: getComputedStyle(button).backgroundColor }));
-    state.cancel = cancel?.textContent.trim() || "";
+    state.cancelControls = [...document.querySelectorAll("button")]
+      .filter((button) => button.textContent.trim() === "Cancel"
+        && button.getClientRects().length)
+      .map((button) => ({ text: button.textContent.trim(), id: button.id,
+        cls: button.className, inBar: !!button.closest("#asset-bulk-bar") }));
     state.bulkTop = bar ? Math.round(bar.getBoundingClientRect().top) : null;
     state.deleteBottom = box ? Math.round(box.bottom) : null;
     window.scrollTo(0, 0);
@@ -435,8 +437,14 @@ function report(state, shot) {
       throw new Error(`render-cost-records (${where}): the bar Delete is not filled red: `
         + `${del.fill} / ${state.red}`);
     }
-    if (state.cancel !== "Cancel") {
-      throw new Error(`render-cost-records (${where}): cancel ${state.cancel}`);
+    if (state.cancelControls.length !== 1) {
+      throw new Error(`render-cost-records (${where}): Cancel controls `
+        + JSON.stringify(state.cancelControls));
+    }
+    const cancel = state.cancelControls[0];
+    if (cancel.id !== "asset-select-toggle" || cancel.inBar) {
+      throw new Error(`render-cost-records (${where}): Cancel is not the header: `
+        + JSON.stringify(cancel));
     }
     if (state.bulkTop == null || state.deleteBottom == null
       || state.bulkTop <= state.deleteBottom) {

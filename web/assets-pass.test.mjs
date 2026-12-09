@@ -64,8 +64,13 @@ test("selecting has one Delete control and it lives in the bar", () => {
   assert.match(html, /bulkDeleteBarText\(selSummary\.count/);
   assert.match(html, /id="asset-bulk-delete"\$\{selSummary\.count \? "" : " disabled"\}/,
     "the bar Delete is disabled until something is ticked");
-  assert.match(html, /<button class="btn ghost" onclick="bpAssetSelectOff\(\)">Cancel<\/button>/,
-    "the bar keeps its own Cancel");
+  const selectBar = html.slice(html.indexOf("const selectBar = selecting ?"),
+    html.indexOf("const head ="));
+  assert.doesNotMatch(selectBar, /bpAssetSelectOff\(\)/,
+    "the bar no longer carries a Cancel");
+  assert.doesNotMatch(selectBar, />Cancel</);
+  assert.equal((selecting.match(/Cancel<\/button>/g) || []).length, 1,
+    "selecting has exactly one Cancel, in the header");
   assert.match(html, /\.btn\.danger\.asset-bulk-delete\{[^}]*background:var\(--red\)[^}]*color:var\(--bg\)/,
     "the bar Delete is filled red with page-background text");
 });
