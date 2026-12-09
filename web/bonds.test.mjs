@@ -490,6 +490,37 @@ test("a lookup replaces a name guess but not a report or a person", () => {
   }
 });
 
+test("a cleared term is terminal for a later lookup", () => {
+  const fetched = { details: { coupon: 9.5, maturity: "2029-10-07" },
+    market: null };
+  const cleared = bondFillPlan({ quantity: 1, cost_paise: 10000000,
+    label: "11.9% TEST 03 Dec 2026", coupon_pct: null,
+    coupon_source: "cleared", maturity: "", maturity_source: "cleared" },
+  fetched, "2026-11-16");
+  assert.equal("coupon_pct" in cleared.patch, false, "the cleared coupon stays cleared");
+  assert.equal("maturity" in cleared.patch, false, "the cleared maturity stays cleared");
+  assert.equal(cleared.terms, false);
+
+  const couponCleared = bondFillPlan({ quantity: 1, cost_paise: 10000000,
+    label: "11.9% TEST 03 Dec 2026", coupon_pct: null,
+    coupon_source: "cleared", maturity: "2030-01-01", maturity_source: "SMEST" },
+  fetched, "2026-11-16");
+  assert.equal("coupon_pct" in couponCleared.patch, false);
+});
+
+test("a cleared coupon is not read back from the label by the analytics", () => {
+  const row = { id: "cleared", category: "bond", label: "11.9% TEST 03 Dec 2026",
+    quantity: 1, cost_paise: 10000000, face_paise: 10000000,
+    purchase_date: "2024-01-01", maturity: "2026-12-03",
+    coupon_pct: null, coupon_source: "cleared", frequency: "Yearly" };
+  const ba = bondAnalytics(row);
+  assert.ok(ba, "the principal still reaches the book totals");
+  assert.equal(ba.couponPct, null, "the old label rate is not a coupon");
+  assert.equal(ba.couponSource, "");
+  assert.equal(ba.annualCoupon, 0);
+  assert.equal(ba.faceTotal, 10000000);
+});
+
 test("a lookup records the face it filled", () => {
   const plan = bondFillPlan({ quantity: 10, cost_paise: 7356643 },
     { details: { face: 10000, source: "SMEST" }, market: null }, "2026-11-16");

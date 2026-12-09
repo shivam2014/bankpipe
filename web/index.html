@@ -16126,7 +16126,9 @@ function assetForm(a, factCount, defaultCat, holdings, costTask) {
         <input id="s-owner" value="${esc(a ? a.holder || "" : prefill.holder || "")}" placeholder="Name on the account" autocomplete="off"></label>
       <div class="wide" id="s-fd-link-wrap" data-only="fd" ${cat === "fd" ? "" : 'style="display:none"'}>
         <label class="field">This deposit sits in
-          <select id="s-fd-account" onchange="bpFdPickAccount()">
+          <select id="s-fd-account" data-prior="${esc(a ? meta.linked_account_id || "" : prefill.accountId || "")}"
+            onchange="bpFdPickAccount()">
+            ${a && !meta.linked_account_id ? `<option value="">Not linked</option>` : ""}
             ${bankAccounts.map((acc) => `<option value="${esc(acc.id)}" ${
               acc.id === (a ? meta.linked_account_id : prefill.accountId) ? "selected" : ""}>${
               esc(acc.label || acc.bank || acc.id)}${acc.bank && acc.label ? ` · ${esc(acc.bank)}` : ""}${
@@ -16321,6 +16323,22 @@ function bondFactElement(holdingId, factKey) {
     .find((el) => el.dataset.bondCard === String(holdingId));
   return card ? card.querySelector(`[data-fact="${factKey}"]`) : null;
 }
+// The value markup before a pencil opened. A no-op blur or Escape puts it back
+// in place; it must not repaint the page.
+const bondFactPrior = new Map();
+const bondFactKey = (assetId, holdingId, factKey) =>
+  `${assetId}|${holdingId}|${factKey}`;
+function restoreBondFact(assetId, holdingId, factKey) {
+  const key = bondFactKey(assetId, holdingId, factKey);
+  const prior = bondFactPrior.get(key);
+  const fact = bondFactElement(holdingId, factKey);
+  if (prior === undefined || !fact) return false;
+  const valueEl = fact.querySelector(":scope > .v");
+  if (!valueEl) return false;
+  valueEl.innerHTML = prior;
+  bondFactPrior.delete(key);
+  return true;
+}
 window.bpBondFactEdit = (assetId, holdingId, factKey) => {
   const fact = bondFactElement(holdingId, factKey);
   if (!fact) return;
@@ -16330,8 +16348,10 @@ window.bpBondFactEdit = (assetId, holdingId, factKey) => {
   const raw = fact.dataset.editRaw || "";
   const valueEl = fact.querySelector(":scope > .v");
   if (!valueEl) return;
+  bondFactPrior.set(bondFactKey(assetId, holdingId, factKey), valueEl.innerHTML);
   const keydown = `onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}`
-    + `else if(event.key==='Escape'){event.preventDefault();bpBondFactCancel(${jsArg(assetId)});}"`;
+    + `else if(event.key==='Escape'){event.preventDefault();`
+    + `bpBondFactCancel(${jsArg(assetId)},${jsArg(holdingId)},${jsArg(factKey)});}"`;
   let control = "";
   if (kind === "date") {
     control = `<input id="bond-inline-value" class="inline-input" type="date"
@@ -16368,9 +16388,10 @@ window.bpBondFactEdit = (assetId, holdingId, factKey) => {
     if (input.select) input.select();
   }
 };
-window.bpBondFactCancel = (assetId) => {
+window.bpBondFactCancel = (assetId, holdingId = "", factKey = "") => {
   const input = document.getElementById("bond-inline-value");
   if (input) input.dataset.cancel = "1";
+  if (holdingId && factKey && restoreBondFact(assetId, holdingId, factKey)) return;
   window.bpAssetRefresh(assetId);
 };
 window.bpBondFactSave = async (assetId, holdingId, factKey) => {
@@ -16409,7 +16430,7 @@ window.bpBondFactSave = async (assetId, holdingId, factKey) => {
   if (field === "quantity" && value === null) return fail("Enter the units.");
   const original = String(fact.dataset.editRaw ?? "");
   if (!bondFactChanged({ kind, value, original, selected: control.value })) {
-    window.bpBondFactCancel(assetId);
+    window.bpBondFactCancel(assetId, holdingId, factKey);
     return;
   }
   const patch = bondFactPatch(field, value);
@@ -16422,6 +16443,7 @@ window.bpBondFactSave = async (assetId, holdingId, factKey) => {
     delete fact.dataset.saving;
     return fail(String(error?.message || error));
   }
+  bondFactPrior.delete(bondFactKey(assetId, holdingId, factKey));
   window.bpAssetRefresh(assetId);
 };
 function renderBondHoldingForm() {
@@ -17804,13 +17826,14 @@ window.bpAssetSave = async (id) => {
     ? metaOf((window.bpAssetsForFocus || []).find((x) => x.id === id)) : {};
   meta = { ...priorMeta, ...meta };
   if (category === "fd") {
-    const picked = val("s-fd-account");
-    meta = { ...meta, linked_account_id: picked || "",
-      linked_why: picked ? "chosen when adding" : "unlinked by hand" };
-  }
-  if (category === "fd" && !id && window.bpNewPrefill?.accountId) {
-    meta.linked_account_id = window.bpNewPrefill.accountId;
-    meta.linked_why = "added from the account";
+    const fdSel = document.getElementById("s-fd-account");
+    const picked = String(fdSel?.value || "");
+    const priorLink = String(fdSel?.dataset.prior ?? "");
+    if (!id || picked !== priorLink) {
+      meta = { ...meta, linked_account_id: picked,
+        linked_why: picked ? (id ? "linked by hand" : "chosen when adding")
+          : "unlinked by hand" };
+    }
   }
 
   const store = await import("./db.js");
@@ -17831,7 +17854,9 @@ window.bpAssetSave = async (id) => {
     meta: Object.keys(meta).length ? meta : "",
     ifsc: val("s-ifsc").toUpperCase(), branch: val("s-branch"),
     address: val("s-address"), state: val("s-state"), notes: val("s-notes") });
-  const fromAccount = window.bpNewPrefill?.accountId || "";
+  const fromAccount = !id && category === "fd"
+    ? String(meta.linked_account_id || "")
+    : (window.bpNewPrefill?.accountId || "");
   window.bpNewPrefill = null;
   if (fromAccount) {
     window.bpState = { ...(window.bpState || {}), account: fromAccount, asset: null, newCat: null };

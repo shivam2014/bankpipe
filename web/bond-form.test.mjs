@@ -67,6 +67,8 @@ test("an inline value becomes manual with today's date", () => {
   assert.deepEqual(bondFactPatch("maturity", "", TODAY),
     { maturity: "", maturity_source: "cleared", maturity_as_of: TODAY });
   assert.deepEqual(bondFactPatch("quantity", "3", TODAY), { quantity: 3 });
+  assert.deepEqual(bondFactPatch("face_paise", 120000, TODAY),
+    { face_paise: 120000, face_source: "Manual", face_as_of: TODAY });
   assert.deepEqual(bondFactPatch("security_id", "ine000000123", TODAY),
     { security_id: "INE000000123" });
 });

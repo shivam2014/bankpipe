@@ -44,19 +44,16 @@ export function termSourceRank(source) {
 // label stays a render-time fallback so an old row does not gain a fake fact.
 export function storedCoupon(row) {
   const raw = row?.couponPct ?? row?.coupon_pct;
+  const source = String(row?.couponSource ?? row?.coupon_source ?? "").trim();
+  const asOf = String(row?.couponAsOf ?? row?.coupon_as_of ?? "").slice(0, 10);
   if (raw === null || raw === undefined || String(raw).trim() === "") {
-    return { value: null, source: "", asOf: "", stored: false };
+    return { value: null, source, asOf, stored: false };
   }
   const value = Number(raw);
   if (!Number.isFinite(value)) {
-    return { value: null, source: "", asOf: "", stored: false };
+    return { value: null, source, asOf, stored: false };
   }
-  return {
-    value,
-    source: String(row?.couponSource ?? row?.coupon_source ?? "").trim(),
-    asOf: String(row?.couponAsOf ?? row?.coupon_as_of ?? "").slice(0, 10),
-    stored: true,
-  };
+  return { value, source, asOf, stored: true };
 }
 
 export const isDisposed = (row) => !!String(row?.disposed_at || "").trim();
@@ -401,16 +398,20 @@ export function bondAnalytics(h, today = new Date().toISOString().slice(0, 10)) 
   // preferred the name and could silently replace a stated rate.
   const stored = storedCoupon(h);
   const hasStoredCoupon = stored.stored;
-  const labelCoupon = parsedLabel?.couponPct ?? null;
+  const couponCleared = String(h?.coupon_source ?? h?.couponSource ?? "")
+    .trim().toLowerCase() === "cleared";
+  const labelCoupon = couponCleared ? null : (parsedLabel?.couponPct ?? null);
   const couponPct = hasStoredCoupon ? stored.value
-    : (labelCoupon !== null && Number.isFinite(labelCoupon) ? labelCoupon : null);
+    : couponCleared ? 0
+      : (labelCoupon !== null && Number.isFinite(labelCoupon) ? labelCoupon : null);
   if (!terms.maturity || couponPct === null) return null;
-  const couponSource = hasStoredCoupon ? (stored.source || "stored")
+  const couponSource = couponCleared ? "" : hasStoredCoupon ? (stored.source || "stored")
     : (labelCoupon !== null && Number.isFinite(labelCoupon) ? "label" : "");
   const parsed = { ...(parsedLabel || {}), couponPct,
     couponSource,
     couponAsOf: hasStoredCoupon ? stored.asOf : "",
-    couponGuessed: !hasStoredCoupon || termSourceKind(couponSource) === "label",
+    couponGuessed: couponCleared ? false
+      : (!hasStoredCoupon || termSourceKind(couponSource) === "label"),
     maturity: terms.maturity, maturitySource: terms.source,
     maturityAsOf: String(h?.maturityAsOf ?? h?.maturity_as_of ?? "").slice(0, 10),
     maturityGuessed: terms.guessed,
@@ -529,7 +530,13 @@ export function bondAnalytics(h, today = new Date().toISOString().slice(0, 10)) 
   const marketPrice = hasMarket ? (value / faceTotal) * 100 : null;
   const currentYield = hasMarket ? (annualCoupon / value) * 100 : (annualCoupon / cost) * 100;
   return {
-    ...parsed, qty, face, faceTotal, purchaseFace, purchaseFaceTotal, cost, price, years,
+    ...parsed,
+    // The maths above treats a cleared coupon as zero, so the principal still
+    // reaches the totals. The row must show the absence, not 0%.
+    couponPct: couponCleared ? null : parsed.couponPct,
+    couponSource: couponCleared ? "" : parsed.couponSource,
+    couponGuessed: couponCleared ? false : parsed.couponGuessed,
+    qty, face, faceTotal, purchaseFace, purchaseFaceTotal, cost, price, years,
     faceInferred: !storedFace,
     faceBoughtInferred: !storedFace || purchaseFace > storedFace,
     returned: returnedPaise,
@@ -676,6 +683,9 @@ export function bondFillPlan(row, fetched, today = new Date().toISOString().slic
   // replaces a report or a person, and a stored value with no provenance is
   // old enough to be either, so it is left alone.
   const canTake = (value, oldSource) => {
+    // A cleared term is a decision, not an empty slot. A later lookup must not
+    // refill it behind the person's back.
+    if (String(oldSource || "").trim().toLowerCase() === "cleared") return false;
     if (value === null || value === undefined || value === "") return true;
     const kind = termSourceKind(oldSource);
     return kind === "label" || kind === "lookup";

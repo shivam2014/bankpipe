@@ -161,7 +161,10 @@ export function bondFactPatch(field, value, today = new Date().toISOString().sli
     case "cost_paise":
       return { cost_paise: clear ? null : Math.round(Number(value)) };
     case "face_paise":
-      return { face_paise: clear ? null : Math.round(Number(value)) };
+      return clear
+        ? { face_paise: null, face_source: "", face_as_of: "" }
+        : { face_paise: Math.round(Number(value)), face_source: "Manual",
+          face_as_of: today };
     case "purchase_date":
       return { purchase_date: clear ? "" : String(value).slice(0, 10) };
     case "rating":
