@@ -1,13 +1,13 @@
-// Totals, headers, blank separators and footers sit under the table too. These
-// checks keep the holding-shape rule honest: noise is skipped, a malformed ISIN
-// still refuses, and a failed named sheet carries its sheet and row.
+// A holding in an Indian demat always has an ISIN. A row without one is a
+// footer, total, header, note or blank and is skipped; the label never decides.
+// A malformed ISIN or a bad quantity is refused, and a file with no holdings is
+// an error rather than a silent empty import.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { parsePortfolioMatrix } from "./digifinn-reports.js";
 import { parseZerodhaHoldings, parseZerodhaHoldingsSheets } from "./zerodha.js";
-import { unreadableMessage, isReportPhrase, isTotalLabel, isFooterPhrase }
-  from "./table-schema.js";
+import { unreadableMessage, looksLikeIsin } from "./table-schema.js";
 import { ZERODHA_HEADER, ZERODHA_ROW, ZERODHA_MISSING_ISIN,
   ZERODHA_SECURITY_WITH_REPORT_WORD, ZERODHA_SECURITY_WITH_REPORT_WORD_VALID,
   ZERODHA_SECURITY_WITH_OLD_REPORT_WORD, ZERODHA_SECURITY_WITH_OLD_REPORT_WORD_VALID,
@@ -22,31 +22,14 @@ import { ZERODHA_HEADER, ZERODHA_ROW, ZERODHA_MISSING_ISIN,
   ZERODHA_NOISE, PORTFOLIO_NOISE, zerodhaMatrix, portfolioMatrix }
   from "./fixtures/import/holdings-noise.mjs";
 
-test("a report phrase is the whole label, not a word inside a name", () => {
-  assert.equal(isReportPhrase("HDFC SUMMARY INDUSTRIES"), false);
-  assert.equal(isReportPhrase("HDFC INVESTMENT TRUST"), false);
-  assert.equal(isReportPhrase("Summary"), true);
-  assert.equal(isReportPhrase("This is a computer generated report"), true);
-  assert.equal(isReportPhrase("Invested Value:"), true);
-  assert.equal(isReportPhrase("Invested Value."), true);
-  assert.equal(isReportPhrase("Invested Value;"), true);
-});
-
-test("a footer phrase names a report and carries a date", () => {
-  assert.equal(isFooterPhrase("Report generated on 26 Oct 2026"), true);
-  assert.equal(isFooterPhrase("Statement as on 26 Oct 2026"), true);
-  assert.equal(isFooterPhrase("As of 26 Oct 2026"), true);
-  assert.equal(isFooterPhrase("HDFC Investment Trust"), false);
-  assert.equal(isFooterPhrase("9.50% TEST BOND 31 DEC 2030"), false);
-});
-
-test("any label that starts with a total prefix is a total", () => {
-  assert.equal(isTotalLabel("Total Portfolio Worth"), true);
-  assert.equal(isTotalLabel("Total Investment Value"), true);
-  assert.equal(isTotalLabel("Sub Total"), true);
-  assert.equal(isTotalLabel("Grand Total"), true);
-  assert.equal(isTotalLabel("Portfolio Total"), true);
-  assert.equal(isTotalLabel("HDFC Total Return Fund"), false);
+test("an ISIN attempt is shaped like an ISIN, not a footer", () => {
+  assert.equal(looksLikeIsin("INE00000001"), true);
+  assert.equal(looksLikeIsin("INE000000001"), true);
+  assert.equal(looksLikeIsin("TOTAL"), false);
+  assert.equal(looksLikeIsin("Invested Value;"), false);
+  assert.equal(looksLikeIsin("Printed on 26 Oct 2026"), false);
+  assert.equal(looksLikeIsin("Page 1 of 2"), false);
+  assert.equal(looksLikeIsin(""), false);
 });
 
 for (const [name, noise] of Object.entries(ZERODHA_NOISE)) {
@@ -70,7 +53,7 @@ for (const [name, noise] of Object.entries(PORTFOLIO_NOISE)) {
 
 test("Zerodha still refuses a malformed ISIN among valid rows", () => {
   const parsed = parseZerodhaHoldings([
-    ZERODHA_HEADER, ZERODHA_ROW, ["TESTBAD", "NOT-AN-ISIN", 10, 50],
+    ZERODHA_HEADER, ZERODHA_ROW, ["TESTBAD", "INE00000001", 10, 50],
   ], { file: "kite.csv", sheet: "Equity" });
   assert.equal(parsed.rows.length, 1);
   assert.equal(parsed.unreadable.length, 1);
@@ -81,7 +64,7 @@ test("Zerodha still refuses a malformed ISIN among valid rows", () => {
 test("DigiFinn still refuses a malformed ISIN among valid rows", () => {
   const parsed = parsePortfolioMatrix([
     PORTFOLIO_HEADER, PORTFOLIO_ROW,
-    ["NOT-AN-ISIN", "9.50% TEST BOND 31 DEC 2027", "1 Jan 2025", 10, 100000],
+    ["INE00000001", "9.50% TEST BOND 31 DEC 2027", "1 Jan 2025", 10, 100000],
   ], "holdings.xlsx", "Holdings");
   assert.equal(parsed.rows.length, 1);
   assert.equal(parsed.unreadable.length, 1);
@@ -89,28 +72,55 @@ test("DigiFinn still refuses a malformed ISIN among valid rows", () => {
   assert.match(unreadableMessage(parsed, "holdings.xlsx"), /row 3/);
 });
 
-test("Zerodha refuses a holding-shaped row with a blank ISIN", () => {
+test("Zerodha skips a row with no ISIN, whatever its label and numbers", () => {
   const parsed = parseZerodhaHoldings([
     ZERODHA_HEADER, ZERODHA_ROW, ZERODHA_MISSING_ISIN,
   ], { file: "kite.csv", sheet: "Equity" });
+  assert.equal(parsed.error, null);
   assert.equal(parsed.rows.length, 1);
-  assert.equal(parsed.unreadable.length, 1);
-  assert.equal(parsed.unreadable[0].row, 3);
-  const message = unreadableMessage(parsed, "kite.csv");
-  assert.match(message, /row 3/);
-  assert.match(message, /"ISIN" is empty, and an ISIN is required/);
+  assert.equal(parsed.unreadable.length, 0);
+  assert.equal(parsed.skipped, 1);
 });
 
-test("DigiFinn refuses a holding-shaped row with a blank ISIN", () => {
+test("DigiFinn skips a row with no ISIN, whatever its label and numbers", () => {
   const parsed = parsePortfolioMatrix([
     PORTFOLIO_HEADER, PORTFOLIO_ROW, PORTFOLIO_MISSING_ISIN,
   ], "holdings.xlsx", "Holdings");
+  assert.equal(parsed.error, null);
   assert.equal(parsed.rows.length, 1);
+  assert.equal(parsed.unreadable.length, 0);
+  assert.equal(parsed.skipped, 1);
+});
+
+test("Zerodha refuses a file whose every row lacks an ISIN", () => {
+  const parsed = parseZerodhaHoldings([
+    ZERODHA_HEADER,
+    ["TESTMISSING", "", 25, 100],
+    ["Printed on 26 Oct 2026", "", 70, ""],
+  ], { file: "kite.csv", sheet: "Equity" });
+  assert.equal(parsed.rows.length, 0);
+  assert.equal(parsed.unreadable.length, 0);
+  assert.match(parsed.error, /kite\.csv/);
+  assert.match(parsed.error, /no holdings were read/);
+});
+
+test("DigiFinn refuses a file whose every row lacks an ISIN", () => {
+  const parsed = parsePortfolioMatrix([
+    PORTFOLIO_HEADER, PORTFOLIO_MISSING_ISIN, ["", "Page 1 of 2", "", 20, ""],
+  ], "holdings.xlsx", "Holdings");
+  assert.equal(parsed.rows.length, 0);
+  assert.equal(parsed.unreadable.length, 0);
+  assert.match(parsed.error, /holdings\.xlsx → Holdings/);
+  assert.match(parsed.error, /no holdings were read/);
+});
+
+test("a file with only a malformed ISIN names the row in the error", () => {
+  const parsed = parseZerodhaHoldings([
+    ZERODHA_HEADER, ["TESTBAD", "INE00000001", 10, 50],
+  ], { file: "kite.csv", sheet: "Equity" });
+  assert.equal(parsed.rows.length, 0);
   assert.equal(parsed.unreadable.length, 1);
-  assert.equal(parsed.unreadable[0].row, 3);
-  const message = unreadableMessage(parsed, "holdings.xlsx");
-  assert.match(message, /"Holdings" sheet, row 3/);
-  assert.match(message, /"ISIN" is empty, and an ISIN is required/);
+  assert.match(parsed.error, /Row 2: "ISIN" is not a readable ISIN/);
 });
 
 test("Zerodha imports HDFC Investment Trust with a valid ISIN", () => {
@@ -122,22 +132,22 @@ test("Zerodha imports HDFC Investment Trust with a valid ISIN", () => {
   assert.equal(parsed.unreadable.length, 0);
 });
 
-test("Zerodha refuses HDFC Investment Trust with a blank ISIN", () => {
+test("Zerodha skips HDFC Investment Trust with a blank ISIN", () => {
   const parsed = parseZerodhaHoldings([
     ZERODHA_HEADER, ZERODHA_ROW, ZERODHA_SECURITY_WITH_REPORT_WORD,
   ], { file: "kite.csv", sheet: "Equity" });
+  assert.equal(parsed.error, null);
   assert.equal(parsed.rows.length, 1);
-  assert.equal(parsed.unreadable.length, 1);
-  assert.equal(parsed.unreadable[0].row, 3);
+  assert.equal(parsed.unreadable.length, 0);
 });
 
-test("Zerodha refuses a real name that contains a report word with a blank ISIN", () => {
+test("Zerodha skips a real name with a blank ISIN and a quantity", () => {
   const parsed = parseZerodhaHoldings([
     ZERODHA_HEADER, ZERODHA_ROW, ZERODHA_SECURITY_WITH_OLD_REPORT_WORD,
   ], { file: "kite.csv", sheet: "Equity" });
+  assert.equal(parsed.error, null);
   assert.equal(parsed.rows.length, 1);
-  assert.equal(parsed.unreadable.length, 1);
-  assert.equal(parsed.unreadable[0].row, 3);
+  assert.equal(parsed.unreadable.length, 0);
 });
 
 test("Zerodha imports a real name that contains a report word with a valid ISIN", () => {
@@ -158,7 +168,7 @@ test("Zerodha imports Total Return Fund with a valid ISIN", () => {
   assert.equal(parsed.unreadable.length, 0);
 });
 
-test("Zerodha skips Total Return Fund with a blank ISIN as a total", () => {
+test("Zerodha skips Total Return Fund with a blank ISIN", () => {
   const parsed = parseZerodhaHoldings([
     ZERODHA_HEADER, ZERODHA_ROW, ZERODHA_TOTAL_FUND_NO_ISIN,
   ], { file: "kite.csv", sheet: "Equity" });
@@ -186,22 +196,22 @@ test("DigiFinn imports HDFC Investment Trust with a valid ISIN", () => {
   assert.equal(parsed.unreadable.length, 0);
 });
 
-test("DigiFinn refuses HDFC Investment Trust with a blank ISIN", () => {
+test("DigiFinn skips HDFC Investment Trust with a blank ISIN", () => {
   const parsed = parsePortfolioMatrix([
     PORTFOLIO_HEADER, PORTFOLIO_ROW, PORTFOLIO_SECURITY_WITH_REPORT_WORD,
   ], "holdings.xlsx", "Holdings");
+  assert.equal(parsed.error, null);
   assert.equal(parsed.rows.length, 1);
-  assert.equal(parsed.unreadable.length, 1);
-  assert.equal(parsed.unreadable[0].row, 3);
+  assert.equal(parsed.unreadable.length, 0);
 });
 
-test("DigiFinn refuses a real name that contains a report word with a blank ISIN", () => {
+test("DigiFinn skips a real name with a blank ISIN and a quantity", () => {
   const parsed = parsePortfolioMatrix([
     PORTFOLIO_HEADER, PORTFOLIO_ROW, PORTFOLIO_SECURITY_WITH_OLD_REPORT_WORD,
   ], "holdings.xlsx", "Holdings");
+  assert.equal(parsed.error, null);
   assert.equal(parsed.rows.length, 1);
-  assert.equal(parsed.unreadable.length, 1);
-  assert.equal(parsed.unreadable[0].row, 3);
+  assert.equal(parsed.unreadable.length, 0);
 });
 
 test("DigiFinn imports a real name that contains a report word with a valid ISIN", () => {
@@ -222,7 +232,7 @@ test("DigiFinn imports Total Return Fund with a valid ISIN", () => {
   assert.equal(parsed.unreadable.length, 0);
 });
 
-test("DigiFinn skips Total Return Fund with a blank ISIN as a total", () => {
+test("DigiFinn skips Total Return Fund with a blank ISIN", () => {
   const parsed = parsePortfolioMatrix([
     PORTFOLIO_HEADER, PORTFOLIO_ROW, PORTFOLIO_TOTAL_FUND_NO_ISIN,
   ], "holdings.xlsx", "Holdings");
@@ -306,7 +316,7 @@ test("a DigiFinn worksheet refusal names the sheet", () => {
 test("a DigiFinn worksheet unreadable ISIN names the sheet", () => {
   const parsed = parsePortfolioMatrix([
     PORTFOLIO_HEADER, PORTFOLIO_ROW,
-    ["NOT-AN-ISIN", "9.50% TEST", "1 Jan 2025", 10, 100000],
+    ["INE00000001", "9.50% TEST", "1 Jan 2025", 10, 100000],
   ], "holdings.xlsx", "Holdings");
   assert.equal(parsed.unreadable.length, 1);
   assert.equal(parsed.unreadable[0].sheet, "Holdings");

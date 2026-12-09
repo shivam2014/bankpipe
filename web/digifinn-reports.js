@@ -11,8 +11,7 @@ import { parseCsv, cleanCell, parseNumber, parseMoney, parsePayouts, parseCashfl
 import { parseBondLabel, inferFace } from "./bonds.js";
 import { findHeaderRow, headerKey, headerMessage, cellText, readDate,
   readNumber, readMoney, refusalResult, refusalOf, tableWhere, parseDate,
-  parseDateDetail, parseAmount, isTotalLabel, isDateLike, isNumericLike,
-  isRepeatedHeader, isReportPhrase, isSecurityName } from "./table-schema.js";
+  parseDateDetail, looksLikeIsin } from "./table-schema.js";
 
 const norm = (s) => cleanCell(s).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
@@ -205,36 +204,22 @@ function portfolioFromRows(matrix, fileName = "", sheet = "") {
   const out = [];
   const unreadable = [];
   let skipped = 0;
-  let unidentified = 0;
   let ambiguousDates = 0;
   try {
     for (let r = header.index + 1; r < rows.length; r++) {
       const row = rows[r] || [];
       const isin = cellText(row, cols, "isin").toUpperCase();
       const label = cellText(row, cols, "label");
-      if (!isin && !label) { skipped++; continue; }
-      // A readable ISIN wins over any name. Totals live in the no-ISIN branch
-      // below, so a fund named "Total Return Fund" is still a holding.
       if (!/^IN[A-Z0-9]{10}$/.test(isin)) {
-        // A total, a repeated header or a footer is not a holding. Only a
-        // printed value that could be an ISIN is a malformed ISIN. A blank
-        // ISIN is refused only when the row still has the other facts of a
-        // holding; a report phrase, a date or a single total number is a
-        // report line and is skipped.
-        if (isRepeatedHeader(row, PORTFOLIO_SCHEMA)) { skipped++; continue; }
-        if (isTotalLabel(label) || isTotalLabel(isin)) { skipped++; continue; }
-        skipped++;
-        unidentified++;
-        if (isin && !isNumericLike(isin) && !isDateLike(isin)
-          && !isReportPhrase(isin)) {
+        // A holding always has an ISIN. A row without a readable one is a
+        // footer, total, header, note or blank and is skipped, whatever its
+        // label and whatever numbers sit in its other columns. A value shaped
+        // like an ISIN but failing the format is a holding that cannot be read.
+        if (looksLikeIsin(isin)) {
           unreadable.push({ sheet, row: r + 1, column: "ISIN", value: isin,
             reason: "is not a readable ISIN" });
-        } else if (!isin && isSecurityName(label)) {
-          const quantity = parseAmount(cellText(row, cols, "quantity"));
-          if (quantity !== null && quantity !== 0) {
-            unreadable.push({ sheet, row: r + 1, column: "ISIN",
-              reason: "is empty, and an ISIN is required" });
-          }
+        } else {
+          skipped++;
         }
         continue;
       }
@@ -269,10 +254,13 @@ function portfolioFromRows(matrix, fileName = "", sheet = "") {
     return { kind: "portfolio", fileName, rows: [], skipped, unreadable,
       ...refusalResult(error) };
   }
-  if (!out.length && unidentified) {
+  if (!out.length) {
+    const first = unreadable[0];
+    const detail = first
+      ? ` Row ${first.row}: "ISIN" is not a readable ISIN.`
+      : "";
     return { kind: "portfolio", fileName, rows: [], skipped, ambiguousDates, unreadable,
-      error: `${tableWhere(where)}: ${unidentified} row${unidentified === 1 ? " has" : "s have"} `
-        + "no readable ISIN. The ISIN column may have been renamed." };
+      error: `${tableWhere(where)}: no holdings were read.${detail}` };
   }
   return { kind: "portfolio", fileName, demat: dematFrom(rows, header.index),
     identity: identityFrom(rows, header.index),

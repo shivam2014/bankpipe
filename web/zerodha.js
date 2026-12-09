@@ -10,9 +10,8 @@
 // refusal, never a silently empty import.
 
 import { findHeaderRow, headerMessage, cellText, readNumber,
-  refusalOf, refusalResult, parseDate, parseAmount, tableWhere,
-  isTotalLabel, isDateLike, isNumericLike, isRepeatedHeader,
-  isReportPhrase, isSecurityName } from "./table-schema.js";
+  refusalOf, refusalResult, parseDate, tableWhere, looksLikeIsin }
+  from "./table-schema.js";
 import { isImportAccount } from "./assets.js";
 
 const text = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
@@ -116,34 +115,20 @@ export function parseZerodhaHoldings(matrix, source = {}) {
   const out = [];
   const unreadable = [];
   let skipped = 0;
-  let unidentified = 0;
   try {
     for (let r = header.index + 1; r < rows.length; r++) {
       const row = rows[r] || [];
       const isin = cellText(row, cols, "isin").toUpperCase();
-      // A readable ISIN wins over any name. Totals live in the no-ISIN branch
-      // below, so a fund named "Total Return Fund" is still a holding.
       if (!ISIN.test(isin)) {
-        // A total, a repeated header, a blank separator or a footer is not a
-        // holding. Only a printed value that could be an ISIN is a malformed
-        // ISIN. A blank ISIN is refused only when the row still has the other
-        // facts of a holding; a report phrase, a date or a single total number
-        // is a report line and is skipped.
-        if (isRepeatedHeader(row, ZERODHA_HOLDINGS_SCHEMA)) { skipped++; continue; }
-        const symbol = cellText(row, cols, "symbol") || text(row[0]);
-        if (isTotalLabel(symbol) || isTotalLabel(isin)) { skipped++; continue; }
-        if (!row.some((cell) => text(cell))) { skipped++; continue; }
-        unidentified++;
-        if (isin && !isNumericLike(isin) && !isDateLike(isin)
-          && !isReportPhrase(isin)) {
+        // A holding always has an ISIN. A row without a readable one is a
+        // footer, total, header, note or blank and is skipped, whatever its
+        // label and whatever numbers sit in its other columns. A value shaped
+        // like an ISIN but failing the format is a holding that cannot be read.
+        if (looksLikeIsin(isin)) {
           unreadable.push({ sheet: where.sheet, row: r + 1, column: "ISIN",
             value: isin, reason: "is not a readable ISIN" });
-        } else if (!isin && isSecurityName(symbol)) {
-          const quantity = parseAmount(cellText(row, cols, "qty"));
-          if (quantity !== null && quantity !== 0) {
-            unreadable.push({ sheet: where.sheet, row: r + 1, column: "ISIN",
-              reason: "is empty, and an ISIN is required" });
-          }
+        } else {
+          skipped++;
         }
         continue;
       }
@@ -209,11 +194,12 @@ export function parseZerodhaHoldings(matrix, source = {}) {
   const asOf = asOfFrom(rows, header.index);
   const clientId = clientIdFrom(rows, header.index);
   if (!out.length) {
-    const error = unidentified
-      ? `${tableWhere(where)}: ${unidentified} data row${unidentified === 1 ? " has" : "s have"} `
-        + "no readable ISIN, so no holding could be identified. The ISIN column may have been renamed."
-      : "No holdings rows found in this file.";
-    return { rows: [], asOf, clientId, skipped, unreadable, headerRow: header.index, error };
+    const first = unreadable[0];
+    const detail = first
+      ? ` Row ${first.row}: "${first.column}" is not a readable ISIN.`
+      : "";
+    return { rows: [], asOf, clientId, skipped, unreadable, headerRow: header.index,
+      error: `${tableWhere(where)}: no holdings were read.${detail}` };
   }
   return { rows: out, asOf, clientId, skipped, unreadable, headerRow: header.index,
     error: null };
@@ -330,16 +316,18 @@ export function parseZerodhaHoldingsSheets(sheets, names = [], source = {}) {
     }
   }
   if (!chosen.length) {
-    const sawHeader = parsed.some((entry) =>
-      entry.parsed.error === "No holdings rows found in this file.");
     // A sheet that has the names but a broken cell says so; the first refusal
     // is the most specific explanation and is better than a generic one.
     const refusal = parsed.find((entry) => entry.parsed.refusal);
     if (refusal) return { rows: [], asOf: "", clientId: "", error: refusal.parsed.error,
       refusal: refusal.parsed.refusal, unreadable };
+    // A sheet with a holdings header but no readable rows carries the file and
+    // sheet name in its own error.
+    const empty = parsed.find((entry) => (entry.parsed.headerRow ?? -1) >= 0);
+    if (empty) return { rows: [], asOf: "", clientId: "", unreadable,
+      error: empty.parsed.error };
     return { rows: [], asOf: "", clientId: "", unreadable,
-      error: sawHeader ? "No holdings rows found in this file."
-        : "No equity holdings sheet found in this file." };
+      error: `${tableWhere({ file: source.file })}: No equity holdings sheet found in this file.` };
   }
   const rows = [];
   const seen = new Set();
@@ -359,7 +347,7 @@ export function parseZerodhaHoldingsSheets(sheets, names = [], source = {}) {
   }
   if (!rows.length) {
     return { rows: [], asOf: "", clientId: "", unreadable,
-      error: "No holdings rows found in this file." };
+      error: `${tableWhere({ file: source.file })}: no holdings rows were read.` };
   }
   return {
     rows,

@@ -350,97 +350,15 @@ export function findHeaderRow(rows, schema, { maxScan = HEADER_SCAN_LIMIT } = {}
 
 // --- holding-shaped rows ----------------------------------------------------
 
-// A total label starts with a total prefix. The tail can be any words, so
-// "Total Investment Value" is covered without a word list. A security literally
-// named "Total ..." is read as a report line; that is the accepted trade for a
-// simple rule the exports can rely on.
-const TOTAL_LABEL = /^(?:grand\s+total|portfolio\s+total|sub\s+total|total)\b/i;
+// A holding in an Indian demat always has an ISIN. A row without a readable
+// one is a footer, total, header, note or blank, never a holding, so the label
+// never needs judging. A value shaped like an ISIN but failing the exact format
+// is a holding that cannot be read, and that is the only row-level ISIN refusal.
+const ISIN_ATTEMPT = /^IN[A-Z0-9]+$/;
 
-/** True for a total row's label or a total marker in the ISIN column. */
-export function isTotalLabel(value) {
-  return TOTAL_LABEL.test(text(value));
-}
-
-const DATE_LIKE =
-  /(?:\b\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}\b|\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}\s+[A-Za-z]{3,9}\s+\d{2,4}\b)/;
-
-/** A date printed in a cell is a footer token, not an ISIN attempt. */
-export function isDateLike(value) {
-  const s = text(value);
-  return !!s && (DATE_LIKE.test(s) || !!parseDate(s));
-}
-
-/** A cell that is only a date, not a security name that carries one. */
-export function isDateOnly(value) {
-  const s = text(value);
-  if (!s) return false;
-  if (parseDate(s)) return true;
-  const match = s.match(DATE_LIKE);
-  return !!match && s.replace(match[0], "").replace(/[^A-Za-z0-9]/g, "") === "";
-}
-
-// A report line names itself with the whole cell. Matching a word inside a
-// name would skip "HDFC Investment Trust"; equality keeps a real security.
-const REPORT_LABELS = new Set([
-  "report",
-  "statement",
-  "statement of account",
-  "summary",
-  "portfolio summary",
-  "holdings summary",
-  "note",
-  "notes",
-  "disclaimer",
-  "page",
-  "date",
-  "as of",
-  "as of date",
-  "report date",
-  "computer generated report",
-  "this is a computer generated report",
-  "invested value",
-  "investment value",
-  "present value",
-  "market value",
-  "current value",
-  "net worth",
-]);
-
-/**
- * A report line names itself with the whole label, never a word inside one.
- * A printed punctuation mark is punctuation, not part of the name.
- */
-export function isReportPhrase(value) {
-  const label = text(value).toLowerCase().replace(/[^\p{L}\p{N}]+$/u, "");
-  return REPORT_LABELS.has(label);
-}
-
-// A footer names a report and carries its date. A security can carry a date as
-// its maturity, but it does not name itself a report.
-const FOOTER_WORD = /\b(?:report|statement|generated|as\s+on|as\s+of)\b/i;
-
-/** True for a footer phrase that names a report and carries a date. */
-export function isFooterPhrase(value) {
-  const s = text(value);
-  return !!s && FOOTER_WORD.test(s) && isDateLike(s);
-}
-
-/** A security name is not a total, a report phrase, a footer or a date. */
-export function isSecurityName(value) {
-  const s = text(value);
-  return !!s && !isTotalLabel(s) && !isReportPhrase(s) && !isFooterPhrase(s)
-    && !isDateOnly(s);
-}
-
-/** A plain number in the ISIN column is a footer token, not an ISIN attempt. */
-export function isNumericLike(value) {
-  const s = text(value);
-  return !!s && /^[-+]?\d[\d,.\s]*$/.test(s) && parseAmount(s) !== null;
-}
-
-/** A repeated header below the first one is still a header, not a data row. */
-export function isRepeatedHeader(row, schema) {
-  return findHeaderRow([row], schema).index >= 0;
+/** True for a value shaped like an ISIN attempt, not a total or a footer. */
+export function looksLikeIsin(value) {
+  return ISIN_ATTEMPT.test(text(value).toUpperCase());
 }
 
 /** Every required field's human name, for a refusal that lists what it wanted. */

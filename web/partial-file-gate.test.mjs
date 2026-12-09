@@ -88,7 +88,7 @@ const queuedEntry = (over = {}) => ({
 test("a DigiFinn holdings file with one unreadable ISIN is refused by row", async () => {
   const parsed = parsePortfolioReport(holdingsCsv(
     `"${isin(1)}","10.00% TEST BOND 31 DEC 2030","23 Oct 2026","2","200000.00"`,
-    '"NOT-AN-ISIN","9.50% TEST BOND 31 DEC 2027","1 Jan 2025","1","100000.00"',
+    '"INE00000001","9.50% TEST BOND 31 DEC 2027","1 Jan 2025","1","100000.00"',
   ), "holdings.csv");
 
   assert.equal(parsed.rows.length, 1, "the readable row is still reported");
@@ -128,7 +128,7 @@ test("a Kite holdings row with a malformed ISIN is refused, not dropped", () => 
   const matrix = [
     ["Symbol", "ISIN", "Quantity Available", "Average Price"],
     ["TESTGOOD", isin(1), 5, 100],
-    ["TESTBAD", "NOT-AN-ISIN", 2, 50],
+    ["TESTBAD", "INE00000001", 2, 50],
   ];
   const parsed = parseZerodhaHoldings(matrix, { file: "kite.csv", sheet: "Equity" });
   assert.equal(parsed.rows.length, 1);
@@ -136,17 +136,18 @@ test("a Kite holdings row with a malformed ISIN is refused, not dropped", () => 
   assert.equal(parsed.unreadable[0].row, 3);
 });
 
-test("an empty holdings table stays empty, not unreadable", async () => {
+test("a holdings file with no rows is an error naming the file", async () => {
   const parsed = parsePortfolioReport(holdingsCsv(), "empty.csv");
   assert.equal(parsed.rows.length, 0);
   assert.deepEqual(parsed.unreadable, []);
-  assert.equal(await messageOf(parsed, "empty.csv"), "");
+  assert.match(parsed.error, /empty\.csv/);
+  assert.match(parsed.error, /no holdings were read/);
 });
 
 test("the inbox ready gate refuses a partial holdings file", async () => {
   const csv = holdingsCsv(
     `"${isin(1)}","10.00% TEST BOND 31 DEC 2030","23 Oct 2026","2","200000.00"`,
-    '"NOT-AN-ISIN","9.50% TEST BOND 31 DEC 2027","1 Jan 2025","1","100000.00"',
+    '"INE00000001","9.50% TEST BOND 31 DEC 2027","1 Jan 2025","1","100000.00"',
   );
   const entry = queuedEntry({ file: { text: async () => csv } });
   const state = { entries: [entry] };

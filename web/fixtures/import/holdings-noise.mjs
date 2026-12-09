@@ -75,6 +75,10 @@ export const ZERODHA_NOISE = {
     ["Report generated on 26 Oct 2026", "", 70, ""],
   "footer phrase as of a date":
     ["As of 26 Oct 2026", "", 70, ""],
+  "printed-on footer with a quantity":
+    ["Printed on 26 Oct 2026", "", 70, ""],
+  "page footer with a quantity":
+    ["Page 1 of 2", "", 70, ""],
   "blank separator": [],
   "repeated header": [...ZERODHA_HEADER],
   "footer date with a number in the ISIN column":
@@ -108,6 +112,10 @@ export const PORTFOLIO_NOISE = {
     ["", "Report generated on 26 Oct 2026", "", 20, ""],
   "footer phrase as of a date":
     ["", "As of 26 Oct 2026", "", 20, ""],
+  "printed-on footer with a quantity":
+    ["", "Printed on 26 Oct 2026", "", 20, ""],
+  "page footer with a quantity":
+    ["", "Page 1 of 2", "", 20, ""],
   "blank separator": [],
   "repeated header": [...PORTFOLIO_HEADER],
   "footer date with a number in the ISIN column":
