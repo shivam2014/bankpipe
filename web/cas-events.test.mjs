@@ -177,7 +177,7 @@ test("a partial sale reduces the lot and keeps the sold units as history", () =>
       creditPaise: 0, debitPaise: 4000, closingPaise: 6000, stampDutyPaise: 0 }],
   });
   const plan = casReplacePlan({ parsed, existing: [brokerRow()], holdings: parsed.holdings,
-    asOf: "2026-08-31", confirmed: true });
+    asOf: "2026-08-31", confirmed: true, existingAsOf: "" });
   const live = plan.rows.find((row) => !row.disposed_at);
   const sold = plan.rows.find((row) => row.disposed_at);
   assert.equal(live.quantity, 60);
@@ -219,7 +219,8 @@ test("a full sale and a re-buy in one stale statement end with a live lot, not z
     ],
   });
   const plan = casReplacePlan({ parsed, existing: [brokerRow()], holdings: parsed.holdings,
-    asOf: "2026-08-31", confirmed: true, assetId: "demat-a" });
+    asOf: "2026-08-31", confirmed: true, assetId: "demat-a",
+    existingAsOf: "" });
   const live = plan.rows.find((row) => !row.disposed_at);
   const sold = plan.rows.find((row) => row.disposed_at);
   assert.equal(live.quantity, 50);
@@ -306,7 +307,8 @@ test("a snapshot that already reflects the sale is not reduced a second time", (
       creditPaise: 0, debitPaise: 4000, closingPaise: 6000, stampDutyPaise: 0 }],
   });
   const plan = casReplacePlan({ parsed, existing: [brokerRow({ quantity: 60 })],
-    holdings: parsed.holdings, asOf: "2026-08-31", confirmed: true });
+    holdings: parsed.holdings, asOf: "2026-08-31", confirmed: true,
+    existingAsOf: "" });
   const live = plan.rows.find((row) => !row.disposed_at);
   assert.equal(live.quantity, 60);
   assert.equal(plan.events[0].status, "reflected");
@@ -717,7 +719,7 @@ test("a foreign movement does not pin an absent row on another demat", () => {
   ];
   const plan = casReplacePlan({ parsed, existing, holdings: [holdingA],
     events: parsed.transactions, assetId: "demat-a", asOf: "2026-08-31",
-    confirmed: true, accounts: [ACCOUNT_A], route: true });
+    confirmed: true, accounts: [ACCOUNT_A], route: true, existingAsOf: "" });
   assert.deepEqual(plan.dropped.map((row) => row.isin), [ISIN_B]);
   assert.equal(plan.rows.some((row) => row.security_id === ISIN_B), false);
   assert.equal(plan.sold.length, 0);

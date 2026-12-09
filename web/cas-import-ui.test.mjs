@@ -130,11 +130,11 @@ test("the card requires a homed route or a manual target before Import", () => {
   assert.match(html, /\(!!route\.demat && routeHomed\) \|\| \(!!manual && manualTargets\.length > 0\)/);
   assert.match(html, /manualTarget: !!manualTargetId && manualTargetId === assetId/);
   assert.match(html, /onchange="bpCasManualPreview\('\$\{hostId\}', this\.value\)"/);
-  assert.match(html, /manualTarget: true \}\);/);
+  assert.match(html, /manualTarget: true,/);
 });
 
 test("the preview and the writer share the closed-holding rule", () => {
-  assert.match(html, /import \{ casClosedRow, /);
+  assert.match(html, /import \{[^}]*casClosedRow, /);
   assert.equal(/function casClosedRow\(/.test(html), false);
   assert.match(html, /casClosedRow\(row, importDay\)/);
   assert.match(html, /const writableHoldings = casWritableHoldings\(cas\.holdings, cardImportDay\)/);
@@ -383,8 +383,13 @@ test("a statement with no printed total offers keep or a named removal, never a 
 
 test("the printed-total dialog keeps its replace path", () => {
   assert.match(html, /} else if \(replaceGate\) \{/);
-  assert.match(html, /onclick="bpCasImportConfirm\('\$\{key\}'\)"/);
-  assert.match(html, /Replace and import<\/button>/);
+  // The copy and its buttons live in cas-confirm.js, where the dialog can be
+  // rendered and checked without a DOM.
+  assert.match(html, /ask\.innerHTML = casConfirmHtml\(\{/);
+});
+
+test("the CAS writer dates the account from the statement, never from today", () => {
+  assert.match(html, /const nextMeta = \{ \.\.\.casSnapshotMetaAfter\(meta, cas\),/);
 });
 
 test("a kept folio keeps its movements out of the preview and the write", () => {

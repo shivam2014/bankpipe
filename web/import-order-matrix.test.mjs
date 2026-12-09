@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { listAccounts, listHoldings, makeStore, replaceHoldings,
   updateAccount, useDemoStore } from "./db.js";
 import { accountFieldState, applyBrokerStatement, mergeRowsFromPlan,
-  nextAccountMeta, planMerge } from "./import-flow.js";
+  nextAccountMeta, planMerge, provisionalMeta } from "./import-flow.js";
 import { casReplacePlan } from "./cas-apply.js";
 
 const require = createRequire(import.meta.url);
@@ -85,6 +85,10 @@ async function writeBroker(store, bundle) {
 async function writeCas(store, bundle) {
   const account = (await listAccounts()).find((item) => item.id === "d1");
   const existing = await listHoldings("d1");
+  const meta = JSON.parse(account.meta || "{}");
+  // The real card treats a buy-only estimate as having no custody date.
+  const existingAsOf = provisionalMeta(meta) ? ""
+    : String(meta.holdings_as_of || "").slice(0, 10);
   const merge = planMerge({
     incoming: { kind: "cas", label: bundle.label, asOf: bundle.asOf,
       identity: { kind: "bo", value: BO }, rows: bundle.rows },
@@ -105,7 +109,7 @@ async function writeCas(store, bundle) {
     return { plan: merge, wrote: rows.length > 0 };
   }
   const plan = casReplacePlan({ parsed: bundle.parsed, existing,
-    holdings: bundle.rows, asOf: bundle.asOf, events: [],
+    holdings: bundle.rows, asOf: bundle.asOf, existingAsOf, events: [],
     assetId: "d1", accounts: [BO], route: true });
   assert.equal(plan.ok, true, "the CAS planner accepts a complete statement");
   await replaceHoldings("d1", plan.rows, bundle.asOf);

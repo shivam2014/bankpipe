@@ -1846,11 +1846,14 @@ import { reconCardHtml, reconEligible, reconHasCard, reconDismissKey,
   reconHiddenHtml } from "./recon-card.js";
 import { reconShape, reconShapeText } from "./recon-diagnostics.js";
 import { casRoute, cleanFundLabel, fundHouseFromLabel, fullAmcName, shortAmcName } from "./cas.js";
-import { casClosedRow, casCostedImportHoldings, casDematRows, casGroupByAsset,
+import { casAccountAsOf, casClosedRow, casCostedImportHoldings, casDematRows,
+  casGroupByAsset,
   casHoldingLabel, casImportHoldings, casImportUnits, casManualTargetEvents,
   casManualTargetRows, casMovementAccountBos, casUnhomedMovements,
-  casPreviewAccounts, casReplacePlan, casSafety, casWritableHoldings,
+  casPreviewAccounts, casReplacePlan, casSafety, casSnapshotMetaAfter,
+  casWritableHoldings,
   linkedCostPortfolios, planLinkedSales } from "./cas-apply.js";
+import { casConfirmHtml } from "./cas-confirm.js";
 import { casSoldLines, soldHoldingsHtml, splitHoldings } from "./sold-view.js";
 import { boId } from "./bo-id.js";
 import { duplicateFundPositions, folioAdoptionPlan, folioKey, folioOwnership,
@@ -7922,7 +7925,8 @@ function bpImportResolveCas(bundle) {
       existing: targetRow?.holdings || [], holdings: eventRows,
       events: movements, assetId: targetId,
       accounts: [account.boId], route: true,
-      asOf: bundle.asOf || "", confirmed: false });
+      asOf: bundle.asOf || "", confirmed: false,
+      existingAsOf: casAccountAsOf(metaOf(targetRow?.account)) });
     const linkedPortfolios = linkedCostPortfolios(targetId, accounts, holdingsOf)
       .map((item) => ({ account: item, rows: holdingsOf(item.id) }));
     const linked = planLinkedSales({ dematPlan: eventPlan, dematAssetId: targetId,
@@ -7986,7 +7990,9 @@ function bpImportResolveCas(bundle) {
       plan = casReplacePlan({ parsed: base?.parsed || {}, existing,
         holdings: rows, events: movements,
         assetId: target.targetId, asOf: bundle.asOf || "", confirmed: false,
-        accounts: target.folio ? [] : [target.boId], route: true });
+        accounts: target.folio ? [] : [target.boId], route: true,
+        existingAsOf: casAccountAsOf(metaOf(
+          bpImportAccountRow(target.targetId)?.account)) });
     }
     saleLines.push(...casEventLines(plan));
     saleConflicts.push(...(plan.conflicts || []));
@@ -8009,7 +8015,9 @@ function bpImportResolveCas(bundle) {
     const holdingsOf = (id) => accounts.find((item) => item.id === id)?.holdings || [];
     const plan = casReplacePlan({ parsed: base?.parsed || {}, existing, holdings: [],
       events: movements, assetId: extra.assetId,
-      accounts: [extra.boId], route: true, asOf: bundle.asOf || "", confirmed: false });
+      accounts: [extra.boId], route: true, asOf: bundle.asOf || "", confirmed: false,
+      existingAsOf: casAccountAsOf(metaOf(
+        bpImportAccountRow(extra.assetId)?.account)) });
     saleLines.push(...casEventLines(plan));
     saleConflicts.push(...(plan.conflicts || []));
     saleWarnings.push(...(plan.warnings || []));
@@ -12038,7 +12046,9 @@ window.bpCasFile = async (file, hostId = "cas-host") => {
         const plan = casReplacePlan({ parsed: cas, existing, holdings: mine,
           events: movements, assetId: account.assetId || account.boId,
           asOf: cas.asOf || "", confirmed: false,
-          accounts: [account.boId], route: true });
+          accounts: [account.boId], route: true,
+          existingAsOf: casAccountAsOf(metaOf(
+            assets.find((item) => item.id === account.assetId))) });
         salePlans.push(plan);
         if (!account.assetId) continue;
         const linked = linkedCostPortfolios(account.assetId, assets, rowsOf)
@@ -12066,7 +12076,9 @@ window.bpCasFile = async (file, hostId = "cas-host") => {
         const plan = casReplacePlan({ parsed: cas,
           existing: group.assetId ? rowsOf(group.assetId) : [], holdings,
           events: movements, assetId: group.assetId || key,
-          asOf: cas.asOf || "", confirmed: false, accounts: [], route: true });
+          asOf: cas.asOf || "", confirmed: false, accounts: [], route: true,
+          existingAsOf: casAccountAsOf(metaOf(
+            assets.find((item) => item.id === group.assetId))) });
         salePlans.push(plan);
       }
     }
@@ -13566,6 +13578,7 @@ window.bpCasManualPreview = async (hostId, assetId) => {
   if (!card?.cas || !host || !assetId) return;
   const store = await import("./db.js");
   const existing = await store.listHoldings(assetId);
+  const account = (await store.listAccounts()).find((item) => item.id === assetId);
   const importDay = new Date().toISOString().slice(0, 10);
   // A positive-unit folio row is never the manual demat's row, and its movement
   // is not the manual demat's event. The writer reads the same two lists.
@@ -13573,7 +13586,8 @@ window.bpCasManualPreview = async (hostId, assetId) => {
   const events = casManualTargetEvents(card.cas.transactions, card.cas.holdings);
   const plan = casReplacePlan({ parsed: card.cas, existing, holdings,
     events, assetId, asOf: card.cas.asOf || "",
-    confirmed: false, accounts: [], route: true, manualTarget: true });
+    confirmed: false, accounts: [], route: true, manualTarget: true,
+    existingAsOf: casAccountAsOf(metaOf(account)) });
   host.innerHTML = casSaleHtml(casEventLines(plan), plan.conflicts || [],
     plan.warnings || []);
 };
@@ -13964,10 +13978,15 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
     // The preview and the writer call the same planner. Count what the file adds
     // and keeps, and name separately the rows a replace would remove.
     let replacing = 0;
+    let ownedReplacing = 0;
     let incoming = 0;
+    let adding = 0;
+    let keeping = 0;
     let removing = 0;
     let removingPaise = 0;
     let staying = 0;
+    let stale = false;
+    let staleAsOf = "";
     const wouldDrop = [];
     for (const [assetId, holdings] of byAsset) {
       const existing = await store.listHoldings(assetId);
@@ -13977,7 +13996,9 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
       const folioAccount = isFolioAccount(asset);
       // The planner compares the file's own date, not the fallback to today:
       // an undated file must never look newer than the account it would replace.
-      const existingAsOf = String(metaOf(asset).holdings_as_of || "").slice(0, 10);
+      // A buy-only estimate is not a custody date, so a statement may replace it.
+      const accountMeta = metaOf(asset);
+      const existingAsOf = casAccountAsOf(accountMeta);
       const preview = casReplacePlan({ parsed: cas, existing, holdings,
         asOf: cas.asOf || "", existingAsOf,
         events, assetId, merge: folioAccount,
@@ -13985,12 +14006,22 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
         manualTarget: !!manualTargetId && manualTargetId === assetId });
       replacing += existing.length;
       incoming += holdings.length;
-      removing += preview.wouldDrop.length;
-      removingPaise += preview.wouldDropPaise;
-      staying += preview.absent.length - preview.wouldDrop.length
-        + preview.manualKept + (preview.keptLots || 0);
-      for (const row of preview.wouldDrop) {
-        wouldDrop.push({ ...row, account: asset?.label || "" });
+      adding += preview.added || 0;
+      if (preview.snapshotOwned) {
+        ownedReplacing += existing.length;
+        removing += preview.wouldDrop.length;
+        removingPaise += preview.wouldDropPaise;
+        staying += preview.absent.length - preview.wouldDrop.length
+          + preview.manualKept + (preview.keptLots || 0);
+        for (const row of preview.wouldDrop) {
+          wouldDrop.push({ ...row, account: asset?.label || "" });
+        }
+      } else {
+        keeping += preview.heldBack || 0;
+        if (existing.length) {
+          stale = true;
+          if (!staleAsOf) staleAsOf = existingAsOf;
+        }
       }
     }
     const replaceGate = replacing && !confirmed && !movementsOnly;
@@ -14042,20 +14073,10 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
         ask.id = `cas-confirm-${key}`;
         host.insertAdjacentElement("afterend", ask);
       }
-      ask.innerHTML = `<div class="card pad import-wrong">
-        <b>Replace ${replacing} existing holding${replacing === 1 ? "" : "s"} with ${incoming}
-          from the ${esc(cas.depository || "demat")} statement?</b>
-        <div class="muted">${removing
-          ? `${removing} holding${removing === 1 ? "" : "s"} not named in this statement will be removed.`
-          : "No holding will be removed."}${staying
-          ? ` ${staying} other${staying === 1 ? "" : "s"} stay unchanged.` : ""}</div>
-        <div class="muted">It writes into ${places} account${places === 1 ? "" : "s"}.
-          A backup is saved first, and nothing is written until you confirm.</div>
-        <div class="import-actions">
-          <button class="btn primary" onclick="bpCasImportConfirm('${key}')">
-            Replace and import</button>
-          <button class="btn" onclick="bpCasImportCancel('${key}')">Cancel</button>
-        </div></div>`;
+      ask.innerHTML = casConfirmHtml({ key, depository: cas.depository || "", places,
+        statementAsOf: String(cas.asOf || "").slice(0, 10),
+        accountAsOf: staleAsOf, incoming, adding, replacing: ownedReplacing,
+        keeping, removing, staying, stale });
       ask.scrollIntoView({ block: "nearest", behavior: "smooth" });
       return;
     }
@@ -14082,7 +14103,9 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
       // account is a folio even when its subtype is blank.
       const folioAccount = isFolioAccount(asset);
       // Same two values the preview read, so the row it showed is the row stored.
-      const existingAsOf = String(metaOf(asset).holdings_as_of || "").slice(0, 10);
+      // A buy-only estimate is not a custody date, so a statement may replace it.
+      const accountMeta = metaOf(asset);
+      const existingAsOf = casAccountAsOf(accountMeta);
       const plan = casReplacePlan({ parsed: cas, existing, holdings,
         asOf: cas.asOf || "", existingAsOf,
         events, assetId,
@@ -14142,14 +14165,7 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
         // The writer only runs for a statement that owns the snapshot, but keep
         // the date monotonic here too: a stale statement must never relabel a
         // newer account even if it reaches this far.
-        const currentAsOf = String(meta.holdings_as_of || "").slice(0, 10);
-        const incomingAsOf = String(asOf || "").slice(0, 10);
-        const ownsSnapshot = !currentAsOf || !incomingAsOf || incomingAsOf >= currentAsOf;
-        const nextMeta = { ...meta,
-          holdings_source: ownsSnapshot ? "cas" : (meta.holdings_source || "broker"),
-          holdings_as_of: ownsSnapshot
-            ? (incomingAsOf || currentAsOf)
-            : currentAsOf,
+        const nextMeta = { ...casSnapshotMetaAfter(meta, cas),
           holdings_file: sources.join(" · "), holdings_files: sources };
         const home = (route.accounts || []).find((h) => h.assetId === assetId);
         const dpName = String(home?.dpName || "").trim();

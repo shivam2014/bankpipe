@@ -211,7 +211,7 @@ test("an old demat fund duplicate is a would-drop, never a silent delete", () =>
   const parsed = { holdings: [{ valuePaise: 1000 }], printedTotalPaise: 1000,
     counts: { quarantined: 0 }, transactions: [] };
   const preview = casReplacePlan({ parsed, existing, holdings: [], asOf: TODAY,
-    confirmed: false, assetId: "d1" });
+    confirmed: false, assetId: "d1", existingAsOf: "" });
   assert.equal(preview.preserveAbsent, true);
   assert.equal(preview.wouldDrop.length, 1);
   assert.equal(preview.wouldDrop[0].isin, ISIN_AXIS);

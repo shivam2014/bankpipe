@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { accountFieldState, accountMatches, groupBundles, movementAccountGap,
   planMerge } from "./import-flow.js";
-import { casClosedRow, casGroupByAsset, casHoldingLabel, casImportHoldings,
+import { casAccountAsOf, casClosedRow, casGroupByAsset, casHoldingLabel,
+  casImportHoldings,
   casImportUnits, casManualTargetEvents, casPreviewAccounts, casReplacePlan, casSafety,
   casWritableHoldings, linkedCostPortfolios, planLinkedSales } from "./cas-apply.js";
 import { casRoute } from "./cas.js";
@@ -54,7 +55,7 @@ function pageHarness(state) {
     "linkedCostPortfolios", "planLinkedSales", "casPreviewAccounts",
     "movementAccountGap", "casSafety", "isFolioAccount", "normalizeFolio",
     "folioTail", "esc", "jsArg", "money", "casSoldLines", "casHoldingLabel", "boId",
-    "createProposal",
+    "createProposal", "casAccountAsOf", "metaOf",
     `${source}
      return { bpImportResolveCas, bpImportCasRow, bpImportCasAccountsHtml };`,
   )(accountMatches, planMerge, accountFieldState,
@@ -63,12 +64,17 @@ function pageHarness(state) {
     casWritableHoldings, casReplacePlan, linkedCostPortfolios, planLinkedSales,
     casPreviewAccounts, movementAccountGap, casSafety, isFolioAccount,
     normalizeFolio, folioTail, esc, jsArg, money, casSoldLines, casHoldingLabel, boId,
-    createProposal);
+    createProposal, casAccountAsOf, metaOf);
 }
 
 // planMerge is only called by the plan builder the page already ships. The
 // harness takes it as a dependency so the resolver runs unchanged.
 const money = (paise) => String(paise);
+function metaOf(account) {
+  if (!account || !account.meta) return {};
+  if (typeof account.meta === "object") return account.meta;
+  try { return JSON.parse(account.meta) || {}; } catch (e) { return {}; }
+}
 
 const holding = (n, bo, over = {}) => ({
   isin: isin(n), label: `TEST EQUITY ${n}`, kind: "equity",

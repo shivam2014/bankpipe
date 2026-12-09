@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { casApplyRows, casClosedRow, casHoldingLabel, casImportHoldings,
-  casManualTargetEvents, casManualTargetRows, casUnhomedMovements,
+  casManualTargetEvents, casManualTargetRows, casSnapshotMetaAfter,
+  casUnhomedMovements,
   casReplacePlan, casSafety } from "./cas-apply.js";
 
 const ISIN_A = "INE000000031";
@@ -62,7 +63,7 @@ test("a debit movement still allocates the cost of the units it removes", () => 
   };
   const plan = casReplacePlan({ parsed, existing: [existingBroker({ quantity: 10,
     cost_paise: 100000 })], holdings: parsed.holdings, asOf: "2026-11-05",
-  assetId: "demat-a" });
+  assetId: "demat-a", existingAsOf: "" });
   const live = plan.rows.find((row) => !row.disposed_at);
   const sold = plan.rows.find((row) => row.disposed_at);
   assert.equal(live.quantity, 8);
@@ -195,7 +196,7 @@ test("a statement with no printed total cannot remove a row, and names what a re
   assert.match(safety.note, /prints no total/i);
 
   const plan = casReplacePlan({ parsed, existing, holdings: parsed.holdings,
-    asOf: "2026-10-31", confirmed: true });
+    asOf: "2026-10-31", confirmed: true, existingAsOf: "" });
   assert.equal(plan.ok, true);
   assert.equal(plan.preserveAbsent, true);
   assert.equal(plan.dropped.length, 0);
@@ -216,7 +217,8 @@ test("the no-total replace needs the explicit override and removes those rows", 
     printedTotalPaise: null,
   };
   const plan = casReplacePlan({ parsed, existing, holdings: parsed.holdings,
-    asOf: "2026-10-31", confirmed: true, replaceWithoutTotal: true });
+    asOf: "2026-10-31", confirmed: true, replaceWithoutTotal: true,
+    existingAsOf: "" });
   assert.equal(plan.ok, true);
   assert.equal(plan.preserveAbsent, false);
   assert.deepEqual(plan.dropped.map((row) => row.isin), [ISIN_B]);
@@ -233,9 +235,10 @@ test("the override belongs to one plan and is not inherited by the next", () => 
     printedTotalPaise: null,
   };
   const asked = casReplacePlan({ parsed, existing, holdings: parsed.holdings,
-    asOf: "2026-10-31", confirmed: true, replaceWithoutTotal: true });
+    asOf: "2026-10-31", confirmed: true, replaceWithoutTotal: true,
+    existingAsOf: "" });
   const next = casReplacePlan({ parsed, existing, holdings: parsed.holdings,
-    asOf: "2026-10-31", confirmed: true });
+    asOf: "2026-10-31", confirmed: true, existingAsOf: "" });
   assert.equal(asked.preserveAbsent, false);
   assert.equal(next.preserveAbsent, true);
   assert.equal(next.dropped.length, 0);
@@ -266,14 +269,14 @@ test("the preview and the writer agree on absent rows", () => {
     printedTotalPaise: 400000,
   };
   const preview = casReplacePlan({ parsed, existing, holdings: [casHolding()],
-    asOf: "2026-10-31", confirmed: false });
+    asOf: "2026-10-31", confirmed: false, existingAsOf: "" });
   assert.equal(preview.ok, true);
   assert.equal(preview.preserveAbsent, true);
   assert.equal(preview.rows.length, 2);
   assert.equal(preview.dropped.length, 0);
 
   const write = casReplacePlan({ parsed, existing, holdings: [casHolding()],
-    asOf: "2026-10-31", confirmed: true });
+    asOf: "2026-10-31", confirmed: true, existingAsOf: "" });
   assert.equal(write.ok, true);
   assert.equal(write.preserveAbsent, false);
   assert.equal(write.rows.length, 1);
@@ -393,7 +396,8 @@ test("a complete CAS keeps two different lots instead of collapsing them", () =>
     printedTotalPaise: 400000,
   };
   const plan = casReplacePlan({ parsed, existing: [manual, report],
-    holdings: parsed.holdings, asOf: "2026-08-31", confirmed: true });
+    holdings: parsed.holdings, asOf: "2026-08-31", confirmed: true,
+    existingAsOf: "" });
   const live = plan.rows.filter((row) => !row.disposed_at);
   assert.equal(live.length, 2);
   assert.deepEqual(live.map((row) => row.purchase_date).sort(),
@@ -518,6 +522,38 @@ test("an older CAS does not overwrite the units and values of a newer row", () =
   assert.equal(kept.quantity, 100);
   assert.equal(kept.value_paise, 1000000);
   assert.equal(kept.as_of, "2026-11-05");
+});
+
+test("an undated CAS does not stamp the writer's today on the account", () => {
+  const meta = { holdings_as_of: "2026-11-05", holdings_source: "cas" };
+  // The old writer compared the fallback to today, not the statement's date.
+  const undated = casSnapshotMetaAfter(meta, { asOf: "" }, { today: "2026-12-10" });
+  assert.equal(undated.holdings_as_of, "2026-11-05");
+  assert.equal(undated.holdings_source, "cas");
+
+  const older = casSnapshotMetaAfter(meta, { asOf: "2026-10-31" }, { today: "2026-12-10" });
+  assert.equal(older.holdings_as_of, "2026-11-05");
+
+  const newer = casSnapshotMetaAfter(meta, { asOf: "2026-11-06" }, { today: "2026-12-10" });
+  assert.equal(newer.holdings_as_of, "2026-11-06");
+  assert.equal(newer.holdings_source, "cas");
+});
+
+test("a caller that omits the account date never moves the numbers", () => {
+  const parsed = {
+    asOf: "2026-10-31",
+    holdings: [casHolding()],
+    counts: { rows: 1, quarantined: 0 },
+    printedTotalPaise: 400000,
+  };
+  // No existingAsOf: the old default handed the snapshot over silently.
+  const plan = casReplacePlan({ parsed, existing: [existingBroker()],
+    holdings: parsed.holdings, asOf: parsed.asOf });
+  const row = plan.rows.find((entry) => entry.security_id === ISIN_A);
+  assert.equal(row.quantity, 100);
+  assert.equal(row.value_paise, 1000000);
+  assert.equal(row.as_of, "2026-11-05");
+  assert.equal(plan.snapshotOwned, false);
 });
 
 test("a manual target takes an unnamed movement even with no row", () => {

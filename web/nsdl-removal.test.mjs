@@ -138,7 +138,7 @@ function planFixture(data, { printedTotal = true } = {}) {
   });
   const eventPlan = casReplacePlan({ parsed, existing: data.holdings, holdings: eventRows,
     events: [], assetId: "demat-1", accounts: [BO], route: true, asOf: AS_OF,
-    confirmed: false });
+    confirmed: false, existingAsOf: "" });
   const bundle = { key: "cas", family: "cas", asOf: AS_OF, rows: data.rows,
     files: [], bundles: [], base: { parsed }, plan, casSafety: casSafety(parsed),
     ready: true, needsChoice: false, movementBlocked: false,
@@ -219,7 +219,7 @@ test("the writer drops the three named rows and writes fifteen", () => {
   const { planRows, parsed } = planFixture(data);
   const write = casReplacePlan({ parsed, existing: data.holdings, holdings: planRows,
     events: [], assetId: "demat-1", accounts: [BO], route: true, asOf: AS_OF,
-    confirmed: true });
+    confirmed: true, existingAsOf: "" });
 
   assert.equal(write.preserveAbsent, false, "a complete statement may replace");
   assert.equal(write.rows.length, 15, "fifteen rows survive");
@@ -231,7 +231,8 @@ test("the writer drops the three named rows and writes fifteen", () => {
 
   const kept = casReplacePlan({ parsed: { ...parsed, printedTotalPaise: null },
     existing: data.holdings, holdings: planRows, events: [], assetId: "demat-1",
-    accounts: [BO], route: true, asOf: AS_OF, confirmed: true });
+    accounts: [BO], route: true, asOf: AS_OF, confirmed: true,
+    existingAsOf: "" });
   assert.equal(kept.preserveAbsent, true, "a missing total keeps every row");
   assert.equal(kept.rows.length, 18);
 });

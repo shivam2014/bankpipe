@@ -3550,7 +3550,7 @@ export function applyBrokerStatement({ incoming = {}, existing = {}, today } = {
 
 // A record that says DigiFinn supplied the position is a buy-only estimate,
 // whatever date it also carries. A real custody report replaces it.
-const provisionalMeta = (meta) => {
+export const provisionalMeta = (meta) => {
   if (!meta) return false;
   const source = String(meta.holdings_source || "");
   return source === "digifinn"

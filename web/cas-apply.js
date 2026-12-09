@@ -8,7 +8,7 @@ import { casTotals } from "./cas.js";
 import { bondHomeOf, bondMaturity, carryBrokerFields, isLiveBondRow } from "./bonds.js";
 import { boId } from "./bo-id.js";
 import { folioKey, normalizeFolio } from "./folio.js";
-import { compareAsOf } from "./import-flow.js";
+import { compareAsOf, provisionalMeta } from "./import-flow.js";
 
 // The month words a bond label can already carry. `en-IN` prints September as
 // "Sept", four letters, so the old three-letter guard missed it and appended
@@ -1061,6 +1061,45 @@ export function casApplyRows({ existing = [], holdings = [], asOf = "",
 }
 
 /**
+ * The account's holdings date, with a buy-only estimate treated as undated.
+ * @param {object} meta the account meta on file
+ * @returns {string}
+ */
+export function casAccountAsOf(meta = {}) {
+  return provisionalMeta(meta) ? "" : String(meta.holdings_as_of || "").slice(0, 10);
+}
+
+/**
+ * Whether a statement may claim the account's holdings snapshot. The
+ * statement's own date must be strictly newer than the date the account is
+ * valued as on. An omitted account date is a caller error and fails closed; an
+ * explicit empty date means the account has none, so any statement may claim it.
+ * @param {{asOf?: string, existingAsOf?: string}} input
+ * @returns {boolean}
+ */
+export function casOwnsSnapshot({ asOf = "", existingAsOf } = {}) {
+  if (existingAsOf === undefined) return false;
+  if (!existingAsOf) return true;
+  return compareAsOf(asOf, existingAsOf).relation === "newer";
+}
+
+/**
+ * The account snapshot fields after a CAS write. The statement's own date is
+ * the only date that may move them, so an undated file never claims today.
+ * @param {object} meta the account meta on file
+ * @param {object} parsed the parsed statement
+ * @returns {object}
+ */
+export function casSnapshotMetaAfter(meta = {}, parsed = {}) {
+  const currentAsOf = casAccountAsOf(meta);
+  const incomingAsOf = String(parsed.asOf || "").slice(0, 10);
+  const owns = casOwnsSnapshot({ asOf: incomingAsOf, existingAsOf: currentAsOf });
+  return { ...meta,
+    holdings_source: owns ? "cas" : (meta.holdings_source || "broker"),
+    holdings_as_of: owns ? (incomingAsOf || currentAsOf) : currentAsOf };
+}
+
+/**
  * The one decision the preview and the writer share. A blocked statement
  * returns the existing rows unchanged, so calling it is safe even when the UI
  * has not checked first. Absent rows are preserved unless the statement is
@@ -1076,7 +1115,7 @@ export function casApplyRows({ existing = [], holdings = [], asOf = "",
  * @returns {object}
  */
 export function casReplacePlan({ parsed = {}, existing = [], holdings = [], events = null,
-  assetId = "", asOf = parsed?.asOf || "", existingAsOf = "", confirmed = false, merge = false,
+  assetId = "", asOf = parsed?.asOf || "", existingAsOf, confirmed = false, merge = false,
   safety = null, accounts = [], route = false, manualTarget = false,
   replaceWithoutTotal = false } = {}) {
   const verdict = safety || casSafety(parsed);
@@ -1084,7 +1123,8 @@ export function casReplacePlan({ parsed = {}, existing = [], holdings = [], even
     return { ok: false, blocked: true, safety: verdict, rows: existing, absent: [],
       dropped: [], wouldDrop: [], wouldDropPaise: 0, manualKept: 0, keptLots: 0,
       keptNewer: 0, keptEvents: 0, carried: 0, preserveAbsent: true, events: [],
-      sold: [], conflicts: [], warnings: [] };
+      sold: [], conflicts: [], warnings: [], snapshotOwned: false, heldBack: 0,
+      added: 0 };
   }
   const movements = events === null ? (parsed?.transactions || []) : (events || []);
   // Only this target's movements can pin a row it does not name. A sale that
@@ -1114,21 +1154,22 @@ export function casReplacePlan({ parsed = {}, existing = [], holdings = [], even
   // may add rows the account does not hold and fill empty fields; it must never
   // move the units, value or row date of a row already on file. The preview and
   // the writer share this decision because both call this planner.
-  const newerSnapshot = !existingAsOf
-    || compareAsOf(asOf, existingAsOf).relation === "newer";
-  const heldByIsin = new Set();
-  if (!newerSnapshot) {
-    for (const row of existing || []) {
-      if (row.disposed_at) continue;
-      if (!((Number(row.quantity) || 0) > 0)) continue;
-      const isin = String(row.security_id || row.isin || "").toUpperCase();
-      if (isin) heldByIsin.add(isin);
-    }
+  const newerSnapshot = casOwnsSnapshot({ asOf, existingAsOf });
+  const liveIsins = new Set();
+  for (const row of existing || []) {
+    if (row.disposed_at) continue;
+    if (!((Number(row.quantity) || 0) > 0)) continue;
+    const isin = String(row.security_id || row.isin || "").toUpperCase();
+    if (isin) liveIsins.add(isin);
   }
+  const held = (holding) =>
+    liveIsins.has(String(holding?.isin || holding?.security_id || "").toUpperCase());
   // Filter by the same expression casApplyRows uses to name a parsed row, so a
   // row it cannot match is still handed over instead of vanishing.
   const snapshotHoldings = newerSnapshot ? holdings : (holdings || []).filter((holding) =>
-    !heldByIsin.has(String(holding?.isin || holding?.security_id || "").toUpperCase()));
+    !held(holding));
+  const added = snapshotHoldings.filter((holding) => !held(holding)).length;
+  const heldBack = (holdings || []).length - snapshotHoldings.length;
   // A stale statement cannot delete a row it does not name either: the gate
   // keeps every row on file, whichever plan the caller asked for.
   const preserveAbsent = !newerSnapshot || merge
@@ -1138,10 +1179,13 @@ export function casReplacePlan({ parsed = {}, existing = [], holdings = [], even
   // A folio account merges by design, and a gated plan never offers a removal.
   const wouldDrop = newerSnapshot && !merge ? (applied.wouldDrop || []) : [];
   const warnings = [...(applied.warnings || [])];
-  if (!newerSnapshot && heldByIsin.size) {
-    warnings.push(`The rows on file are valued as on ${existingAsOf}, and this statement `
-      + `is ${asOf ? `dated ${asOf}` : "undated"}. Their units, value and date stay; `
-      + "the file can only add rows the account does not hold.");
+  if (!newerSnapshot && heldBack) {
+    warnings.push(existingAsOf
+      ? `The rows on file are valued as on ${existingAsOf}, and this statement `
+        + `is ${asOf ? `dated ${asOf}` : "undated"}. Their units, value and date stay; `
+        + "the file can only add rows the account does not hold."
+      : "The account's date was not supplied, so the rows on file were kept. Their "
+        + "units, value and date stay; the file can only add rows the account does not hold.");
   }
   const wouldDropPaise = wouldDrop.reduce((total, row) =>
     total + (Number(row.value_paise) || 0), 0);
@@ -1174,7 +1218,7 @@ export function casReplacePlan({ parsed = {}, existing = [], holdings = [], even
   if (!movements.length) {
     return { ok: true, blocked: false, safety: verdict, preserveAbsent, ...applied,
       wouldDrop, wouldDropPaise, events: [], sold: [], conflicts: [],
-      warnings };
+      warnings, snapshotOwned: newerSnapshot, heldBack, added };
   }
   const result = applyCasEvents(baseRows, movements, { asOf, assetId, accounts, route,
     manualTarget, known: parsed?.holdings || [] });
@@ -1187,6 +1231,7 @@ export function casReplacePlan({ parsed = {}, existing = [], holdings = [], even
     skipped: result.skipped,
     conflicts: result.conflicts,
     warnings: [...warnings, ...(result.warnings || [])],
+    snapshotOwned: newerSnapshot, heldBack, added,
   };
 }
 
