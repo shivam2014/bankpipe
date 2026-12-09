@@ -9,6 +9,13 @@ export const ZERODHA_HEADER = [
 ];
 export const ZERODHA_ROW = ["TESTPOWER", "INE000000028", 70, 191.2386];
 export const ZERODHA_MISSING_ISIN = ["TESTMISSING", "", 25, 100];
+export const ZERODHA_SECURITY_WITH_REPORT_WORD = ["HDFC INVESTMENT TRUST", "", 25, 100];
+export const ZERODHA_SECURITY_WITH_REPORT_WORD_VALID =
+  ["HDFC INVESTMENT TRUST", "INE000000028", 70, 191.2386];
+export const ZERODHA_SECURITY_WITH_OLD_REPORT_WORD =
+  ["HDFC SUMMARY INDUSTRIES", "", 25, 100];
+export const ZERODHA_SECURITY_WITH_OLD_REPORT_WORD_VALID =
+  ["HDFC SUMMARY INDUSTRIES", "INE000000028", 70, 191.2386];
 export const ZERODHA_NEGATIVE_QTY = ["TESTNEG", "INE000000099", -5, 100];
 export const ZERODHA_ZERO_QTY = ["TESTZERO", "INE000000010", 0, 100];
 
@@ -20,6 +27,18 @@ export const PORTFOLIO_ROW = [
 ];
 export const PORTFOLIO_MISSING_ISIN = [
   "", "10.00% TEST BOND 31 DEC 2030", "23 Oct 2026", 25, 100000,
+];
+export const PORTFOLIO_SECURITY_WITH_REPORT_WORD = [
+  "", "HDFC INVESTMENT TRUST", "23 Oct 2026", 25, 100000,
+];
+export const PORTFOLIO_SECURITY_WITH_REPORT_WORD_VALID = [
+  "INE000000028", "HDFC INVESTMENT TRUST", "23 Oct 2026", 70, 100000,
+];
+export const PORTFOLIO_SECURITY_WITH_OLD_REPORT_WORD = [
+  "", "HDFC SUMMARY INDUSTRIES 2030", "23 Oct 2026", 25, 100000,
+];
+export const PORTFOLIO_SECURITY_WITH_OLD_REPORT_WORD_VALID = [
+  "INE000000028", "HDFC SUMMARY INDUSTRIES 2030", "23 Oct 2026", 70, 100000,
 ];
 export const PORTFOLIO_NEGATIVE_QTY = [
   "INE000000099", "9.00% TEST BOND 31 DEC 2027", "", -5, 100000,
@@ -35,6 +54,7 @@ export const ZERODHA_NOISE = {
   "sub total in the name column": ["Sub Total", "", 70, 191.2386],
   "total marker in the ISIN column": ["", "TOTAL", 70, 191.2386],
   "multi-word total in the ISIN column": ["", "Total Investment Value", 70, 191.2386],
+  "total label outside the old word list": ["", "Total Portfolio Worth", 70, 191.2386],
   "text-only footer in the ISIN column":
     ["", "This is a computer generated report", "", ""],
   "summary block with Invested Value in the ISIN column":
@@ -58,6 +78,8 @@ export const PORTFOLIO_NOISE = {
   "total marker in the ISIN column": ["TOTAL", "", "", 20, 200000],
   "multi-word total in the ISIN column":
     ["Total Investment Value", "", "", 20, 200000],
+  "total label outside the old word list":
+    ["Total Portfolio Worth", "", "", 20, 200000],
   "text-only footer in the ISIN column":
     ["This is a computer generated report", "", "", "", ""],
   "summary block with Invested Value in the ISIN column":

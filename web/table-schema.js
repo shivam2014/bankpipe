@@ -350,16 +350,11 @@ export function findHeaderRow(rows, schema, { maxScan = HEADER_SCAN_LIMIT } = {}
 
 // --- holding-shaped rows ----------------------------------------------------
 
-// A total names itself in the whole cell, so a security called "Total Gas" is
-// not a total. The forms the exports print are Total, Grand Total, Portfolio
-// Total, Sub Total and longer labels such as Total Investment Value. The tail
-// is a list of total words, not a column whitelist: the label itself has to
-// consume the whole cell.
-const TOTAL_WORD =
-  "(?:value|amount|investment|cost|expected|future|current|market|interest|principal|payment|gain|loss|quantity|qty|units)";
-const TOTAL_LABEL = new RegExp(
-  `^(?:(?:grand|portfolio|sub)\\s*)*total(?:\\s+${TOTAL_WORD})*\\s*(?:\\([^)]*\\))?\\s*[:\\-]?\\s*$`,
-  "i");
+// A total label starts with a total prefix. The tail can be any words, so
+// "Total Investment Value" is covered without a word list. A security literally
+// named "Total ..." is read as a report line; that is the accepted trade for a
+// simple rule the exports can rely on.
+const TOTAL_LABEL = /^(?:grand\s+total|portfolio\s+total|sub\s+total|total)\b/i;
 
 /** True for a total row's label or a total marker in the ISIN column. */
 export function isTotalLabel(value) {
@@ -384,12 +379,36 @@ export function isDateOnly(value) {
   return !!match && s.replace(match[0], "").replace(/[^A-Za-z0-9]/g, "") === "";
 }
 
-const REPORT_PHRASE =
-  /\b(?:report|statement|summary|generated|computer|page|note|disclaimer|as\s+of|please|terms?|conditions?|unless|date|invested\s+value|investment\s+value|present\s+value|market\s+value|current\s+value|net\s+worth)\b/i;
+// A report line names itself with the whole cell. Matching a word inside a
+// name would skip "HDFC Investment Trust"; equality keeps a real security.
+const REPORT_LABELS = new Set([
+  "report",
+  "statement",
+  "statement of account",
+  "summary",
+  "portfolio summary",
+  "holdings summary",
+  "note",
+  "notes",
+  "disclaimer",
+  "page",
+  "date",
+  "as of",
+  "as of date",
+  "report date",
+  "computer generated report",
+  "this is a computer generated report",
+  "invested value",
+  "investment value",
+  "present value",
+  "market value",
+  "current value",
+  "net worth",
+]);
 
-/** A report line names itself in prose, not as a security. */
+/** A report line names itself with the whole label, never a word inside one. */
 export function isReportPhrase(value) {
-  return REPORT_PHRASE.test(text(value));
+  return REPORT_LABELS.has(text(value).toLowerCase());
 }
 
 /** A security name is not a total, a report phrase or a date. */
