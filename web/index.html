@@ -10414,9 +10414,10 @@ async function bpImportSendToBank(entry) {
   bpImportInboxStatus("Bank statement added to the queue.");
 }
 
-// The ready gate. A parser names the rows it could not read; a file with one
-// is refused before it can be planned or written. The inbox read throws this
-// refusal, and the queue keeps the file as an error row.
+// The ready gate. A holdings parser names the rows it could not read; a file
+// with one is refused before it can be planned or written. The inbox read
+// throws this refusal, and the queue keeps the file as an error row. Other
+// report readers join the contract when they carry `unreadable`.
 function bpImportReadyGate(parsed, name) {
   const error = unreadableMessage(parsed, name);
   return error ? { ready: false, error } : { ready: true, error: "" };
@@ -10633,9 +10634,15 @@ async function bpImportInboxReadOne(entry) {
       const wb = XLSX.read(entry.bytes, { type: "array" });
       const sheets = wb.SheetNames.map((name) => sheetRows(wb.Sheets[name], true));
       let detectedSheet = null;
-      for (const sheet of sheets) {
+      let detectedSheetName = "";
+      for (const [index, sheet] of sheets.entries()) {
         const found = detectImportFile({ matrix: sheet });
-        if (found.kind !== "unknown") { detected = found; detectedSheet = sheet; break; }
+        if (found.kind !== "unknown") {
+          detected = found;
+          detectedSheet = sheet;
+          detectedSheetName = wb.SheetNames[index] || "";
+          break;
+        }
       }
       if (detected.kind === "unknown") {
         // A bank export has no holdings header of its own. Let the bank reader
@@ -10644,7 +10651,7 @@ async function bpImportInboxReadOne(entry) {
         return;
       }
       if (detected.kind === "digifinn-portfolio") {
-        const parsed = parsePortfolioMatrix(detectedSheet, entry.name);
+        const parsed = parsePortfolioMatrix(detectedSheet, entry.name, detectedSheetName);
         if (!parsed) throw new Error("That is not the DigiFinn holdings report.");
         if (parsed.error) throw new Error(parsed.error);
         entry.parsed = parsed;

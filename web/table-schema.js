@@ -348,6 +348,39 @@ export function findHeaderRow(rows, schema, { maxScan = HEADER_SCAN_LIMIT } = {}
     nearest: nearest ? { ...nearest } : null };
 }
 
+// --- holding-shaped rows ----------------------------------------------------
+
+// A total names itself in the whole cell, so a security called "Total Gas" is
+// not a total. The forms the exports print are Total, Grand Total, Portfolio
+// Total and Sub Total.
+const TOTAL_LABEL =
+  /^(?:(?:grand|portfolio|sub)\s*)*total(?:\s+(?:value|amount|investment|cost))?\s*[:\-]?\s*$/i;
+
+/** True for a total row's label or a total marker in the ISIN column. */
+export function isTotalLabel(value) {
+  return TOTAL_LABEL.test(text(value));
+}
+
+const DATE_LIKE =
+  /(?:\b\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}\b|\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}\s+[A-Za-z]{3,9}\s+\d{2,4}\b)/;
+
+/** A date printed in a cell is a footer token, not an ISIN attempt. */
+export function isDateLike(value) {
+  const s = text(value);
+  return !!s && (DATE_LIKE.test(s) || !!parseDate(s));
+}
+
+/** A plain number in the ISIN column is a footer token, not an ISIN attempt. */
+export function isNumericLike(value) {
+  const s = text(value);
+  return !!s && /^[-+]?\d[\d,.\s]*$/.test(s) && parseAmount(s) !== null;
+}
+
+/** A repeated header below the first one is still a header, not a data row. */
+export function isRepeatedHeader(row, schema) {
+  return findHeaderRow([row], schema).index >= 0;
+}
+
 /** Every required field's human name, for a refusal that lists what it wanted. */
 export function requiredLabels(schema) {
   return Object.entries(schema || {})
@@ -465,11 +498,14 @@ export function readDate(row, columns, field, { where, schema, rowNumber, requir
  */
 
 /**
- * The sentence a result's `unreadable` list becomes. The parser contract is
- * `{ rows, skipped, unreadable }`: `skipped` is a blank or a total that was
- * never a holding, and `unreadable` is a row that should have been one. The
- * import gate refuses a file with a non-empty list, so a partial read cannot
- * become a silent partial import. Returns "" when every row was read.
+ * The sentence a holdings result's `unreadable` list becomes. The holdings
+ * parser contract is `{ rows, skipped, unreadable }`: `skipped` is a blank,
+ * total, header or footer that was never a holding, and `unreadable` is a row
+ * that should have been one. The import gate refuses a holdings file with a
+ * non-empty list, so a partial holdings read cannot become a silent partial
+ * import. Other reports are not covered yet; the transactions report still
+ * drops a malformed ISIN and is a separate task. Returns "" when every row was
+ * read.
  * @param {{unreadable?: UnreadableRow[], fileName?: string}} result
  * @param {string} [file]
  */

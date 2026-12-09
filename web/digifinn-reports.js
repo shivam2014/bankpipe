@@ -11,7 +11,8 @@ import { parseCsv, cleanCell, parseNumber, parseMoney, parsePayouts, parseCashfl
 import { parseBondLabel, inferFace } from "./bonds.js";
 import { findHeaderRow, headerKey, headerMessage, cellText, readDate,
   readNumber, readMoney, refusalResult, refusalOf, tableWhere, parseDate,
-  parseDateDetail } from "./table-schema.js";
+  parseDateDetail, isTotalLabel, isDateLike, isNumericLike,
+  isRepeatedHeader } from "./table-schema.js";
 
 const norm = (s) => cleanCell(s).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
@@ -191,9 +192,9 @@ function portalDate(row, cols, field, options) {
     iso: `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}` };
 }
 
-function portfolioFromRows(matrix, fileName = "") {
+function portfolioFromRows(matrix, fileName = "", sheet = "") {
   const rows = cleanRows(matrix);
-  const where = { file: fileName, table: "Portfolio Report" };
+  const where = { file: fileName, sheet, table: "Portfolio Report" };
   const header = findHeaderRow(rows, PORTFOLIO_SCHEMA);
   if (header.index < 0) {
     if (!portfolioSignature(rows)) return null;
@@ -213,16 +214,17 @@ function portfolioFromRows(matrix, fileName = "") {
       const label = cellText(row, cols, "label");
       if (!isin && !label) { skipped++; continue; }
       if (!/^IN[A-Z0-9]{10}$/.test(isin)) {
+        // A total, a repeated header or a footer is not a holding. Only a
+        // printed value that could be an ISIN is a malformed ISIN. An absent
+        // ISIN on a row with a name and a number is not enough evidence: a
+        // footer carries both too, and guessing here refuses a valid file.
+        if (isRepeatedHeader(row, PORTFOLIO_SCHEMA)) { skipped++; continue; }
+        if (isTotalLabel(label) || isTotalLabel(isin)) { skipped++; continue; }
         skipped++;
         unidentified++;
-        // A row that prints an ISIN and fails the pattern was meant to be a
-        // holding. A row with no ISIN counts only when it carries an amount or
-        // a quantity; a total or a footer note is not a lost holding.
-        const carriesHolding = /\d/.test(cellText(row, cols, "quantity"))
-          || /\d/.test(cellText(row, cols, "cost"));
-        if (isin || (carriesHolding && !/^(?:grand\s+)?total\b/i.test(label))) {
-          unreadable.push({ row: r + 1, column: "ISIN", value: isin,
-            reason: isin ? "is not a readable ISIN" : "is empty, and an ISIN is required" });
+        if (isin && !isNumericLike(isin) && !isDateLike(isin)) {
+          unreadable.push({ sheet, row: r + 1, column: "ISIN", value: isin,
+            reason: "is not a readable ISIN" });
         }
         continue;
       }
@@ -261,8 +263,8 @@ export function parsePortfolioReport(text, fileName = "") {
 }
 
 /** The same report as a worksheet matrix; the portal now exports XLSX. */
-export function parsePortfolioMatrix(matrix, fileName = "") {
-  return portfolioFromRows(matrix, fileName);
+export function parsePortfolioMatrix(matrix, fileName = "", sheet = "") {
+  return portfolioFromRows(matrix, fileName, sheet);
 }
 
 // A portfolio workbook is the only DigiFinn sheet that prints ISIN and Bond

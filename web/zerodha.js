@@ -10,7 +10,8 @@
 // refusal, never a silently empty import.
 
 import { findHeaderRow, headerMessage, cellText, readNumber,
-  refusalResult, parseDate, tableWhere } from "./table-schema.js";
+  refusalOf, refusalResult, parseDate, tableWhere,
+  isTotalLabel, isDateLike, isNumericLike, isRepeatedHeader } from "./table-schema.js";
 import { isImportAccount } from "./assets.js";
 
 const text = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
@@ -120,20 +121,18 @@ export function parseZerodhaHoldings(matrix, source = {}) {
       const row = rows[r] || [];
       const isin = cellText(row, cols, "isin").toUpperCase();
       if (!ISIN.test(isin)) {
-        // A total, a subtitle or a blank line is not a holding. A printed ISIN
-        // that fails the pattern was meant to be a holding; it is reported so
-        // the file can be refused instead of losing that security. A row with
-        // no ISIN counts only when its quantity or price column carries a
-        // number, so a footer note is not read as a lost holding.
-        if (row.some((cell) => text(cell))) unidentified++;
-        else skipped++;
-        const carriesHolding = /\d/.test(cellText(row, cols, "qty"))
-          || /\d/.test(cellText(row, cols, "avg"));
-        const total = /^(?:grand\s+)?total\b/i
-          .test(cellText(row, cols, "symbol") || text(row[0]));
-        if (isin || (carriesHolding && !total)) {
-          unreadable.push({ row: r + 1, column: "ISIN", value: isin,
-            reason: isin ? "is not a readable ISIN" : "is empty, and an ISIN is required" });
+        // A total, a repeated header, a blank separator or a footer is not a
+        // holding. Only a printed value that could be an ISIN is a malformed
+        // ISIN. An absent ISIN on a row with numbers is not enough evidence:
+        // a footer carries numbers too, and a guess here refuses a valid file.
+        if (isRepeatedHeader(row, ZERODHA_HOLDINGS_SCHEMA)) { skipped++; continue; }
+        const symbol = cellText(row, cols, "symbol") || text(row[0]);
+        if (isTotalLabel(symbol) || isTotalLabel(isin)) { skipped++; continue; }
+        if (!row.some((cell) => text(cell))) { skipped++; continue; }
+        unidentified++;
+        if (isin && !isNumericLike(isin) && !isDateLike(isin)) {
+          unreadable.push({ sheet: where.sheet, row: r + 1, column: "ISIN",
+            value: isin, reason: "is not a readable ISIN" });
         }
         continue;
       }
@@ -142,9 +141,13 @@ export function parseZerodhaHoldings(matrix, source = {}) {
       const averagePrice = readNumber(row, cols, "avg",
         { where, schema: ZERODHA_HOLDINGS_SCHEMA, rowNumber: r + 1, required: true });
       if (averagePrice < 0) {
-        return { rows: [], asOf: "", clientId: "", skipped, unreadable,
-          error: `${tableWhere(where)}, row ${r + 1}: "Average Price" is negative (${averagePrice}), `
-            + "so the cost cannot be read." };
+        const reason = "is negative, so the cost cannot be read";
+        const refusal = refusalOf(where, { column: "Average Price", row: r + 1,
+          value: averagePrice, reason });
+        return { rows: [], asOf: "", clientId: "", skipped,
+          unreadable: [...unreadable, { sheet: where.sheet, row: r + 1,
+            column: "Average Price", value: averagePrice, reason }],
+          error: refusal.message, refusal };
       }
       const pledged = (readNumber(row, cols, "pledgeMargin",
         { where, schema: ZERODHA_HOLDINGS_SCHEMA, rowNumber: r + 1 }) || 0)
@@ -288,15 +291,22 @@ export function parseZerodhaHoldingsSheets(sheets, names = [], source = {}) {
   // even when a sibling sheet read. Combined repeats the other sheets, so it
   // is not counted while a named sheet already produced the same rows.
   const unreadable = [];
+  const seenUnreadable = new Set();
+  const add = (item) => {
+    const key = `${item.sheet || ""}|${item.row ?? ""}|${item.column || ""}|${item.reason || ""}`;
+    if (seenUnreadable.has(key)) return;
+    seenUnreadable.add(key);
+    unreadable.push(item);
+  };
   for (const entry of parsed) {
     if (entry.role === "combined" && primary.length) continue;
     for (const row of entry.parsed.unreadable || []) {
-      unreadable.push({ ...row, sheet: entry.name });
+      add({ ...row, sheet: entry.name });
     }
     const refused = entry.parsed.refusal;
     if (refused) {
-      unreadable.push({ sheet: entry.name, row: refused.row,
-        column: refused.column, value: refused.value, reason: refused.reason });
+      add({ sheet: entry.name, row: refused.row, column: refused.column,
+        value: refused.value, reason: refused.reason });
     }
   }
   if (!chosen.length) {

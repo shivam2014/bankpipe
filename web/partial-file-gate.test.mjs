@@ -1,7 +1,9 @@
-// A parser reports the rows it read and the rows it could not. The inbox
-// refuses a file with an unreadable row and names it, so a holding never
-// disappears from net worth as a silent partial import. Synthetic identifiers
-// only; the real statements never enter the repository.
+// A holdings parser reports the rows it read and the rows it could not. The
+// inbox refuses a holdings file with an unreadable row and names it, so a
+// holding never disappears from net worth as a silent partial import. Other
+// reports are a separate contract; the transactions report still drops a
+// malformed ISIN. Synthetic identifiers only; the real statements never enter
+// the repository.
 
 import test from "node:test";
 import assert from "node:assert/strict";
