@@ -955,7 +955,30 @@ a.mini-btn{text-decoration:none;display:inline-flex;align-items:center;gap:4px}
 .import-choice-name{font-size:13.5px;font-weight:620;overflow-wrap:anywhere}
 .import-choice-meta{font-size:11px;color:var(--muted);margin-top:1px}
 .import-choice-name,.import-choice-meta{display:block}
-.import-choice-hits{font-size:12px;font-weight:640;white-space:nowrap}
+.import-choice-meta .import-pill{padding:0;border:0;font-size:11px;line-height:inherit;
+ color:var(--green);text-transform:uppercase;letter-spacing:.04em}
+.import-choice-hits{font-size:12px;font-weight:640;white-space:nowrap;min-width:54px;
+ text-align:right}
+.import-account-option{display:grid;min-width:0}
+.import-choice-holdings{margin:0 9px}
+.import-choice-holdings summary{display:flex;justify-content:space-between;gap:10px;
+ align-items:center;min-height:44px;cursor:pointer;font-size:12px;color:var(--muted);
+ list-style:none}
+.import-choice-holdings summary::-webkit-details-marker{display:none}
+.import-choice-holdings summary:hover{color:var(--ink)}
+.import-choice-holdings-body{padding:0 2px 9px}
+.import-choice-holdings-list{list-style:none;margin:0;padding:0;display:grid;gap:4px;
+ font-size:12px}
+.import-choice-holdings-list li{display:grid;grid-template-columns:minmax(0,1fr) auto;
+ gap:10px;align-items:baseline;border-top:1px solid var(--hair);padding:4px 0}
+.import-choice-holdings-list li:first-child{border-top:0}
+.import-choice-holding-name{min-width:0;overflow-wrap:anywhere}
+.import-choice-holding-qty{font-variant-numeric:tabular-nums;white-space:nowrap;
+ font-weight:560}
+.import-choice-in-file{grid-column:1/-1;font-size:11px;font-weight:680;color:var(--green);
+ text-transform:uppercase;letter-spacing:.04em}
+.import-choice-holdings-more,.import-choice-holdings-empty{font-size:12px;
+ color:var(--muted);margin-top:4px}
 .import-change-grid{display:grid;gap:10px;margin-top:12px}
 .import-change{font-size:12px;line-height:1.5;min-width:0}
 .import-change b{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.06em;
@@ -8364,7 +8387,7 @@ function bpImportMatchHtml(bundle) {
     if (at > 0) ordered.unshift(ordered.splice(at, 1)[0]);
   }
   const accountRows = ordered.map((match) => bpImportAccountOptionHtml({
-    match, choiceKey: bundle.key, chosen: match.id === chosen,
+    match, bundle, choiceKey: bundle.key, chosen: match.id === chosen,
     suggested: match.id === suggested,
   }));
   // Creating says what it would make and how much it would hold. A near match
@@ -8898,7 +8921,7 @@ function bpImportPlanHtml(plan) {
                 sales,
                 soldCost: net.soldCost || 0,
                 attachIdentity: !!bundle.plan?.identityChange,
-                create: bundle.create && !bundle.targetId,
+                create: (bundle.create || bundle.createChoice) && !bundle.targetId,
                 createAccounts: bundle.createAccounts || 0,
                 categories,
               });
@@ -9105,7 +9128,8 @@ function bpImportPlanTarget(plan, bundle = plan.head) {
   const label = row ? bpImportAccountDisplay(row.account) : "";
   if (!label) return null;
   const match = (bundle.match?.matches || []).find((item) => item.id === bundle.targetId);
-  const evidence = !match?.identity && match?.hits ? matchLine(match) : "";
+  const evidence = [!match?.identity && match?.hits ? matchLine(match) : "",
+    bpImportDematEvidence(match, bundle)].filter(Boolean).join(" · ");
   const matched = !!match && (match.identity || bundle.match?.attachId === match.id);
   return { text: `${matched ? "Matches" : "Goes to"} ${label}`, evidence };
 }
@@ -9206,7 +9230,7 @@ function bpImportAccountCandidates(bundle, { forCas = false, target = null } = {
     if (row) {
       out.unshift({ id: current, label: row.account.label || row.account.id,
         identity: false, identityKind: "", hits: bpImportAccountHits(row.holdings, fileIsins),
-        of, account: row.account, brokerOnly: false });
+        of, account: row.account, holdings: row.holdings, brokerOnly: false });
       seen.add(current);
     }
   }
@@ -9219,56 +9243,117 @@ function bpImportAccountCandidates(bundle, { forCas = false, target = null } = {
     out.push({ id: row.account.id, label: row.account.label || row.account.id,
       identity: false, identityKind: "",
       hits: bpImportAccountHits(row.holdings, fileIsins), of,
-      account: row.account, brokerOnly: false });
+      account: row.account, holdings: row.holdings, brokerOnly: false });
     seen.add(row.account.id);
   }
   return out;
 }
 
-function bpImportChoiceEvidence(match) {
+// A printed demat is evidence the option can carry, never a gate. The account
+// that carries it says so through its identity kind; another account says what
+// the file printed so the person can see why it is only a candidate.
+function bpImportDematEvidence(match, bundle) {
+  if (!bundle || match?.identity) return "";
+  const printed = fileIdentity({ accountKey: bundle.accountKey,
+    accountKind: bundle.accountKind });
+  if (!printed || (printed.kind !== "bo" && printed.kind !== "demat")) return "";
+  const fileDemat = boId(printed.value).boId;
+  if (!fileDemat) return "";
+  const accountDemat = match.account?.boId || boId(match.account?.number || "").boId;
+  if (!accountDemat) return `file demat ${tail(printed.value)} not on this account`;
+  if (accountDemat !== fileDemat) return `different demat (file ${tail(printed.value)})`;
+  return "";
+}
+
+function bpImportChoiceEvidence(match, bundle = null) {
   if (match.identityKind) return `${match.identityKind} match`;
-  if (match.brokerAccount && !match.hits) return "Filed under this broker";
-  if (match.hits && match.basis === "bond") {
-    return `${match.hits} of ${match.of} bond name${match.of === 1 ? "" : "s"} match`;
-  }
-  if (match.hits) return `${match.hits} of ${match.of} ISIN${match.of === 1 ? "" : "s"} match`;
-  if (match.of) return "No ISINs or bond names match";
-  return "No holdings to compare";
+  const parts = [];
+  if (match.brokerAccount && !match.hits) parts.push("Filed under this broker");
+  else if (match.hits && match.basis === "bond") {
+    parts.push(`${match.hits} of ${match.of} bond name${match.of === 1 ? "" : "s"} match`);
+  } else if (match.hits) {
+    parts.push(`${match.hits} of ${match.of} ISIN${match.of === 1 ? "" : "s"} match`);
+  } else if (match.of) parts.push("No ISINs or bond names match");
+  else parts.push("No holdings to compare");
+  const demat = bpImportDematEvidence(match, bundle);
+  if (demat) parts.push(demat);
+  return parts.join(" · ");
 }
 
 function bpImportSuggestedId(bundle, { forCas = false, target = null } = {}) {
   if (bundle.payout) return bundle.match?.bestId || "";
-  const attach = (forCas ? target?.match : bundle.match)?.attachId || "";
+  const match = forCas ? target?.match : bundle.match;
+  const attach = match?.attachId || "";
   if (attach) return attach;
+  // A keyless file still has a best overlap below the auto-attach bar. Name it
+  // as the recommendation; Import stays disabled until the person chooses it.
+  if (!forCas && bundle.match?.bestId) return bundle.match.bestId;
   const offered = forCas
     ? !target?.targetId && (target?.rows || []).length > 0
     : !!bundle.createOffered && (bundle.rows || []).length > 0;
   return offered ? "__create__" : "";
 }
 
+// The account's stored holdings, opened from the choice that would receive the
+// file. The file's own ISINs are marked so a 4-of-16 candidate can be checked
+// before it is chosen.
+function bpImportChoiceHoldingsHtml(match, bundle = null) {
+  const holdings = match?.holdings || match?.account?.holdings || [];
+  const fileIsins = bundle ? bpImportFileIsins(bundle) : new Set();
+  const shown = holdings.slice(0, 12);
+  const list = shown.map((row) => {
+    const isin = String(row?.security_id || row?.isin || "").toUpperCase();
+    const name = String(row?.label || row?.security_name || "").trim()
+      || isin || "Holding";
+    const quantity = Number(row?.quantity);
+    const qty = Number.isFinite(quantity) ? quantity.toLocaleString("en-IN") : "";
+    const inFile = !!isin && fileIsins.has(isin);
+    return `<li${inFile ? ' class="in-file"' : ""}>
+      <span class="import-choice-holding-name">${esc(name)}${
+        isin && isin !== name ? ` · ${esc(isin)}` : ""}</span>
+      <span class="import-choice-holding-qty">${esc(qty)}</span>
+      ${inFile ? '<span class="import-choice-in-file">In this file</span>' : ""}
+    </li>`;
+  }).join("");
+  const body = shown.length
+    ? `<ul class="import-choice-holdings-list">${list}</ul>${
+      holdings.length > shown.length
+        ? `<div class="import-choice-holdings-more">and ${
+          holdings.length - shown.length} more</div>` : ""}`
+    : `<div class="import-choice-holdings-empty">No holdings on this account yet.</div>`;
+  return `<details class="import-choice-holdings">
+    <summary><span>View holdings${holdings.length ? ` (${holdings.length})` : ""}</span>
+      <span aria-hidden="true">›</span></summary>
+    <div class="import-choice-holdings-body">${body}</div>
+  </details>`;
+}
+
 // One option row for every chooser. The first decision and the Change menu
 // print the same marks, so the recommendation cannot vanish or turn into a
 // second word for the same thing.
-function bpImportAccountOptionHtml({ match = null, choiceKey, chosen, suggested,
-  creating = false, proposal = "", rowCount = 0 }) {
+function bpImportAccountOptionHtml({ match = null, bundle = null, choiceKey, chosen,
+  suggested, creating = false, proposal = "", rowCount = 0 }) {
   const name = creating ? "Create a new account"
     : match.brokerAccount ? bpImportAttachLabel(match) : match.label;
   const meta = creating
     ? [proposal, `${rowCount} holding${rowCount === 1 ? "" : "s"}`]
       .filter(Boolean).join(" · ")
-    : bpImportChoiceEvidence(match);
+    : bpImportChoiceEvidence(match, bundle);
   const id = creating ? "__create__" : match.id;
-  return `<button type="button" class="import-account-choice${chosen ? " on" : ""}"
-    aria-pressed="${chosen ? "true" : "false"}"
-    onclick="bpImportChoose(${jsArg(choiceKey)}, ${jsArg(id)})">
-    <span class="import-choice-main">
-      <span class="import-choice-name">${chosen
-        ? '<span class="import-choice-check" aria-hidden="true">✓</span>' : ""}${esc(name)}${suggested
-        ? ' <span class="import-pill good">Recommended</span>' : ""}</span>
-      <span class="import-choice-meta">${esc(meta)}</span>
-    </span>
-    <span class="import-choice-hits">${chosen ? "Selected" : ""}</span>
-  </button>`;
+  return `<div class="import-account-option">
+    <button type="button" class="import-account-choice${chosen ? " on" : ""}"
+      aria-pressed="${chosen ? "true" : "false"}"
+      onclick="bpImportChoose(${jsArg(choiceKey)}, ${jsArg(id)})">
+      <span class="import-choice-main">
+        <span class="import-choice-name">${chosen
+          ? '<span class="import-choice-check" aria-hidden="true">✓</span>' : ""}${esc(name)}</span>
+        <span class="import-choice-meta">${suggested
+          ? '<span class="import-pill good">Recommended</span> · ' : ""}${esc(meta)}</span>
+      </span>
+      <span class="import-choice-hits">${chosen ? "Selected" : ""}</span>
+    </button>
+    ${creating ? "" : bpImportChoiceHoldingsHtml(match, bundle)}
+  </div>`;
 }
 
 function bpImportSingleAccountMenu(bundle, choiceKey, current,
@@ -9276,7 +9361,7 @@ function bpImportSingleAccountMenu(bundle, choiceKey, current,
   const candidates = bpImportAccountCandidates(bundle, { forCas, target });
   const suggested = bpImportSuggestedId(bundle, { forCas, target });
   const accounts = candidates.map((match) => bpImportAccountOptionHtml({
-    match, choiceKey, chosen: match.id === current, suggested: match.id === suggested,
+    match, bundle, choiceKey, chosen: match.id === current, suggested: match.id === suggested,
   })).join("");
   // A CAS demat is identified by the BO ID the statement printed, and the
   // create path routes by that id. A second account under the same id is the

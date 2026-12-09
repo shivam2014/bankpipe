@@ -127,6 +127,30 @@ demat for the same holding because no BO ID to broker-key map exists. A CAS
 that holds any of the broker account's rows now stops on the candidate instead.
 That is Phase 2/3 identity work.
 
+### A demat or client code is evidence, not a gate
+
+A broker holdings file often prints no BO ID, DP ID or usable client code. The
+only shared facts are its ISINs, or a bond's name and terms, so matching is by
+overlap:
+
+- Every account with a positive overlap is listed with its count, best first.
+  The largest is marked Recommended even below the 80 percent auto-attach bar;
+  Import waits for the person to choose it. A tie recommends nobody.
+- A file's printed demat or client code is evidence on the option. An account
+  carrying the same demat is an identity hit and leads, whatever another
+  account's overlap. A different demat never removes an account that shares
+  holdings from the list. It does block the automatic target, because the one
+  fact that can contradict the overlap would otherwise be ignored; the person
+  confirms. A demat no account carries still fills one same-broker account with
+  no identity yet, which is the DigiFinn investment report's first holdings
+  report.
+- Every option opens the account's stored holdings, with the file's own ISINs
+  marked, so a 4-of-16 candidate can be checked before it is chosen.
+- Creating a new account is the default only when no account shares anything.
+  The menu keeps the manual Create as the person's overrule.
+
+This supersedes the demat-only gate of `3ddace9`.
+
 ## Phase 2: one plan per resolved account
 
 Resolve first, then group by `account.id`, so a CAS and a broker report for the

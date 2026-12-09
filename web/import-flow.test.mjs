@@ -385,10 +385,11 @@ test("an identity match names the account even with no overlapping ISIN", () => 
   assert.equal(accountMatches(file, accounts).attachId, "demat-1");
 });
 
-test("a printed demat never attaches to a different account by ISIN overlap", () => {
-  // The incident: a holdings file prints demat …0907, and every one of its 16
-  // ISINs sits on a Motilal account whose only key is UCID 9990001. The UCID
-  // names the client, not this demat, so the overlap is not an identity.
+test("a printed demat leaves an overlapping account as a candidate to choose", () => {
+  // A holdings file prints demat …0907, and every one of its 16 ISINs sits on a
+  // Motilal account whose only key is UCID 9990001. The UCID names the client,
+  // not this demat, so the overlap is not an identity. The demat is evidence on
+  // the option: it blocks the silent target, never the candidacy.
   const demat = "9999000000000907";
   const rows = Array.from({ length: 16 }, (_, i) => ({ isin: other(i + 1) }));
   const motilal = { id: "motilal-1", label: "Demat · Motilal Oswal · UCID 9990001",
@@ -398,10 +399,46 @@ test("a printed demat never attaches to a different account by ISIN overlap", ()
     holdings: rows.map((row) => ({ security_id: row.isin })) };
   const file = { accountKey: demat, accountKind: "bo", family: "digifinn", rows };
   const result = accountMatches(file, [motilal]);
-  assert.equal(result.matches.length, 0, "a different demat is not a candidate");
-  assert.equal(result.bestId, "");
-  assert.equal(result.attachId, "", "16 of 16 ISINs are not an identity");
+  assert.equal(result.matches.length, 1, "the overlap stays a candidate");
+  assert.equal(result.matches[0].id, "motilal-1");
+  assert.equal(result.matches[0].hits, 16);
+  assert.equal(result.matches[0].identity, false);
+  assert.equal(result.bestId, "motilal-1", "the best overlap is recommended");
+  assert.equal(result.attachId, "", "a different demat never becomes the automatic target");
   assert.equal(result.identityId, "");
+});
+
+test("a matching demat is recommended over a larger overlap", () => {
+  const demat = "9999000000000907";
+  const rows = Array.from({ length: 16 }, (_, i) => ({ isin: other(i + 1) }));
+  const matched = { id: "demat-0907", label: "Demat · DigiFinn · …0907",
+    category: "demat", subtype: "equity", number: demat,
+    meta: meta({ broker_source: "digifinn", dp: "DigiFinn" }),
+    holdings: rows.slice(0, 4).map((row) => ({ security_id: row.isin })) };
+  const overlap = { id: "demat-other", label: "Demat · Other · …1111",
+    category: "demat", subtype: "equity", number: "9999000000001111",
+    holdings: rows.map((row) => ({ security_id: row.isin })) };
+  const result = accountMatches({ accountKey: demat, accountKind: "bo",
+    family: "digifinn", rows }, [overlap, matched]);
+  assert.equal(result.matches[0].id, "demat-0907");
+  assert.equal(result.matches[0].identityKind, "BO ID");
+  assert.equal(result.attachId, "demat-0907");
+  assert.equal(result.bestId, "demat-0907");
+  assert.ok(result.matches.some((match) => match.id === "demat-other"
+    && match.hits === 16), "the larger overlap stays visible beside the identity");
+});
+
+test("a keyless file recommends its largest overlap without attaching a weak one", () => {
+  const rows = Array.from({ length: 16 }, (_, i) => ({ isin: other(i + 1) }));
+  const account = (id, count) => ({ id, label: id, category: "demat",
+    subtype: "equity", number: "",
+    holdings: rows.slice(0, count).map((row) => ({ security_id: row.isin })) });
+  const strong = accountMatches({ rows }, [account("sixteen", 16), account("four", 4)]);
+  assert.equal(strong.attachId, "sixteen");
+  assert.equal(strong.bestId, "sixteen");
+  const weak = accountMatches({ rows }, [account("four", 4)]);
+  assert.equal(weak.attachId, "");
+  assert.equal(weak.bestId, "four", "the best overlap is still the recommendation");
 });
 
 test("a printed demat still attaches to the account that carries it", () => {

@@ -1103,13 +1103,16 @@ export const ACCOUNT_OVERLAP_BAR = 0.8;
  * the two apart: a folio number reaches only a fund folio, and a BO ID, UCID or
  * client ID reaches only a custody account, never a fund folio.
  *
- * A demat printed on the file is exclusive. It reaches only the account that
- * carries that BO ID; when none does, ISIN overlap and a client code are not
- * evidence and the file is offered a new account. The one exception fills an
- * account that has no identity at all yet, filed under the same broker: that is
- * the DigiFinn investment report's account meeting its first holdings report,
- * not a guess at a different demat. A UCID or client ID can name several
- * demats, so it never overrides a demat the file printed.
+ * A printed demat or client code is evidence, not a gate. An account carrying
+ * the same demat is an identity hit and leads. A different demat never removes
+ * an account that shares ISINs or bond names: it stays a candidate, listed with
+ * its overlap, and the best overlap is recommended. It does stop an automatic
+ * target, because the one fact that can contradict the overlap would otherwise
+ * be ignored; the person confirms instead. The one exception fills an account
+ * with no identity at all yet, filed under the same broker: that is the DigiFinn
+ * investment report's account meeting its first holdings report, not a guess at
+ * a different demat. A UCID or client ID can name several demats, so it never
+ * overrides one.
  */
 export function accountMatches(file, accounts = [], { forCas = false } = {}) {
   const identity = identityFor(file);
@@ -1156,9 +1159,10 @@ export function accountMatches(file, accounts = [], { forCas = false } = {}) {
         if (!account.folios.includes(normalizeFolio(identity.value))) continue;
         identityKind = "folio";
       } else if (dematIdentity) {
-        // A demat is a custody address, not a similarity score. Only the
-        // account that carries the same BO ID can receive the file. A fund
-        // folio or a bond portfolio is not that address.
+        // A demat is a custody address, but a different address is not proof
+        // the holdings belong elsewhere. The account stays a candidate and the
+        // page shows the mismatch beside its overlap; only an identity hit or
+        // a no-identity fill may become the automatic target.
         if (!isDepositoryAccount(raw) || isFolioAccount(raw)) continue;
         const wanted = boId(identity.value).boId;
         if (wanted && account.boId === wanted) {
@@ -1169,14 +1173,6 @@ export function accountMatches(file, accounts = [], { forCas = false } = {}) {
           // printed a demat. It is the honest home for this demat; overlap is
           // not part of the reason.
           identityFill = true;
-        } else if (forCas) {
-          // A depository statement may be the report that gives a broker-only
-          // account its number. It stays a candidate for the person to choose,
-          // never an automatic attachment.
-        } else {
-          // A different demat, a UCID, or a client code is another account. A
-          // shared UCID can name several demats, so it never overrides one.
-          continue;
         }
       } else {
         // A UCID or client ID is a broker key, not a demat. It reaches only a
@@ -1229,9 +1225,11 @@ export function accountMatches(file, accounts = [], { forCas = false } = {}) {
   // in the file is on the account.
   const bondOnly = top?.basis === "bond";
   const enough = bondOnly ? share === 1 : share >= ACCOUNT_OVERLAP_BAR;
-  // A printed demat never attaches by overlap. The only non-BO home is one
-  // account with no identity at all, which cannot contradict the demat and is
-  // filed under the same broker. Two such accounts are a question.
+  // A different printed demat never attaches by overlap. The candidates stay on
+  // file for the person to choose, and the best overlap is recommended below.
+  // The only non-BO home is one account with no identity at all, which cannot
+  // contradict the demat and is filed under the same broker. Two such accounts
+  // are a question.
   const identityFills = matches.filter((match) => match.identityFill);
   let attachId = "";
   if (!tie && top) {
@@ -1243,7 +1241,10 @@ export function accountMatches(file, accounts = [], { forCas = false } = {}) {
   }
   return {
     matches, total: wantedRows.length, tie,
-    bestId: !tie && top ? top.id : "",
+    // The recommendation is an account with positive evidence, never the first
+    // zero-overlap account a broker filing happened to add. A tie recommends
+    // nobody.
+    bestId: !tie && top && (top.identity || top.hits > 0) ? top.id : "",
     attachId,
     identityId: top && top.identity && !dematTie ? top.id : "",
   };

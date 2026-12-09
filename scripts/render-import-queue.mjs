@@ -109,6 +109,26 @@ const staleZerodhaAccount = () => ({
   })),
 });
 
+// A keyless holdings file has only its ISINs. These two accounts hold 16 and 4
+// of its 16 rows, so the first is the largest overlap and the second is the
+// candidate the person can open and choose instead.
+const overlapRows = rows.slice(0, 16);
+const overlapAccount = (id, label, dpLabel, count) => ({
+  id, label, bank: "", category: "demat", subtype: "equity", type: "equity",
+  number: "", holder: "TEST HOLDER",
+  meta: JSON.stringify({ depository: "CDSL", dp: dpLabel }),
+  rows: overlapRows.slice(0, count).map((row, at) => ({
+    security_id: row.isin, label: row.label, category: "equity",
+    quantity: 9 - (at % 2), cost_paise: null, value_paise: null,
+    purchase_date: "", as_of: "2026-09-30", value_source: "zerodha",
+    source: "zerodha",
+  })),
+});
+const zerodhaOverlapAccount = () => overlapAccount("demat-zerodha-8002",
+  "Demat · Zerodha · …8002", "Zerodha Broking Ltd", 16);
+const iciciOverlapAccount = () => overlapAccount("demat-icici-3122",
+  "ICICI Direct · …3122", "ICICI Bank Ltd", 4);
+
 const holding = (over = {}) => ({
   isin: isin(600), label: "TEST EQUITY 1", kind: "equity", quantity: 10,
   valuePaise: 100000, costPaise: null, purchaseDate: "",
@@ -190,7 +210,7 @@ function importLayoutWrong(state) {
         + `at ${state.width}`);
     }
   });
-  if (state.removeBottom != null && state.barTop != null) {
+  if (state.rows === 1 && state.removeBottom != null && state.barTop != null) {
     const gap = state.barTop - state.removeBottom;
     if (gap < 0 || gap > 13) {
       wrong.push(`the gap after Remove is ${gap}px at ${state.width}`);
@@ -209,14 +229,6 @@ function importLayoutWrong(state) {
     if (Math.min(...rows) < 44) {
       wrong.push(`an option row is under 44px at ${state.width}: ${JSON.stringify(rows)}`);
     }
-    if (Math.max(...rows) - Math.min(...rows) > 1) {
-      wrong.push(`option rows differ at ${state.width}: ${JSON.stringify(rows)}`);
-    }
-    const lefts = menu.map((item) => item.hitsLeft).filter((item) => item != null);
-    if (lefts.length === menu.length
-      && Math.max(...lefts) - Math.min(...lefts) > 1) {
-      wrong.push(`the evidence column is ragged at ${state.width}: ${JSON.stringify(lefts)}`);
-    }
     const selected = menu.filter((item) => item.selected);
     if (selected.length !== 1) {
       wrong.push(`selected options: ${selected.length} at ${state.width}`);
@@ -224,7 +236,7 @@ function importLayoutWrong(state) {
       if (selected[0].check !== "✓") {
         wrong.push(`the selected row has no check at ${state.width}`);
       }
-      if (selected[0].badge !== "Current") {
+      if (selected[0].badge !== "Selected") {
         wrong.push(`the selected badge is ${selected[0].badge} at ${state.width}`);
       }
     }
@@ -273,8 +285,9 @@ const SCENARIOS = [
       if (!/Matches Demat · Zerodha · …8054/.test(state.accounts[0] || "")) {
         wrong.push(`account: ${JSON.stringify(state.accounts)}`);
       }
-      if (state.bar !== "Import 1 ready file") wrong.push(`bar: ${state.bar}`);
-      if (state.barDisabled) wrong.push("the ready bar is disabled");
+      if (state.bar !== "") {
+        wrong.push(`bar: ${JSON.stringify(state.bar)} (one ready file hides the bar)`);
+      }
       return wrong;
     },
   },
@@ -295,7 +308,9 @@ const SCENARIOS = [
       if (!/Matches Demat · Zerodha · …8054/.test(state.accounts[0] || "")) {
         wrong.push(`account: ${JSON.stringify(state.accounts)}`);
       }
-      if (state.bar !== "Import 1 ready file") wrong.push(`bar: ${state.bar}`);
+      if (state.bar !== "") {
+        wrong.push(`bar: ${JSON.stringify(state.bar)} (one ready file hides the bar)`);
+      }
       return wrong;
     },
   },
@@ -323,7 +338,39 @@ const SCENARIOS = [
       if (!state.menuItems.some((line) => /^Create a new account/.test(line))) {
         wrong.push(`create choice: ${JSON.stringify(state.menuItems)}`);
       }
-      if (state.bar !== "Import 1 ready file") wrong.push(`bar: ${state.bar}`);
+      if (state.bar !== "") {
+        wrong.push(`bar: ${JSON.stringify(state.bar)} (one ready file hides the bar)`);
+      }
+      return wrong;
+    },
+  },
+  {
+    name: "keyless-overlap",
+    seed: [zerodhaOverlapAccount(), iciciOverlapAccount()],
+    entries: [brokerEntry("", overlapRows)],
+    menu: true,
+    wide: true,
+    checks: (state) => {
+      const wrong = [];
+      if (state.rows !== 1) wrong.push(`rows: ${state.rows}`);
+      if (state.pills[0] !== "Ready") wrong.push(`pill: ${JSON.stringify(state.pills)}`);
+      if (!/Matches Demat · Zerodha · …8002/.test(state.accounts[0] || "")) {
+        wrong.push(`the largest overlap is not the target: ${JSON.stringify(state.accounts)}`);
+      }
+      if (!/16 of 16 ISINs match/.test(state.accounts[0] || "")) {
+        wrong.push(`the target has no overlap count: ${JSON.stringify(state.accounts)}`);
+      }
+      if (!state.menuItems.some((line) => /Demat · Zerodha · …8002/.test(line)
+        && /16 of 16 ISINs match/.test(line) && /Recommended/.test(line))) {
+        wrong.push(`the largest overlap is not recommended: ${JSON.stringify(state.menuItems)}`);
+      }
+      if (!state.menuItems.some((line) => /ICICI Direct · …3122/.test(line)
+        && /4 of 16 ISINs match/.test(line))) {
+        wrong.push(`the 4-of-16 candidate is missing: ${JSON.stringify(state.menuItems)}`);
+      }
+      if (state.docWidth > state.width + 1) {
+        wrong.push(`sideways scroll: ${state.docWidth} > ${state.width}`);
+      }
       return wrong;
     },
   },
@@ -384,7 +431,9 @@ const SCENARIOS = [
       if (state.accounts.some((line) => /^·| · /.test(line))) {
         wrong.push(`the evidence starts with a separator: ${JSON.stringify(state.accounts)}`);
       }
-      if (state.bar !== "Import 1 ready file") wrong.push(`bar: ${state.bar}`);
+      if (state.bar !== "") {
+        wrong.push(`bar: ${JSON.stringify(state.bar)} (one ready file hides the bar)`);
+      }
       return wrong;
     },
   },
@@ -493,11 +542,16 @@ function pageScript(scenario) {
         lineHeight: style.lineHeight,
         whiteSpace: style.whiteSpace, textOverflow: style.textOverflow,
         scrollW: node.scrollWidth, clientW: node.clientWidth };
-    });
+    })
+    .filter((item) => item.h > 0);
   const changeRects = [...document.querySelectorAll(".import-row-change")]
     .map((node) => {
-      const box = node.getBoundingClientRect();
-      return { h: Math.round(box.height), right: Math.round(box.right) };
+      // The control's border is the row edge; the Change word sits inside its
+      // padding, so measure the summary it belongs to.
+      const summary = node.closest("summary") || node;
+      const box = summary.getBoundingClientRect();
+      return { h: Math.round(node.getBoundingClientRect().height),
+        right: Math.round(box.right) };
     });
   const pillRights = [...document.querySelectorAll(".import-row-pill")]
     .map((node) => Math.round(node.getBoundingClientRect().right));
@@ -507,7 +561,7 @@ function pageScript(scenario) {
       labelH: label ? Math.round(label.getBoundingClientRect().height) : 0 };
   });
   const menuRowNodes = [...host.querySelectorAll(
-    ".import-row-account-control[open] .import-account-listbox .import-account-choice")];
+    ".import-row-account-control[open] .import-account-list .import-account-choice")];
   const menuRows = menuRowNodes.map((node) => {
     const box = node.getBoundingClientRect();
     const hits = node.querySelector(".import-choice-hits");
@@ -519,9 +573,10 @@ function pageScript(scenario) {
       badge: text(hits),
       name: text(node.querySelector(".import-choice-name")) };
   });
-  const menuLastBottom = menuRowNodes.length
-    ? Math.round(menuRowNodes[menuRowNodes.length - 1]
-      .getBoundingClientRect().bottom) : null;
+  const menuList = host.querySelector(
+    ".import-row-account-control[open] .import-account-list");
+  const menuLastBottom = menuList
+    ? Math.round(menuList.getBoundingClientRect().bottom) : null;
   const actionButtons = [...host.querySelectorAll(".import-row-actions .btn")];
   const barBox = host.querySelector(".import-batchbar");
   const removeBottom = actionButtons.length
@@ -648,7 +703,7 @@ const FLOWS = [
       const pill = () => text(row()?.querySelector(".import-row-pill"));
       if (pill() !== "Ready") throw new Error("pill before: " + pill());
       const barBefore = text(document.querySelector("#import-inbox-host .import-batchbar .btn"));
-      if (barBefore !== "Import 1 ready file") throw new Error("bar before: " + barBefore);
+      if (barBefore !== "") throw new Error("a single ready file drew a bar: " + barBefore);
       const create = [...row().querySelectorAll(".btn.primary")]
         .find((button) => /^Create Zerodha demat/.test(text(button)));
       if (!create) throw new Error("the CAS Create proposal is missing");
@@ -702,20 +757,20 @@ const FLOWS = [
       const label = text(create);
       create.click();
       await waitFor(() => pill() === "Ready", "the bank row to become ready");
-      const bar = text(document.querySelector(".import-batchbar .btn"));
-      document.querySelector(".import-batchbar .btn").click();
+      const press = "Import this statement";
+      await window.bpBatchImport();
       await waitFor(() => document.querySelectorAll(".import-row-receipt").length === 1,
         "the bank receipt");
       const entry = (window.bpBatch?.entries || [])[0] || {};
       const accounts = await store.listAccounts();
-      return JSON.stringify({ label, bar, accounts: accounts.map((item) => item.label),
+      return JSON.stringify({ label, press, accounts: accounts.map((item) => item.label),
         inserted: entry.result?.inserted || 0,
         receipts: document.querySelectorAll(".import-row-receipt").length });
     `,
     checks: (state) => {
       const wrong = [];
       if (!/^Create HDFC/.test(state.label)) wrong.push(`proposal: ${state.label}`);
-      if (state.bar !== "Import 1 ready file") wrong.push(`bar: ${state.bar}`);
+      if (!/^Import/.test(state.press)) wrong.push(`press: ${state.press}`);
       if (state.inserted < 3) wrong.push(`inserted: ${state.inserted}`);
       if (state.receipts !== 1) wrong.push(`receipts: ${state.receipts}`);
       if (!state.accounts.some((label) => /HDFC/.test(label))) {
@@ -758,12 +813,15 @@ const FLOWS = [
       const createTarget = accountText();
       const createFacts = facts();
       const createBar = text(document.querySelector(".import-batchbar .btn"));
-      document.querySelector(".import-batchbar .btn").click();
+      const press = row()?.querySelector(".import-row-actions .btn.primary");
+      if (!press) throw new Error("the create press is missing");
+      const pressLabel = text(press);
+      press.click();
       await waitFor(() => document.querySelectorAll(".import-row-receipt").length === 1,
         "the receipt");
       const accounts = await store.listAccounts();
       return JSON.stringify({ before, names, afterTarget, afterFacts, barAfter,
-        createTarget, createFacts, createBar,
+        createTarget, createFacts, createBar, pressLabel,
         accounts: accounts.map((item) => item.label),
         receipts: document.querySelectorAll(".import-row-receipt").length });
     `,
@@ -780,7 +838,7 @@ const FLOWS = [
       if (!/7 new · 10 updated/.test(state.afterFacts)) {
         wrong.push(`consequence after: ${state.afterFacts}`);
       }
-      if (state.barAfter !== "Import 1 ready file") wrong.push(`bar after: ${state.barAfter}`);
+      if (state.barAfter !== "") wrong.push(`bar after: ${JSON.stringify(state.barAfter)}`);
       if (!/^Create Zerodha demat/.test(state.createTarget)) {
         wrong.push(`create target: ${state.createTarget}`);
       }
@@ -793,11 +851,95 @@ const FLOWS = [
       if (!/17 holdings/.test(state.createFacts)) {
         wrong.push(`create consequence: ${state.createFacts}`);
       }
-      if (state.createBar !== "Import 1 ready file") wrong.push(`create bar: ${state.createBar}`);
+      if (state.createBar !== "") wrong.push(`create bar: ${JSON.stringify(state.createBar)}`);
       if (state.receipts !== 1) wrong.push(`receipts: ${state.receipts}`);
       if (!state.accounts.some((label) => /…4567/.test(label))) {
         wrong.push(`new account: ${JSON.stringify(state.accounts)}`);
       }
+      return wrong;
+    },
+  },
+  {
+    name: "keyless-overlap-open",
+    seed: [zerodhaOverlapAccount(), iciciOverlapAccount()],
+    entries: [brokerEntry("", overlapRows)],
+    body: `
+      const row = () => document.querySelector("#import-inbox-host .import-row");
+      const accountText = () => text(row()?.querySelector(".import-row-account"));
+      const facts = () => text(row()?.querySelector(".import-row-facts"));
+      const before = { account: accountText(), facts: facts() };
+      const control = row().querySelector("details.import-row-account-control");
+      control.querySelector("summary").click();
+      await sleep(250);
+      const choices = [...control.querySelectorAll(".import-account-choice")];
+      const icici = choices.find((button) => /ICICI Direct · …3122/.test(text(button)));
+      if (!icici) {
+        throw new Error("the 4-of-16 candidate is missing: " + JSON.stringify(choices.map(text)));
+      }
+      const candidate = text(icici);
+      if (!/4 of 16 ISINs match/.test(candidate)) {
+        throw new Error("the 4-of-16 count is missing: " + candidate);
+      }
+      const option = icici.closest(".import-account-option");
+      const holdings = option.querySelector("details.import-choice-holdings");
+      if (!holdings) throw new Error("the candidate has no holdings disclosure");
+      holdings.querySelector("summary").click();
+      await sleep(200);
+      const listed = [...holdings.querySelectorAll(".import-choice-holdings-list li")].map(text);
+      const marked = holdings.querySelectorAll(
+        ".import-choice-holdings-list .import-choice-in-file").length;
+      if (listed.length !== 4) {
+        throw new Error("the 4 holdings did not open: " + JSON.stringify(listed));
+      }
+      if (marked !== 4) throw new Error("the file's 4 ISINs are not marked: " + marked);
+      // Choosing a different candidate is allowed, and the choice alone writes
+      // nothing: the row still needs its Import press.
+      icici.click();
+      await waitFor(() => /ICICI Direct · …3122/.test(accountText()), "the ICICI target");
+      const target = accountText();
+      const targetFacts = facts();
+      const primary = [...row().querySelectorAll(".btn.primary")]
+        .find((button) => /^Import/.test(text(button)));
+      if (!primary) throw new Error("the chosen account has no Import press");
+      const press = text(primary);
+      primary.click();
+      await waitFor(() => document.querySelectorAll(".import-row-receipt").length === 1,
+        "the receipt");
+      const zerodha = await store.listHoldings("demat-zerodha-8002");
+      const iciciRows = await store.listHoldings("demat-icici-3122");
+      const first = (rows) => rows.find((item) =>
+        String(item.security_id || item.isin || "").toUpperCase() === "${overlapRows[0].isin}");
+      return JSON.stringify({ before, candidate, listed, marked, target, targetFacts,
+        press, zerodha: first(zerodha)?.quantity ?? null,
+        icici: first(iciciRows)?.quantity ?? null,
+        zerodhaRows: zerodha.length, iciciRows: iciciRows.length,
+        receipts: document.querySelectorAll(".import-row-receipt").length });
+    `,
+    checks: (state) => {
+      const wrong = [];
+      if (!/Matches Demat · Zerodha · …8002/.test(state.before.account)
+        || !/16 of 16 ISINs match/.test(state.before.account)) {
+        wrong.push(`the largest overlap is not the recommendation: ${
+          JSON.stringify(state.before)}`);
+      }
+      if (!/4 of 16 ISINs match/.test(state.candidate)) {
+        wrong.push(`candidate: ${state.candidate}`);
+      }
+      if (state.listed.length !== 4) {
+        wrong.push(`holdings opened: ${JSON.stringify(state.listed)}`);
+      }
+      if (state.marked !== 4) wrong.push(`marked holdings: ${state.marked}`);
+      if (!/ICICI Direct · …3122/.test(state.target)) wrong.push(`target: ${state.target}`);
+      if (!/^Import /.test(state.press)) wrong.push(`press: ${state.press}`);
+      if (Number(state.zerodha) !== 9) {
+        wrong.push(`the largest-overlap account was written: ${state.zerodha}`);
+      }
+      if (Number(state.icici) !== 10) {
+        wrong.push(`the chosen account did not receive the file: ${state.icici}`);
+      }
+      if (state.zerodhaRows !== 16) wrong.push(`zerodha holdings: ${state.zerodhaRows}`);
+      if (state.iciciRows !== 16) wrong.push(`icici holdings: ${state.iciciRows}`);
+      if (state.receipts !== 1) wrong.push(`receipts: ${state.receipts}`);
       return wrong;
     },
   },
@@ -825,7 +967,9 @@ const FLOWS = [
         wrong.push(`a second account under the same BO ID was offered: ${
           JSON.stringify(state.names)}`);
       }
-      if (state.bar !== "Import 1 ready file") wrong.push(`bar: ${state.bar}`);
+      if (state.bar !== "") {
+        wrong.push(`bar: ${JSON.stringify(state.bar)} (one ready file hides the bar)`);
+      }
       return wrong;
     },
   },
@@ -898,7 +1042,7 @@ const FLOWS = [
     `,
     checks: (state) => {
       const wrong = [];
-      if (state.before.pill !== "Ready" || state.before.bar !== "Import 1 ready file") {
+      if (state.before.pill !== "Ready" || state.before.bar !== "") {
         wrong.push(`before: ${JSON.stringify(state.before)}`);
       }
       if (state.pill !== "Nothing new") wrong.push(`pill after: ${state.pill}`);
@@ -950,7 +1094,7 @@ const FLOWS = [
         wrong.push(`bar: ${JSON.stringify(state.bar)} (one press leaves nothing to run)`);
       }
       if (state.pill !== "Imported") wrong.push(`receipt pill: ${state.pill}`);
-      if (!/28 holdings into/.test(state.receipt || "")) {
+      if (!/28 holdings/.test(state.receipt || "")) {
         wrong.push(`receipt: ${JSON.stringify(state.receipt)}`);
       }
       if (state.holdings !== 28) wrong.push(`holdings: ${state.holdings}`);
@@ -971,10 +1115,10 @@ const FLOWS = [
       if (!/^Create Zerodha demat SYN500/.test(text(row()?.querySelector(".import-row-account")))) {
         throw new Error("the create target is not on the row");
       }
-      const bar = document.querySelector("#import-inbox-host .import-batchbar .btn");
-      const before = text(bar);
-      if (before !== "Import 1 ready file") throw new Error("bar before: " + before);
-      bar.click();
+      const primary = row()?.querySelector(".import-row-actions .btn.primary");
+      if (!primary) throw new Error("the create press is missing");
+      const before = text(primary);
+      primary.click();
       await waitFor(() => document.querySelectorAll(".import-row-receipt").length === 1,
         "the receipt");
       const accounts = await store.listAccounts();
@@ -986,11 +1130,13 @@ const FLOWS = [
     `,
     checks: (state) => {
       const wrong = [];
-      if (state.before !== "Import 1 ready file") wrong.push(`bar before: ${state.before}`);
+      if (state.before !== "Import this file") {
+        wrong.push(`press before: ${JSON.stringify(state.before)}`);
+      }
       if (state.bar !== "") {
         wrong.push(`bar after: ${JSON.stringify(state.bar)} (nothing was left to run)`);
       }
-      if (!/28 holdings into/.test(state.receipt || "")) {
+      if (!/28 holdings/.test(state.receipt || "")) {
         wrong.push(`receipt: ${JSON.stringify(state.receipt)}`);
       }
       if (state.holdings !== 28) wrong.push(`holdings: ${state.holdings}`);

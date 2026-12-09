@@ -1465,6 +1465,26 @@ test("the account card leads with the choice the app would make", () => {
     "the create option counts the holdings it would hold");
 });
 
+test("a weak overlap is recommended and every candidate opens its holdings", () => {
+  const suggest = between("function bpImportSuggestedId",
+    "function bpImportChoiceHoldingsHtml");
+  assert.match(suggest, /!forCas && bundle\.match\?\.bestId/,
+    "a weak overlap is still recommended by its own count");
+  assert.doesNotMatch(suggest, /^\s*if \(forCas && bundle\.match\?\.bestId\)/m,
+    "a CAS target keeps its own suggestion rule");
+  const holdings = between("function bpImportChoiceHoldingsHtml",
+    "function bpImportAccountOptionHtml");
+  assert.match(holdings, /View holdings/);
+  assert.match(holdings, /In this file/,
+    "the person can see which stored ISINs this file names");
+  const option = between("function bpImportAccountOptionHtml",
+    "function bpImportSingleAccountMenu");
+  assert.match(option, /bpImportChoiceHoldingsHtml\(match, bundle\)/);
+  const evidence = between("function bpImportDematEvidence", "function bpImportSuggestedId");
+  assert.match(evidence, /different demat/,
+    "a different printed demat is named on the option, not hidden");
+});
+
 test("one ready file is not a batch", () => {
   const bar = between("function bpImportBatchBarHtml", "function bpImportInboxRender");
   assert.match(bar, /if \(counts\.ready === 1 && !counts\.waiting && !busy\) return ""/,
