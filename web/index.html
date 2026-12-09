@@ -1061,6 +1061,11 @@ a.mini-btn{text-decoration:none;display:inline-flex;align-items:center;gap:4px}
  outline:2px solid var(--green);outline-offset:2px}
 .import-account-btn:focus,.import-account-choice:focus,.import-drop:focus{
  outline:2px solid var(--green);outline-offset:2px}
+/* The option is the card. A ring on the choice inside it is clipped by the
+   card's overflow and reads as a second inner border. One ring, on the card. */
+.import-account-option:focus-within{outline:2px solid var(--green);outline-offset:2px}
+.import-account-option .import-account-choice:focus,
+.import-account-option .import-account-choice:focus-visible{outline:none}
 .more-menu{position:relative;margin-left:auto}
 .more-menu>summary{list-style:none;cursor:pointer}
 .more-menu>summary::-webkit-details-marker{display:none}
@@ -1756,7 +1761,7 @@ import { reorderByChain } from "./ledger.js";
 import { reorderLine } from "./reorder-line.js";
 import { balanceRunsFromSheet } from "./balance-formula.js";
 import { choosePdfBlock, duplicateFile, accountLabel, batchPressOwner,
-  bankRowOwnsPress } from "./batch.js";
+  bankRowOwnsPress, planRowOwnsPress } from "./batch.js";
 import { buildReport, sheetReport, diagnosticsFileName, shape } from "./diagnostics.js";
 import { NEW_ASSET_CATEGORIES, NEW_DEMAT_KINDS, categoryOf, categoryLabel, typesFor, assetValue, totalAssets, groupAssets, assetSections, allocationGroups, allocationByClass, assetClassParts, classPage, holdingClass, holdingValue, assetAtCost, isFundAccount, isImportAccount, isDepositoryAccount, importFillPlan, holdingsDateLabel } from "./assets.js";
 import { isCostRecord, liveDemats, unattachedCostRecords, costRecordTasks,
@@ -8469,7 +8474,12 @@ function bpImportMatchHtml(bundle) {
   const createFirst = suggested === "__create__";
   const createDivider = createRow && accountRows.length
     ? '<div class="import-account-or"><span>or create a new account</span></div>' : "";
-  const list = (createFirst ? [createRow, ...accountRows]
+  // A leading create card is not an account. A divider after it keeps the
+  // accounts on file a separate choice even when Create is the suggestion.
+  const accountDivider = createRow && accountRows.length
+    ? '<div class="import-account-or"><span>or choose an account on file</span></div>' : "";
+  const list = (createFirst
+    ? [createRow, accountDivider, ...accountRows]
     : [...accountRows, createDivider, createRow]).filter(Boolean).join("");
   const noMatch = !matches.length && !bundle.targetId
     ? `<div class="import-empty-state">${bundle.family === "icici"
@@ -9346,11 +9356,11 @@ function bpImportDematEvidence(match, bundle) {
 function bpImportDematWarning(match, bundle) {
   const gap = bpImportDematGap(match, bundle);
   if (!gap) return "";
-  return gap.account
-    ? `This file prints demat ${gap.file}. This account's demat is ${gap.account}. `
-      + "Correct the account's demat before importing."
-    : `This file prints demat ${gap.file}. This account has no demat on file. `
-      + "Add the demat before importing.";
+  // An empty demat is the writer's job: the import fills it. Only a different
+  // demat already on file is a warning the person must settle first.
+  if (!gap.account) return "";
+  return `This file prints demat ${gap.file}. This account's demat is ${gap.account}. `
+    + "Correct the account's demat before importing.";
 }
 
 function bpImportChoiceEvidence(match) {
@@ -9682,7 +9692,7 @@ function bpImportPlanAskDetails(plan) {
     ${bpImportDecisionsHtml(items)}</div>`;
 }
 
-function bpImportPlanActions(plan, status, entry, first = true) {
+function bpImportPlanActions(plan, status, entry, first = true, press = false) {
   const bundle = plan.head;
   const buttons = [];
   if (!first) return "";
@@ -9726,7 +9736,7 @@ function bpImportPlanActions(plan, status, entry, first = true) {
     buttons.push(`<button class="btn primary"
       onclick="bpImportApplyPlan(${jsArg(plan.key)})">Save ${count} payout schedule${
       count === 1 ? "" : "s"}</button>`);
-  } else if (status.key === "ready") {
+  } else if (status.key === "ready" && press) {
     buttons.push(`<button class="btn primary"
       onclick="bpImportApplyPlan(${jsArg(plan.key)})">Import this file</button>`);
   } else if (status.key === "review" && Number(plan.summary?.ask || 0) > 0
@@ -9749,6 +9759,8 @@ function bpImportPlanRowHtml(plan, file, first) {
         duplicate.entryId === file.entryId))) || plan.head;
   const status = bpImportPlanStatus(plan);
   const target = bpImportPlanTarget(plan, bundle);
+  const press = planRowOwnsPress(bpImportQueueCounts(),
+    !!(state.batchBusy || window.bpBatch?.busy));
   const consequenceText = bpImportEntryConsequence(entry, plan, bundle);
   const type = typeLabel(entry.kind);
   // A row that needs nothing says nothing beyond its pill.
@@ -9775,7 +9787,7 @@ function bpImportPlanRowHtml(plan, file, first) {
     </div>
     ${first ? bpImportPlanAccountDetails(plan, status) : ""}
     ${first && status.key === "review" ? bpImportPlanAskDetails(plan) : ""}
-    ${bpImportPlanActions(plan, status, entry, first)}
+    ${bpImportPlanActions(plan, status, entry, first, press)}
     ${first && status.key !== "review" ? bpImportPlanAskDetails(plan) : ""}
     ${first ? bpImportPlanReviewDetails(plan) : ""}
   </div>`;

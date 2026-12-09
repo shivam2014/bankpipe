@@ -1452,8 +1452,11 @@ test("the account card leads with the choice the app would make", () => {
     "with no strong match, creating the account is the suggestion");
   const card = between("function bpImportMatchHtml", "function bpImportCasAccountsHtml");
   assert.match(card, /const suggested = bpImportSuggestedId\(bundle\)/);
-  assert.ok(card.includes("createFirst ? [createRow, ...accountRows]"),
-    "the suggested row renders first");
+  assert.ok(card.includes("createFirst\n    ? [createRow, accountDivider, ...accountRows]")
+    || card.includes("createFirst ? [createRow, accountDivider, ...accountRows]"),
+  "the suggested row renders first, divided from the accounts");
+  assert.match(card, /or choose an account on file/,
+    "a leading create card is separated from the accounts on file");
   assert.ok(!card.includes("None of these fits"),
     "the create option says what it makes instead of arguing with the file");
   assert.doesNotMatch(card, /import-section-title">Account/,
@@ -1490,6 +1493,15 @@ test("a weak overlap is recommended and every candidate opens its holdings", () 
   const evidence = between("function bpImportDematEvidence", "function bpImportSuggestedId");
   assert.match(evidence, /different demat/,
     "a different printed demat is named on the option, not hidden");
+  const warning = between("function bpImportDematWarning", "function bpImportChoiceEvidence");
+  assert.match(warning, /if \(!gap\.account\) return ""/,
+    "an empty demat is left to the writer");
+  assert.doesNotMatch(warning, /Add the demat before importing/,
+    "an empty demat is not a warning");
+  assert.match(html, /\.import-account-option:focus-within\{[^}]*outline:2px solid var\(--green\)/,
+    "the focus ring sits on the outer card");
+  assert.match(html, /\.import-account-option \.import-account-choice:focus[^{]*\{[^}]*outline:none/,
+    "the inner choice does not draw a second ring");
 });
 
 test("a create option is separated and never invents a depository participant", () => {
@@ -1501,6 +1513,15 @@ test("a create option is separated and never invents a depository participant", 
   const target = between("function bpImportPlanTarget", "function bpImportEntryConsequence");
   assert.match(target, /text: "New account"/);
   assert.doesNotMatch(target, /createProposal\(\{ family: bundle\.family/);
+});
+
+test("a suggested create is divided from the accounts on file", () => {
+  const match = between("function bpImportMatchHtml", "function bpImportCasAccountsHtml");
+  assert.match(match, /createFirst/);
+  assert.match(match, /or choose an account on file/,
+    "a leading create card does not read as an account");
+  assert.match(match, /createRow, accountDivider, \.\.\.accountRows/,
+    "the divider follows the leading create card");
 });
 
 test("one account option is one bordered card", () => {
@@ -1527,10 +1548,14 @@ test("one ready file is not a batch", () => {
   assert.match(bar, /if \(batchPressOwner\(counts, busy\) !== "bar"\) return ""/,
     "a single ready file hides the one-file batch bar");
   const actions = between("function bpImportPlanActions", "function bpImportPlanRowHtml");
-  assert.match(actions, /status\.key === "ready"/);
+  assert.match(actions, /status\.key === "ready" && press/,
+    "the row press is gated by the one owner");
   assert.match(actions, /bpImportApplyPlan/);
   assert.match(actions, /Import this file/,
     "the row carries the press the bar used to hold");
+  const planRow = between("function bpImportPlanRowHtml", "function bpImportLooseType");
+  assert.match(planRow, /planRowOwnsPress\(bpImportQueueCounts\(\)/,
+    "the plan row asks the same owner as the bar");
   const bank = between("function bpImportBankRowHtml", "function bpImportBankRows");
   assert.match(bank, /bankRowOwnsPress\(entry, bpImportQueueCounts\(\)/,
     "the bank row asks the same owner for the single press");

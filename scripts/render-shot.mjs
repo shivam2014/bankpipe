@@ -13,6 +13,8 @@
 // after load and before the shot; its returned value is printed.
 //
 // Chrome is found through CHROME, then the two macOS app paths, then PATH.
+// Set BROWSER_CDP_URL (the Ratchet browser lease) to reuse an existing browser
+// instead of starting one.
 
 import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:net";
@@ -264,16 +266,28 @@ export async function capture(options = {}) {
   }
 
   reapOrphanedRenders();
-  const port = await freePort();
-  const profile = mkdtempSync(join(tmpdir(), "bankpipe-render-"));
-  const child = spawn(chromePath(), [
-    "--headless=new", "--disable-gpu", "--hide-scrollbars", "--mute-audio",
-    `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "about:blank",
-  ], { stdio: "ignore", detached: true });
-  if (child.pid) activeRenders.set(child.pid, { child, profile });
+  const external = String(process.env.BROWSER_CDP_URL || "").replace(/\/+$/, "");
+  let child = null;
+  let profile = "";
+  let port = 0;
+  if (!external) {
+    port = await freePort();
+    profile = mkdtempSync(join(tmpdir(), "bankpipe-render-"));
+    child = spawn(chromePath(), [
+      "--headless=new", "--disable-gpu", "--hide-scrollbars", "--mute-audio",
+      `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "about:blank",
+    ], { stdio: "ignore", detached: true });
+    if (child.pid) activeRenders.set(child.pid, { child, profile });
+  }
   let link = null;
   try {
-    const target = await devtoolsTarget(port);
+    const target = external
+      ? (await (await fetch(`${external}/json/list`)).json())
+        .find((item) => item.type === "page")
+      : await devtoolsTarget(port);
+    if (!target?.webSocketDebuggerUrl) {
+      throw new Error("render-shot: no browser page target. Start the lease first.");
+    }
     link = connection(target.webSocketDebuggerUrl);
     await link.ready;
     const { send } = link;
@@ -335,11 +349,13 @@ export async function capture(options = {}) {
     return { out, width, height, theme, value, thenWidth: thenWidth || null, thenValue };
   } finally {
     try { link?.close(); } catch { /* the socket may already be gone */ }
-    await stopChild(child);
-    if (child.pid) activeRenders.delete(child.pid);
-    try {
-      rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-    } catch { /* Chrome still holds its cache; the next run reaps it */ }
+    if (child) {
+      await stopChild(child);
+      if (child.pid) activeRenders.delete(child.pid);
+      try {
+        rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      } catch { /* Chrome still holds its cache; the next run reaps it */ }
+    }
   }
 }
 

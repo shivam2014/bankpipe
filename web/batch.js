@@ -57,6 +57,13 @@ export function bankRowOwnsPress(entry, counts, busy = false) {
     && entry?.status === "ready" && !entry?.duplicateOf;
 }
 
+// A plan row owns its press under the same rule. A plan with two ready files
+// would otherwise draw "Import this file" that writes both, while the bar
+// offers the same write as a batch.
+export function planRowOwnsPress(counts, busy = false) {
+  return batchPressOwner(counts, busy) === "row";
+}
+
 // "PNB savings · …7585". The account is the destination the row will use; a
 // row waiting on "Create …" has no account yet, so the label is empty.
 export function accountLabel(entry, accounts) {

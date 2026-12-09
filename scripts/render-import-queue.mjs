@@ -415,6 +415,7 @@ const SCENARIOS = [
     seed: [mismatchedDematAccount(), iciciOverlapAccount()],
     entries: [digifinnDematEntry("9999000000000907", overlapRows)],
     menu: true,
+    focus: true,
     wide: true,
     checks: (state) => {
       const wrong = [];
@@ -445,6 +446,16 @@ const SCENARIOS = [
       }
       if (!icici) wrong.push(`the 4-of-16 candidate is missing: ${JSON.stringify(state.menuCards)}`);
       else if (!/4 of 16 ISINs match/.test(icici.meta)) wrong.push(`icici meta: ${icici.meta}`);
+      else if (/Add the demat/.test(icici.warning)) {
+        wrong.push(`an empty demat is warned: ${JSON.stringify(icici.warning)}`);
+      }
+      const focused = state.menuCards.find((card) => card.cardFocus);
+      if (!focused) wrong.push("the focused account card is missing");
+      else if (focused.cardOutlineStyle !== "solid" || focused.cardOutline !== "2px") {
+        wrong.push(`the outer card has no focus ring: ${JSON.stringify(focused)}`);
+      } else if (focused.choiceOutlineStyle !== "none") {
+        wrong.push(`the inner choice draws a second ring: ${JSON.stringify(focused)}`);
+      }
       if (!/or create a new account/.test(state.createDivider)) {
         wrong.push(`no create divider: ${JSON.stringify(state.createDivider)}`);
       }
@@ -524,6 +535,26 @@ const SCENARIOS = [
     },
   },
   {
+    name: "create-first-divider",
+    seed: [account],
+    entries: [brokerEntry(UNMATCHED_ID)],
+    menu: true,
+    checks: (state) => {
+      const wrong = [];
+      if (state.rows !== 1) wrong.push(`rows: ${state.rows}`);
+      if (!/^New account/.test(state.menuCards[0]?.name || "")) {
+        wrong.push(`the create card is not first: ${JSON.stringify(state.menuCards)}`);
+      }
+      if (!state.menuCards.some((card) => /Zerodha/.test(card.name))) {
+        wrong.push(`the account on file is missing: ${JSON.stringify(state.menuCards)}`);
+      }
+      if (!/or choose an account on file/.test(state.createDivider)) {
+        wrong.push(`the leading create has no account divider: ${JSON.stringify(state.createDivider)}`);
+      }
+      return wrong;
+    },
+  },
+  {
     name: "create-target",
     seed: null,
     entries: [brokerEntry("SYN500", rows28)],
@@ -560,6 +591,9 @@ const SCENARIOS = [
       }
       if (state.bar !== "Import 2 ready files") wrong.push(`bar: ${state.bar}`);
       if (state.barDisabled) wrong.push("the two-file bar is disabled");
+      if (state.proposals.some((line) => /^Import this file$/.test(line))) {
+        wrong.push(`the plan row repeats the batch press: ${JSON.stringify(state.proposals)}`);
+      }
       return wrong;
     },
   },
@@ -621,6 +655,10 @@ function pageScript(scenario) {
       "#import-inbox-host .import-row details.import-row-account-control");
     control?.querySelector("summary")?.click();
     await sleep(250);
+  }
+  if (${scenario.focus ? "true" : "false"}) {
+    document.querySelector(".import-account-option.on .import-account-choice")?.focus();
+    await sleep(150);
   }
 
   const text = (node) => (node?.textContent || "").replace(/\\s+/g, " ").trim();
@@ -702,9 +740,17 @@ function pageScript(scenario) {
       holdingsInside: !!details,
       cardBorder: getComputedStyle(card).borderTopWidth,
       choiceBorder: choice ? getComputedStyle(choice).borderTopWidth : "",
+      cardFocus: card.contains(document.activeElement),
+      cardOutline: getComputedStyle(card).outlineWidth,
+      cardOutlineStyle: getComputedStyle(card).outlineStyle,
+      choiceOutline: choice ? getComputedStyle(choice).outlineWidth : "",
+      choiceOutlineStyle: choice ? getComputedStyle(choice).outlineStyle : "",
     };
   });
   const createDivider = text(host.querySelector(".import-account-or"));
+  const decisionCards = [...host.querySelectorAll(".import-account-option")]
+    .filter((card) => !card.closest("details"))
+    .map((card) => text(card.querySelector(".import-choice-name")));
   const lastRowBottom = rows.length
     ? Math.round(rows[rows.length - 1].getBoundingClientRect().bottom) : null;
   const actionButtons = [...host.querySelectorAll(".import-row-actions .btn")];
@@ -746,7 +792,7 @@ function pageScript(scenario) {
     menuItems: [...document.querySelectorAll(
       ".import-row-account-control[open] .import-account-choice")].map(text),
     menuRows, menuLastBottom,
-    menuCards, createDivider, lastRowBottom,
+    menuCards, createDivider, decisionCards, lastRowBottom,
     controls: controls.length,
     shortControls: short,
     docWidth: document.documentElement.scrollWidth,

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { choosePdfBlock, duplicateFile, accountLabel, batchPressOwner,
-  bankRowOwnsPress } from "./batch.js";
+  bankRowOwnsPress, planRowOwnsPress } from "./batch.js";
 
 const block = (number, count) => ({
   number,
@@ -100,6 +100,30 @@ test("an empty, busy or duplicate queue never arms a row", () => {
   assert.equal(batchPressOwner({ ready: 1, waiting: 0 }, true), "bar");
   assert.equal(bankRowOwnsPress(bankEntry({ duplicateOf: 1 }),
     { ready: 1, waiting: 0 }), false);
+});
+
+test("one plan press owns a two-file plan only through the bar", () => {
+  assert.equal(planRowOwnsPress({ ready: 1, waiting: 0 }), true);
+  assert.equal(planRowOwnsPress({ ready: 2, waiting: 0 }), false,
+    "two ready files are a batch, so the row must not press one file");
+  assert.equal(planRowOwnsPress({ ready: 1, waiting: 1 }), false,
+    "a waiting file moves the press to the bar");
+});
+
+test("the plan row asks the same press owner as the bar", () => {
+  const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+  const between = (start, end) => {
+    const from = html.indexOf(start);
+    const to = html.indexOf(end, from + start.length);
+    assert.ok(from >= 0 && to > from, `could not read ${start} … ${end}`);
+    return html.slice(from, to);
+  };
+  const row = between("function bpImportPlanRowHtml", "function bpImportLooseType");
+  assert.match(row, /const press = planRowOwnsPress\(bpImportQueueCounts\(\)/,
+    "the plan row asks the one owner");
+  const actions = between("function bpImportPlanActions", "function bpImportPlanRowHtml");
+  assert.match(actions, /status\.key === "ready" && press/,
+    "the row press is gated on the same decision");
 });
 
 test("the bar and the bank row ask one press owner", () => {
