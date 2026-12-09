@@ -202,6 +202,7 @@ function portfolioFromRows(matrix, fileName = "") {
   }
   const cols = header.columns;
   const out = [];
+  const unreadable = [];
   let skipped = 0;
   let unidentified = 0;
   let ambiguousDates = 0;
@@ -211,7 +212,20 @@ function portfolioFromRows(matrix, fileName = "") {
       const isin = cellText(row, cols, "isin").toUpperCase();
       const label = cellText(row, cols, "label");
       if (!isin && !label) { skipped++; continue; }
-      if (!/^IN[A-Z0-9]{10}$/.test(isin)) { skipped++; unidentified++; continue; }
+      if (!/^IN[A-Z0-9]{10}$/.test(isin)) {
+        skipped++;
+        unidentified++;
+        // A row that prints an ISIN and fails the pattern was meant to be a
+        // holding. A row with no ISIN counts only when it carries an amount or
+        // a quantity; a total or a footer note is not a lost holding.
+        const carriesHolding = /\d/.test(cellText(row, cols, "quantity"))
+          || /\d/.test(cellText(row, cols, "cost"));
+        if (isin || (carriesHolding && !/^(?:grand\s+)?total\b/i.test(label))) {
+          unreadable.push({ row: r + 1, column: "ISIN", value: isin,
+            reason: isin ? "is not a readable ISIN" : "is empty, and an ISIN is required" });
+        }
+        continue;
+      }
       const purchase = readDate(row, cols, "purchase_date",
         { where, schema: PORTFOLIO_SCHEMA, rowNumber: r + 1 });
       if (purchase.ambiguous) ambiguousDates++;
@@ -227,10 +241,11 @@ function portfolioFromRows(matrix, fileName = "") {
       });
     }
   } catch (error) {
-    return { kind: "portfolio", fileName, rows: [], skipped, ...refusalResult(error) };
+    return { kind: "portfolio", fileName, rows: [], skipped, unreadable,
+      ...refusalResult(error) };
   }
   if (!out.length && unidentified) {
-    return { kind: "portfolio", fileName, rows: [], skipped, ambiguousDates,
+    return { kind: "portfolio", fileName, rows: [], skipped, ambiguousDates, unreadable,
       error: `${tableWhere(where)}: ${unidentified} row${unidentified === 1 ? " has" : "s have"} `
         + "no readable ISIN. The ISIN column may have been renamed." };
   }
@@ -238,7 +253,7 @@ function portfolioFromRows(matrix, fileName = "") {
     identity: identityFrom(rows, header.index),
     asOf: metaDate(rows, header.index, "as of"),
     generated: metaDate(rows, header.index, "report generation date"),
-    rows: out, skipped, ambiguousDates, error: null };
+    rows: out, skipped, ambiguousDates, unreadable, error: null };
 }
 
 export function parsePortfolioReport(text, fileName = "") {

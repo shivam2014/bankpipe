@@ -454,6 +454,48 @@ export function readDate(row, columns, field, { where, schema, rowNumber, requir
   return parsed;
 }
 
+// --- partial reads ----------------------------------------------------------
+
+/**
+ * One row a parser could not turn into a holding. `row` is the 1-based row the
+ * person sees in the spreadsheet; `sheet` names the worksheet when the row
+ * lives in one. The reason is a plain phrase such as "is not a number".
+ * @typedef {{sheet?: string, row?: number|null, column?: string, value?: string,
+ *   reason: string}} UnreadableRow
+ */
+
+/**
+ * The sentence a result's `unreadable` list becomes. The parser contract is
+ * `{ rows, skipped, unreadable }`: `skipped` is a blank or a total that was
+ * never a holding, and `unreadable` is a row that should have been one. The
+ * import gate refuses a file with a non-empty list, so a partial read cannot
+ * become a silent partial import. Returns "" when every row was read.
+ * @param {{unreadable?: UnreadableRow[], fileName?: string}} result
+ * @param {string} [file]
+ */
+export function unreadableMessage(result, file = "") {
+  const rows = Array.isArray(result?.unreadable) ? result.unreadable : [];
+  if (!rows.length) return "";
+  const name = file || result?.fileName || "this file";
+  const shown = rows.slice(0, 3).map(describeUnreadable);
+  const rest = rows.length > shown.length
+    ? ` and ${rows.length - shown.length} more` : "";
+  const count = rows.length === 1 ? "1 row" : `${rows.length} rows`;
+  return `${name}: ${count} could not be read: ${shown.join("; ")}${rest}. `
+    + "Nothing was imported.";
+}
+
+function describeUnreadable(entry) {
+  const place = [];
+  if (entry.sheet) place.push(`the ${quote(entry.sheet)} sheet`);
+  if (entry.row !== null && entry.row !== undefined) place.push(`row ${entry.row}`);
+  const where = place.length ? `${place.join(", ")}: ` : "";
+  const column = entry.column ? `${quote(entry.column)} ` : "";
+  const value = entry.value === null || entry.value === undefined || entry.value === ""
+    ? "" : ` (${quote(entry.value)})`;
+  return `${where}${column}${entry.reason}${value}`;
+}
+
 /** Turn a thrown refusal into the `{ error, refusal }` shape a parser returns. */
 export function refusalResult(error) {
   if (error instanceof RefusalError) {

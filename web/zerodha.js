@@ -112,6 +112,7 @@ export function parseZerodhaHoldings(matrix, source = {}) {
   }
   const cols = header.columns;
   const out = [];
+  const unreadable = [];
   let skipped = 0;
   let unidentified = 0;
   try {
@@ -119,11 +120,21 @@ export function parseZerodhaHoldings(matrix, source = {}) {
       const row = rows[r] || [];
       const isin = cellText(row, cols, "isin").toUpperCase();
       if (!ISIN.test(isin)) {
-        // A total, a subtitle or a blank line is not a holding. A row that
-        // carries numbers but no readable ISIN is a changed column, and the
-        // empty result at the end names that instead of importing nothing.
+        // A total, a subtitle or a blank line is not a holding. A printed ISIN
+        // that fails the pattern was meant to be a holding; it is reported so
+        // the file can be refused instead of losing that security. A row with
+        // no ISIN counts only when its quantity or price column carries a
+        // number, so a footer note is not read as a lost holding.
         if (row.some((cell) => text(cell))) unidentified++;
         else skipped++;
+        const carriesHolding = /\d/.test(cellText(row, cols, "qty"))
+          || /\d/.test(cellText(row, cols, "avg"));
+        const total = /^(?:grand\s+)?total\b/i
+          .test(cellText(row, cols, "symbol") || text(row[0]));
+        if (isin || (carriesHolding && !total)) {
+          unreadable.push({ row: r + 1, column: "ISIN", value: isin,
+            reason: isin ? "is not a readable ISIN" : "is empty, and an ISIN is required" });
+        }
         continue;
       }
       const available = readNumber(row, cols, "qty",
@@ -131,7 +142,7 @@ export function parseZerodhaHoldings(matrix, source = {}) {
       const averagePrice = readNumber(row, cols, "avg",
         { where, schema: ZERODHA_HOLDINGS_SCHEMA, rowNumber: r + 1, required: true });
       if (averagePrice < 0) {
-        return { rows: [], asOf: "", clientId: "", skipped,
+        return { rows: [], asOf: "", clientId: "", skipped, unreadable,
           error: `${tableWhere(where)}, row ${r + 1}: "Average Price" is negative (${averagePrice}), `
             + "so the cost cannot be read." };
       }
@@ -169,7 +180,8 @@ export function parseZerodhaHoldings(matrix, source = {}) {
       out.push(row_);
     }
   } catch (error) {
-    return { rows: [], asOf: "", clientId: "", skipped, ...refusalResult(error) };
+    return { rows: [], asOf: "", clientId: "", skipped, unreadable,
+      ...refusalResult(error) };
   }
   const asOf = asOfFrom(rows, header.index);
   const clientId = clientIdFrom(rows, header.index);
@@ -178,9 +190,10 @@ export function parseZerodhaHoldings(matrix, source = {}) {
       ? `${tableWhere(where)}: ${unidentified} data row${unidentified === 1 ? " has" : "s have"} `
         + "no readable ISIN, so no holding could be identified. The ISIN column may have been renamed."
       : "No holdings rows found in this file.";
-    return { rows: [], asOf, clientId, skipped, headerRow: header.index, error };
+    return { rows: [], asOf, clientId, skipped, unreadable, headerRow: header.index, error };
   }
-  return { rows: out, asOf, clientId, skipped, headerRow: header.index, error: null };
+  return { rows: out, asOf, clientId, skipped, unreadable, headerRow: header.index,
+    error: null };
 }
 
 /**
@@ -271,6 +284,21 @@ export function parseZerodhaHoldingsSheets(sheets, names = [], source = {}) {
   // the first readable table wins.
   const unnamed = usable.filter((entry) => !entry.role);
   const chosen = primary.length ? primary : combined.length ? combined : unnamed.slice(0, 1);
+  // A sheet that names a distinct holdings table and failed a cell is a loss
+  // even when a sibling sheet read. Combined repeats the other sheets, so it
+  // is not counted while a named sheet already produced the same rows.
+  const unreadable = [];
+  for (const entry of parsed) {
+    if (entry.role === "combined" && primary.length) continue;
+    for (const row of entry.parsed.unreadable || []) {
+      unreadable.push({ ...row, sheet: entry.name });
+    }
+    const refused = entry.parsed.refusal;
+    if (refused) {
+      unreadable.push({ sheet: entry.name, row: refused.row,
+        column: refused.column, value: refused.value, reason: refused.reason });
+    }
+  }
   if (!chosen.length) {
     const sawHeader = parsed.some((entry) =>
       entry.parsed.error === "No holdings rows found in this file.");
@@ -278,8 +306,8 @@ export function parseZerodhaHoldingsSheets(sheets, names = [], source = {}) {
     // is the most specific explanation and is better than a generic one.
     const refusal = parsed.find((entry) => entry.parsed.refusal);
     if (refusal) return { rows: [], asOf: "", clientId: "", error: refusal.parsed.error,
-      refusal: refusal.parsed.refusal };
-    return { rows: [], asOf: "", clientId: "",
+      refusal: refusal.parsed.refusal, unreadable };
+    return { rows: [], asOf: "", clientId: "", unreadable,
       error: sawHeader ? "No holdings rows found in this file."
         : "No equity holdings sheet found in this file." };
   }
@@ -300,12 +328,14 @@ export function parseZerodhaHoldingsSheets(sheets, names = [], source = {}) {
     rows.push(...here);
   }
   if (!rows.length) {
-    return { rows: [], asOf: "", clientId: "", error: "No holdings rows found in this file." };
+    return { rows: [], asOf: "", clientId: "", unreadable,
+      error: "No holdings rows found in this file." };
   }
   return {
     rows,
     asOf: chosen.map((entry) => entry.parsed.asOf).find(Boolean) || "",
     clientId: chosen.map((entry) => entry.parsed.clientId).find(Boolean) || "",
+    unreadable,
     error: null,
   };
 }

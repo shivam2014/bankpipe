@@ -1839,6 +1839,7 @@ import { bondHoldingsCsv } from "./bond-csv.js";
 import { parsePortfolioReport, parsePortfolioMatrix, parseUpcomingCashflowMatrix,
   parseInvestmentReport, parseTransactionReport,
   parsePayoutReport, parseCashflowReport } from "./digifinn-reports.js";
+import { unreadableMessage } from "./table-schema.js";
 import { applyPayoutSchedule } from "./payout-file.js";
 import { matchDemat } from "./portfolio-match.js";
 import { dematText } from "./demat-card.js";
@@ -10413,6 +10414,14 @@ async function bpImportSendToBank(entry) {
   bpImportInboxStatus("Bank statement added to the queue.");
 }
 
+// The ready gate. A parser names the rows it could not read; a file with one
+// is refused before it can be planned or written. The inbox read throws this
+// refusal, and the queue keeps the file as an error row.
+function bpImportReadyGate(parsed, name) {
+  const error = unreadableMessage(parsed, name);
+  return error ? { ready: false, error } : { ready: true, error: "" };
+}
+
 async function bpImportInboxReadOne(entry) {
   const state = bpImportInboxState();
   if (!state.entries.includes(entry)) return;
@@ -10683,6 +10692,8 @@ async function bpImportInboxReadOne(entry) {
     } else {
       throw new Error("This file type is not supported. Choose a PDF, CSV or XLSX.");
     }
+    const gate = bpImportReadyGate(entry.parsed, entry.name);
+    if (!gate.ready) throw new Error(gate.error);
     entry.status = "ready";
     entry.kind = entry.kind || detected.kind;
     entry.detected = detected;
