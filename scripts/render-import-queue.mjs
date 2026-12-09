@@ -154,6 +154,13 @@ const mismatchedDematAccount = () => ({
     "Zerodha Broking Ltd", 16),
   number: "9999000000008002",
 });
+// The same mismatched account carrying the client id a ready broker file can
+// match, so a ready file and a pending file resolve to one account and merge.
+const mismatchedClientAccount = () => ({
+  ...mismatchedDematAccount(),
+  meta: JSON.stringify({ depository: "CDSL", dp: "Zerodha Broking Ltd",
+    client_id: CLIENT_ID, holdings_source: "zerodha", holdings_as_of: "2026-09-30" }),
+});
 const digifinnDematEntry = (demat, entryRows) => ({
   ...brokerEntry(demat, entryRows),
   id: `inbox-render-demat-${demat}`,
@@ -1358,6 +1365,60 @@ const FLOWS = [
       if (state.receipts !== 1) wrong.push(`receipts: ${state.receipts}`);
       if (state.zerodhaRows !== 16) wrong.push(`zerodha holdings: ${state.zerodhaRows}`);
       if (state.iciciRows !== 16) wrong.push(`icici holdings: ${state.iciciRows}`);
+      if (state.plans !== 0) wrong.push(`plans left: ${state.plans}`);
+      return wrong;
+    },
+  },
+  {
+    name: "radio-merged-import",
+    seed: [mismatchedClientAccount(), iciciOverlapAccount()],
+    entries: [brokerEntry(CLIENT_ID),
+      digifinnDematEntry("9999000000000907", overlapRows)],
+    body: `
+      const row = () => [...document.querySelectorAll("#import-inbox-host .import-row")];
+      const bar = () => text(document.querySelector(".import-batchbar .btn"));
+      const beforeBar = bar();
+      const holdingsOf = async () => store.listHoldings("demat-zerodha-0907");
+      const firstIsin = "${overlapRows[0].isin}";
+      const qty = (rows) => {
+        const found = rows.find((item) =>
+          String(item.security_id || item.isin || "").toUpperCase() === firstIsin);
+        return found ? Number(found.quantity) : null;
+      };
+      const beforeQty = qty(await holdingsOf());
+      const pendingRow = row().find((item) => item.querySelector(".import-account-radio-row"));
+      if (!pendingRow) throw new Error("the pending radio row is missing");
+      const press = pendingRow.querySelector(".import-radio-press");
+      if (!press) throw new Error("the named import press is missing");
+      const pressText = text(press);
+      press.click();
+      await waitFor(() => document.querySelectorAll(".import-row-receipt").length >= 1,
+        "the merged plan receipt");
+      const afterQty = qty(await holdingsOf());
+      return JSON.stringify({ beforeBar, pressText, afterBar: bar(),
+        receipts: document.querySelectorAll(".import-row-receipt").length,
+        beforeQty, afterQty, rows: row().length,
+        plans: (window.bpImportInbox.plans || []).length });
+    `,
+    checks: (state) => {
+      const wrong = [];
+      if (!/^Import 1 ready file/.test(state.beforeBar || "")) {
+        wrong.push(`bar before: ${JSON.stringify(state.beforeBar)}`);
+      }
+      if (state.pressText !== "Import to Demat · Zerodha · …8002") {
+        wrong.push(`press: ${JSON.stringify(state.pressText)}`);
+      }
+      if (state.afterBar !== "") {
+        wrong.push(`bar after: ${JSON.stringify(state.afterBar)} (nothing was left to run)`);
+      }
+      if (state.receipts < 1) wrong.push(`receipts: ${state.receipts}`);
+      if (state.beforeQty === state.afterQty) {
+        wrong.push(`the holding did not change: ${state.beforeQty} -> ${state.afterQty}`);
+      }
+      if (Number(state.afterQty) !== 10) {
+        wrong.push(`the merged write did not land: ${state.afterQty}`);
+      }
+      if (state.rows !== 0) wrong.push(`rows left: ${state.rows}`);
       if (state.plans !== 0) wrong.push(`plans left: ${state.plans}`);
       return wrong;
     },

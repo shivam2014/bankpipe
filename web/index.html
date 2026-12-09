@@ -10831,8 +10831,10 @@ window.bpImportRadioImport = async (planKey, bundleKey) => {
   }
   await bpImportInboxPrepare();
   // The choice can move the plan key, so apply the plan that now owns it.
+  // Prepare rebuilds every bundle object; the stable link is the bundle key.
   const after = (state.plans || []).find((item) => item.key === planKey)
-    || (state.plans || []).find((item) => (item.bundles || []).includes(bundle));
+    || (state.plans || []).find((item) => (item.bundles || [])
+      .some((entry) => entry.key === bundleKey));
   if (after) await window.bpImportApplyPlan(after.key);
 };
 

@@ -884,6 +884,8 @@ test("the pending account chooser is a preselected radio list with one press", (
   assert.match(press, /state\.choices\[bundleKey\] = target/);
   assert.match(press, /bpImportInboxPrepare/);
   assert.match(press, /bpImportApplyPlan/);
+  assert.match(press, /entry\.key === bundleKey/,
+    "the merged plan is found by the stable bundle key");
   const pick = between("window.bpImportRadioPick", "window.bpImportRadioImport");
   assert.match(pick, /pendingTargets\[choiceKey\]/);
   assert.doesNotMatch(pick, /bpImportInboxPrepare|bpImportApplyPlan/,
