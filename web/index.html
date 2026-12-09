@@ -1221,6 +1221,10 @@ label.bond-card{cursor:pointer}
   #view th,#view td{padding:8px 6px;overflow-wrap:anywhere}
   table[data-table="transactions"] th:nth-child(5),
   table[data-table="transactions"] td:nth-child(5){display:none}
+  /* The day repeats what the account page already shows per row. On a phone it
+     keeps the amount and drops the running balance, like the ledger does. */
+  table[data-table="day"] th:nth-child(4),
+  table[data-table="day"] td:nth-child(4){display:none}
   /* The account header and the day view carry the balance on phones, so the
      ledger drops that column instead of clipping it past the card. */
   table[data-table="account"] th:nth-child(5),
@@ -1571,6 +1575,12 @@ let DATA = null;
 // The app has one UI. `bp.demo` says the rows came from the sample portfolio,
 // which changes the label and the banner, never the screens.
 window.bp = { demo: false };
+// An older build kept a plaintext copy of the imported rows for the Day view.
+// That copy went stale as soon as a row was edited or deleted, and the store is
+// the only ledger now, so the copy is removed instead of left behind.
+try { localStorage.removeItem("bankpipe.txns.v1"); } catch (e) {}
+// Every screen that needs the ledger loads the same store module.
+const bpStoreModule = () => import("./db.js");
 const samplePill = () => (window.bp.demo ? ' <span class="pill warn">Sample</span>' : "");
 // Real-database actions would either fail with a storage message or, worse,
 // write over the person's own database. One guard keeps the sample honest.
@@ -1896,21 +1906,6 @@ import { seedDemoDb } from "./demo-store.js";
 import { SSOT_KEYS, manualSnapshot, manualUpdates } from "./ssot.js";
 import { restoreAnchor } from "./scroll-anchor.js";
 
-const KEY = "bankpipe.txns.v1";
-const loadTxns = () => JSON.parse(localStorage.getItem(KEY) || "[]");
-function saveTxns(rows) {
-  const seen = new Set(loadTxns().map(t => `${t.account}|${t.date}|${t.amount}|${t.balance}|${t.n}`));
-  const merged = loadTxns(); let kept = 0, dup = 0;
-  for (const r of rows) {
-    let base = `${r.account}|${r.date}|${r.amount}|${r.balance}|`;
-    let n = 1; while (seen.has(base + n)) n++;
-    if (n > 1) dup++; else kept++;
-    seen.add(base + n);
-    merged.push({ ...r, n, key: base + n });
-  }
-  localStorage.setItem(KEY, JSON.stringify(merged));
-  return { kept, dup };
-}
 const GUIDES = {
   broker: `<details>
       <summary style="cursor:pointer;font-size:12.5px">Where to download it</summary>
@@ -2115,13 +2110,14 @@ function bpBatchStatusHtml(entry) {
     return `<span class="pill warn">Needs an account</span>`;
   }
   if (entry.status === "ready") return `<span class="pill ok">Ready</span>`;
-  if (entry.status === "importing") return `<span class="pill warn">Importing…</span>`;
+  if (entry.status === "importing") return `<span class="pill warn">Importing…</span>${
+    entry.message ? `<div class="muted import-row-note-detail">${
+      esc(entry.message)}</div>` : ""}`;
   if (entry.status === "done") {
     const result = entry.result || {};
     const counts = `${result.inserted || 0} new · ${result.duplicates || 0} already held · ${result.breaks || 0} breaks`;
     const extra = [
       result.corrected ? `${result.corrected} corrected` : "",
-      result.browserOnly ? `browser only${result.dbError ? ` (${result.dbError})` : ""}` : "",
       result.closing && !result.closing.matches ? "closing balance differs" : "",
     ].filter(Boolean).join(" · ");
     return `<span class="pill ok">Imported</span>
@@ -2656,34 +2652,41 @@ function bpStatementReceipt(entry, order = null) {
     noDateRows: entry.parsed?.noDateRows || [] });
 }
 
+// A store open or write can take longer than a person expects. The row says it
+// is still saving; no second copy holds the rows, so the import waits.
+const BP_IMPORT_SLOW_MS = 8000;
 async function bpBatchImportOne(entry, batch) {
   if (entry.accountId === "__new__") await bpBatchCreateAccount(entry);
   const account = entry.accountId;
   const incoming = chronological(entry.parsed).map((row) => ({ ...row, account }));
   const ordered = reorderByChain(incoming);
-  // The browser copy is the fallback for a database that will not open. The
-  // sample portfolio always opens, and its edits must stay in memory, so it
-  // never writes one.
-  const browser = window.bp.demo ? { kept: 0, dup: 0 } : saveTxns(ordered.rows);
+  const slow = setTimeout(() => {
+    entry.message = "Still saving to the database…";
+    bpBatchRender();
+  }, BP_IMPORT_SLOW_MS);
   let dbStats = null, dbError = "";
   try {
-    const store = await import("./db.js");
-    const timeout = (promise, ms, label) => Promise.race([promise, new Promise((_, reject) =>
-      setTimeout(() => reject(new Error("timeout: " + label)), ms))]);
+    const store = await bpStoreModule();
     // openDb() returns whatever connection is open. In demo mode that is the
     // in-memory sample store, so the rows land there and nowhere else.
-    await timeout(store.openDb(), 8000, "openDb");
+    await store.openDb();
     dbStats = await store.importRows(account, ordered.rows,
       { closing: entry.closing ?? null, batch, receipt: bpStatementReceipt(entry, ordered) });
-  } catch (e) { dbError = String((e && e.message) || e).slice(0, 90); }
+  } catch (e) {
+    dbError = String((e && e.message) || e).slice(0, 120);
+  } finally {
+    clearTimeout(slow);
+    entry.message = "";
+  }
+  if (!dbStats) {
+    throw new Error(`Not saved to the database${dbError ? `: ${dbError}` : ""}`);
+  }
   entry.result = {
-    inserted: dbStats ? dbStats.inserted : browser.kept,
-    duplicates: dbStats ? dbStats.duplicates : browser.dup,
-    corrected: dbStats ? dbStats.corrected || 0 : 0,
-    breaks: dbStats ? dbStats.breaks || 0 : 0,
-    closing: dbStats ? dbStats.closing || null : null,
-    browserOnly: !dbStats,
-    dbError,
+    inserted: dbStats.inserted,
+    duplicates: dbStats.duplicates,
+    corrected: dbStats.corrected || 0,
+    breaks: dbStats.breaks || 0,
+    closing: dbStats.closing || null,
   };
 }
 
@@ -6128,19 +6131,37 @@ function renderReport() {
 
 function renderDay() {
   const d = window.bpState?.day || "";
-  const rows = JSON.parse(localStorage.getItem("bankpipe.txns.v1") || "[]")
-    .filter(t => t.date === d);
-  const body = rows.map(r => `<tr><td>${esc(r.account)}</td>
+  const host = document.getElementById("view");
+  bpStoreModule().then((store) => renderRealDay(host, store))
+    .catch((e) => {
+      if (e && e.code === "locked") { showDbUnlock(); return; }
+      host.innerHTML = `<h1>${esc(d)}</h1><div class="card pad">Could not read the ledger:
+        ${esc(String((e && e.message) || e))}</div>`;
+    });
+  return `<h1>${esc(d)}</h1><div class="card pad">Loading transactions…</div>`;
+}
+// One day, read from the ledger at render time, so an edit or a delete on the
+// account screen is what the day shows. Amounts and balances are paise.
+async function renderRealDay(host, store) {
+  const d = window.bpState?.day || "";
+  // An undated row links here with no day. That link shows the undated rows,
+  // not the whole ledger, which is what an empty from/to filter would return.
+  const day = d ? { from: d, to: d } : { gap: "date" };
+  const { rows, totals } = await store.searchFacts(
+    { ...day, sort: "date", dir: 1, limit: 2000 });
+  const n = Number(totals.n || 0);
+  const total = (totals.inn || 0) - (totals.out || 0);
+  const body = rows.map(r => `<tr><td>${esc(r.account_label || r.account)}</td>
     <td>${esc((r.description || "").slice(0, 60))}</td>
     <td class="n ${r.amount < 0 ? "neg" : "pos"}">${amountInr(r.amount)}</td>
     <td class="n">${amountInr(r.balance)}</td></tr>`).join("");
-  const total = rows.reduce((s, r) => s + (r.amount || 0), 0);
-  return `<h1>${esc(d)}</h1>
-    <div class="card pad" style="margin-bottom:12px">${rows.length} transactions,
-      net <b class="${total < 0 ? "neg" : "pos"}">${money(total)}</b></div>
-    <div class="card"><table><tr><th>Account</th><th>Description</th>
+  host.innerHTML = `<h1>${esc(d)}</h1>
+    <div class="card pad" style="margin-bottom:12px">${n} transaction${n === 1 ? "" : "s"},
+      net <b class="${total < 0 ? "neg" : "pos"}">${money(total)}</b>${
+        rows.length < n ? ` <span class="muted">(showing ${rows.length})</span>` : ""}</div>
+    <div class="card"><div class="table-wrap"><table data-table="day"><tr><th>Account</th><th>Description</th>
     <th class="n">Amount (${currency()})</th>
-    <th class="n" title="Running balance after this transaction">Balance after (${currency()})</th></tr>${body}</table></div>
+    <th class="n" title="Running balance after this transaction">Balance after (${currency()})</th></tr>${body}</table></div></div>
     <div style="margin-top:12px"><button class="btn" onclick="go('transactions')">Back</button></div>`;
 }
 window.bpSortState = window.bpSortState || { key: "date", dir: -1 };
@@ -6294,7 +6315,6 @@ window.bpClear = async () => {
   const store = await import("./db.js");
   try { await store.snapshotDb("Before clearing the database"); } catch (e) {}
   await store.clearAll();
-  localStorage.removeItem("bankpipe.txns.v1");
   localStorage.removeItem("bp.diagnostics.last");
   localStorage.setItem("bp.mode", "real");
   go("home");
@@ -9997,14 +10017,15 @@ function bpImportBankStatus(entry) {
       note: "No bank account on file matches this statement." };
   }
   if (entry.status === "error") {
-    return { key: "unread", label: "Couldn't read", tone: "error",
+    const save = /^Not saved to the database/.test(entry.message || "");
+    return { key: "unread", label: save ? "Not saved" : "Couldn't read", tone: "error",
       note: entry.message || "This file could not be read." };
   }
   if (entry.status === "ready") {
     return { key: "ready", label: "Ready", tone: "good", note: "" };
   }
   if (entry.status === "importing") {
-    return { key: "reading", label: "Importing", tone: "", note: "" };
+    return { key: "reading", label: "Importing", tone: "", note: entry.message || "" };
   }
   return { key: "reading", label: "Reading", tone: "", note: "" };
 }
@@ -10113,7 +10134,6 @@ function bpImportBankReceipt(entry) {
   const facts = [];
   if (duplicates) facts.push(`${duplicates} already held`);
   if (breaks) facts.push(`${breaks} break${breaks === 1 ? "" : "s"}`);
-  if (result.browserOnly) facts.push("browser only");
   return { name: entry.name, headline, facts: facts.slice(0, 3),
     at: entry.importedAt || "" };
 }
