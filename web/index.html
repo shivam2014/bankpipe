@@ -1848,10 +1848,10 @@ import { reconShape, reconShapeText } from "./recon-diagnostics.js";
 import { casRoute, cleanFundLabel, fundHouseFromLabel, fullAmcName, shortAmcName } from "./cas.js";
 import { casAccountAsOf, casClosedRow, casCostedImportHoldings, casDematRows,
   casGroupByAsset,
-  casHoldingLabel, casImportHoldings, casImportUnits, casInboxPostWriteMeta,
-  casInboxPreWriteMeta, casManualTargetEvents,
-  casManualTargetRows, casMovementAccountBos, casRowStampDate, casUnhomedMovements,
-  casPreviewAccounts, casReplacePlan, casSafety, casSnapshotMetaAfter,
+  casHoldingLabel, casImportHoldings, casImportUnits, casManualTargetEvents,
+  casManualTargetRows, casMovementAccountBos, casNextAccountMeta, casRowStampDate,
+  casUnhomedMovements,
+  casPreviewAccounts, casReplacePlan, casSafety,
   casWritableHoldings,
   linkedCostPortfolios, planLinkedSales } from "./cas-apply.js";
 import { casConfirmHtml } from "./cas-confirm.js";
@@ -1868,7 +1868,7 @@ import { detectImportFile, groupBundles, groupResolvedPlans, accountMatches, pla
   planHasWork, planNetChange,
   importAccountSummary, importAccountGaps, bondImportOf,
   importPlanPrimary, importNoWorkCopy, duplicateFileLabel, brokerDematAccounts,
-  nextAccountMeta, matchPayoutAccount,
+  nextAccountMeta, provisionalMeta, matchPayoutAccount,
   IMPORT_REPORT_GUIDE,
   normalizeAccount, parseTradebook, parseTradebookMatrix, fileIdentity,
   IMPORT_KINDS as INBOX_KINDS } from "./import-flow.js";
@@ -11191,7 +11191,9 @@ async function bpImportApplyCas(bundle, opts = {}) {
     if (!target.targetId) continue;
     const account = (await store.listAccounts()).find((item) => item.id === target.targetId);
     if (!account) continue;
-    const meta = casInboxPreWriteMeta(metaOf(account), bundle, target.plan);
+    const meta = casNextAccountMeta(metaOf(account), {
+      asOf: bundle.asOf, owns: false, provisional: false,
+      depository: bundle.base?.parsed?.depository });
     // A folio target's dpName is a synthetic label for the card, not a
     // depository. Only a demat names a DP.
     if (target.dpName && !target.folio) meta.dp = target.dpName;
@@ -11319,7 +11321,9 @@ async function bpImportApplyCas(bundle, opts = {}) {
   for (const id of touched) {
     const account = (await store.listAccounts()).find((item) => item.id === id);
     if (!account) continue;
-    const meta = casInboxPostWriteMeta(metaOf(account), bundle);
+    const meta = casNextAccountMeta(metaOf(account), {
+      asOf: bundle.asOf, owns: false, provisional: false,
+      depository: bundle.base?.parsed?.depository });
     const patch = { meta: JSON.stringify(meta) };
     const home = (after.accounts || []).find((item) => item.assetId === id);
     if (home?.dpName) {
@@ -13977,8 +13981,10 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
     let staying = 0;
     let stale = false;
     let staleAsOf = "";
-    let appliedMovements = 0;
-    let reflectedMovements = 0;
+    let appliedDebits = 0;
+    let appliedCredits = 0;
+    let reflectedDebits = 0;
+    let reflectedCredits = 0;
     let conflictCount = 0;
     const wouldDrop = [];
     for (const [assetId, holdings] of byAsset) {
@@ -14018,8 +14024,15 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
       }
       for (const event of preview.events || []) {
         if (event.status === "already") continue;
-        if (event.status === "reflected") reflectedMovements += 1;
-        else appliedMovements += 1;
+        const debit = event.side !== "credit";
+        if (event.status === "reflected") {
+          if (debit) reflectedDebits += 1;
+          else reflectedCredits += 1;
+        } else if (debit) {
+          appliedDebits += 1;
+        } else {
+          appliedCredits += 1;
+        }
       }
       conflictCount += (preview.conflicts || []).length;
     }
@@ -14076,7 +14089,7 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
         statementAsOf: String(cas.asOf || "").slice(0, 10),
         accountAsOf: staleAsOf, incoming, adding, replacing: ownedReplacing,
         keeping, removing, staying, stale,
-        applied: appliedMovements, reflected: reflectedMovements,
+        appliedDebits, appliedCredits, reflectedDebits, reflectedCredits,
         conflicts: conflictCount });
       ask.scrollIntoView({ block: "nearest", behavior: "smooth" });
       return;
@@ -14168,7 +14181,9 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
         // The writer only runs for a statement that owns the snapshot, but keep
         // the date monotonic here too: a stale statement must never relabel a
         // newer account even if it reaches this far.
-        const nextMeta = { ...casSnapshotMetaAfter(meta, cas),
+        const nextMeta = { ...casNextAccountMeta(meta, {
+          asOf: cas.asOf, owns: plan.snapshotOwned === true,
+          provisional: provisionalMeta(meta), depository: cas.depository }),
           holdings_file: sources.join(" · "), holdings_files: sources };
         const home = (route.accounts || []).find((h) => h.assetId === assetId);
         const dpName = String(home?.dpName || "").trim();

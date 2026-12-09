@@ -8,7 +8,7 @@ import { casTotals } from "./cas.js";
 import { bondHomeOf, bondMaturity, carryBrokerFields, isLiveBondRow } from "./bonds.js";
 import { boId } from "./bo-id.js";
 import { folioKey, normalizeFolio } from "./folio.js";
-import { compareAsOf, nextAccountMeta, provisionalMeta } from "./import-flow.js";
+import { compareAsOf, provisionalMeta } from "./import-flow.js";
 
 // The month words a bond label can already carry. `en-IN` prints September as
 // "Sept", four letters, so the old three-letter guard missed it and appended
@@ -1077,37 +1077,37 @@ export function casAccountAsOf(meta = {}) {
 }
 
 /**
- * The account meta the inbox writes before the CAS writer runs. The writer
- * compares against the date the account had before this file, so the holdings
- * and flow dates are not advanced here.
- * @param {object} meta the account meta on file
- * @param {object} bundle the inbox bundle
- * @param {object} plan the target plan
+ * The account meta after a CAS import. One rule per field:
+ * - holdings source and date: the statement owns them only when the plan owns
+ *   the snapshot or the account is a buy-only estimate; a stale file leaves the
+ *   newer owner's source and date.
+ * - flow date: follows the custody date when the statement owns it, so a buy
+ *   after the custody date is re-imported. A stale file leaves it alone.
+ * - identity date: never moves backwards; a CAS always owns the identity.
+ * - provisional flag: cleared when a custody file owns the snapshot.
+ * @param {object} meta the pre-import account meta
+ * @param {{asOf?: string, owns?: boolean, provisional?: boolean,
+ *   depository?: string}} input
  * @returns {object}
  */
-export function casInboxPreWriteMeta(meta = {}, bundle = {}, plan = {}) {
-  const next = nextAccountMeta(meta, bundle, { incomingAsOf: plan?.incomingAsOf });
-  // Only the identity fields move here; the writer sets the snapshot date.
-  for (const key of ["holdings_source", "holdings_as_of", "holdings_provisional",
-    "flow_as_of"]) {
-    if (Object.prototype.hasOwnProperty.call(meta, key)) next[key] = meta[key];
-    else delete next[key];
+export function casNextAccountMeta(meta = {}, { asOf = "", owns = false,
+  provisional = false, depository = "" } = {}) {
+  const day = String(asOf || "").slice(0, 10);
+  const currentAsOf = String(meta.holdings_as_of || "").slice(0, 10);
+  const writesSnapshot = owns || provisional;
+  const next = { ...meta,
+    identity_source: "cas",
+    identity_as_of: laterDate(meta.identity_as_of, day),
+    broker_only: "0" };
+  if (writesSnapshot) {
+    next.holdings_source = "cas";
+    next.holdings_as_of = day || currentAsOf;
+    delete next.holdings_provisional;
+    if (next.holdings_as_of && (meta.flow_source || meta.flow_as_of)) {
+      next.flow_as_of = next.holdings_as_of;
+    }
   }
-  return next;
-}
-
-/**
- * The account meta the inbox writes after the CAS writer runs. The writer has
- * already set the holdings date and source with the owned rule; this marks the
- * identity. An older or undated file never moves the holdings date here.
- * @param {object} meta the account meta on file
- * @param {object} bundle the inbox bundle
- * @returns {object}
- */
-export function casInboxPostWriteMeta(meta = {}, bundle = {}) {
-  const next = { ...meta, identity_source: "cas",
-    identity_as_of: bundle.asOf || meta.identity_as_of || "", broker_only: "0" };
-  if (bundle.base?.parsed?.depository) next.depository = bundle.base.parsed.depository;
+  if (depository) next.depository = depository;
   return next;
 }
 
@@ -1133,26 +1133,6 @@ export function casOwnsSnapshot({ asOf = "", existingAsOf } = {}) {
   if (existingAsOf === undefined) return false;
   if (!existingAsOf) return true;
   return compareAsOf(asOf, existingAsOf).relation === "newer";
-}
-
-/**
- * The account snapshot fields after a CAS write. The statement's own date is
- * the only date that may move them, so an undated file never claims today.
- * @param {object} meta the account meta on file
- * @param {object} parsed the parsed statement
- * @returns {object}
- */
-export function casSnapshotMetaAfter(meta = {}, parsed = {}) {
-  const currentAsOf = casAccountAsOf(meta);
-  const incomingAsOf = String(parsed.asOf || "").slice(0, 10);
-  const owns = casOwnsSnapshot({ asOf: incomingAsOf, existingAsOf: currentAsOf });
-  const next = { ...meta,
-    holdings_source: owns ? "cas" : (meta.holdings_source || "broker"),
-    holdings_as_of: owns ? (incomingAsOf || currentAsOf) : currentAsOf };
-  // The estimate is replaced once a custody file owns the snapshot; a stale
-  // file leaves the flag so the account stays provisional.
-  if (owns) delete next.holdings_provisional;
-  return next;
 }
 
 /**
@@ -1549,7 +1529,12 @@ export function planLinkedSales({ dematPlan = {}, dematAssetId = "", asOf = "",
   const reconciliations = [];
   for (const entry of portfolios) {
     const account = entry.account || entry;
-    const plan = applyCasEventsToPortfolio(entry.rows || [], dematPlan.events || [],
+    // A reflected sale did not move the demat row, so it must not move the cost
+    // record linked to it. Already-recorded and raw events still reconcile a
+    // legacy sold row.
+    const sales = (dematPlan.events || []).filter((event) =>
+      event.status !== "reflected");
+    const plan = applyCasEventsToPortfolio(entry.rows || [], sales,
       { assetId: account.id, asOf });
     plans.push({ account, plan });
     warnings.push(...plan.warnings);

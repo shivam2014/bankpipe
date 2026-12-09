@@ -335,7 +335,7 @@ test("a broker report newer than the sale that still shows the old quantity is s
   assert.match(result.conflicts[0].message, /sold on/);
 });
 
-test("a newer report that omits the bond keeps its row and receives the sale", () => {
+test("a stale full sale does not remove a newer broker holding", () => {
   const parsed = fullSale({
     holdings: [],
     printedTotalPaise: null,
@@ -345,8 +345,8 @@ test("a newer report that omits the bond keeps its row and receives the sale", (
   });
   const plan = casReplacePlan({ parsed, existing: [brokerRow({ as_of: "2026-09-30" })],
     holdings: [], asOf: "2026-08-31", existingAsOf: "2026-09-30", confirmed: true });
-  // The newer report omits the bond, so its row survives. The stale sale is
-  // history only; the disagreement is named instead of moving the row.
+  // The newest report owns quantity. The stale full sale is history only; the
+  // broker row stays and the disagreement is named.
   assert.equal(plan.rows.length, 2, "the live row and the sale history");
   const live = plan.rows.find((row) => !row.disposed_at);
   assert.equal(live.quantity, 100);

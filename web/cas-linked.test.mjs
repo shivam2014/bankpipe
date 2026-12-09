@@ -369,3 +369,59 @@ test("two disposed rows with one unscoped legacy key are left alone", () => {
   check(72000, 50000);
   check(50000, 72000);
 });
+
+// The demat plan's reflected sale did not move the demat row, so the linked
+// cost record must not move either.
+const staleSaleParsed = (holdings, event) => ({
+  asOf: "2026-10-31", holdings,
+  transactions: [event], counts: { rows: holdings.length, quarantined: 0 },
+  printedTotalPaise: holdings.length ? 1000000 : null,
+});
+
+test("a reflected stale sale does not reduce the linked cost portfolio", () => {
+  const parsed = staleSaleParsed([{ isin: ISIN, label: "TEST BOND", kind: "bond",
+    quantity: 100, valuePaise: 1000000 }],
+  { isin: ISIN, security: "TEST BOND", date: "2026-10-15", type: "SALE",
+    description: "SALE", quantity: 20, openingPaise: 12000, creditPaise: 0,
+    debitPaise: 2000, closingPaise: 10000 });
+  const existing = [{ security_id: ISIN, label: "TEST BOND", category: "bond",
+    quantity: 150, cost_paise: 150000, value_paise: 1500000,
+    as_of: "2026-11-05" }];
+  const dematPlan = casReplacePlan({ parsed, existing, holdings: parsed.holdings,
+    events: parsed.transactions, asOf: parsed.asOf, existingAsOf: "2026-11-05",
+    confirmed: true, assetId: "demat-a" });
+  assert.equal(dematPlan.events[0].status, "reflected");
+  const rows = [lot({ quantity: 150, cost_paise: 150000, as_of: "2026-11-05" })];
+  const linked = planLinkedSales({ dematPlan, dematAssetId: "demat-a",
+    asOf: "2026-10-31", portfolios: [{ account: costA, rows }] });
+  const plan = linked.portfolios[0].plan;
+  const live = plan.rows.filter((row) => !row.disposed_at);
+  assert.equal(live.length, 1);
+  assert.equal(live[0].quantity, 150);
+  assert.equal(live[0].cost_paise, 150000);
+  assert.equal(plan.sold.length, 0);
+  assert.equal(linked.reconciliations.length, 0);
+});
+
+test("a reflected stale full sale does not empty the linked cost portfolio", () => {
+  const parsed = staleSaleParsed([],
+  { isin: ISIN, security: "TEST BOND", date: "2026-10-15", type: "SALE",
+    description: "SALE", quantity: 100, openingPaise: 10000, creditPaise: 0,
+    debitPaise: 10000, closingPaise: 0 });
+  const existing = [{ security_id: ISIN, label: "TEST BOND", category: "bond",
+    quantity: 100, cost_paise: 100000, value_paise: 1000000,
+    as_of: "2026-11-05" }];
+  const dematPlan = casReplacePlan({ parsed, existing, holdings: [],
+    events: parsed.transactions, asOf: parsed.asOf, existingAsOf: "2026-11-05",
+    confirmed: true, assetId: "demat-a" });
+  assert.equal(dematPlan.events[0].status, "reflected");
+  const rows = [lot({ quantity: 100, cost_paise: 100000, as_of: "2026-11-05" })];
+  const linked = planLinkedSales({ dematPlan, dematAssetId: "demat-a",
+    asOf: "2026-10-31", portfolios: [{ account: costA, rows }] });
+  const plan = linked.portfolios[0].plan;
+  const live = plan.rows.filter((row) => !row.disposed_at);
+  assert.equal(live.length, 1);
+  assert.equal(live[0].quantity, 100);
+  assert.equal(live[0].cost_paise, 100000);
+  assert.equal(plan.sold.length, 0);
+});

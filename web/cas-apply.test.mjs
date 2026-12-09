@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { casApplyRows, casClosedRow, casHoldingLabel, casImportHoldings,
-  casManualTargetEvents, casManualTargetRows, casSnapshotMetaAfter,
+  casManualTargetEvents, casManualTargetRows, casNextAccountMeta,
   casUnhomedMovements,
   casReplacePlan, casSafety } from "./cas-apply.js";
 
@@ -526,17 +526,30 @@ test("an older CAS does not overwrite the units and values of a newer row", () =
 
 test("an undated CAS does not stamp the writer's today on the account", () => {
   const meta = { holdings_as_of: "2026-11-05", holdings_source: "cas" };
-  // The old writer compared the fallback to today, not the statement's date.
-  const undated = casSnapshotMetaAfter(meta, { asOf: "" }, { today: "2026-12-10" });
+  const undated = casNextAccountMeta(meta, { asOf: "", owns: false, provisional: false });
   assert.equal(undated.holdings_as_of, "2026-11-05");
   assert.equal(undated.holdings_source, "cas");
 
-  const older = casSnapshotMetaAfter(meta, { asOf: "2026-10-31" }, { today: "2026-12-10" });
+  const older = casNextAccountMeta(meta, { asOf: "2026-10-31", owns: false,
+    provisional: false });
   assert.equal(older.holdings_as_of, "2026-11-05");
+  assert.equal(older.holdings_source, "cas");
 
-  const newer = casSnapshotMetaAfter(meta, { asOf: "2026-11-06" }, { today: "2026-12-10" });
+  const newer = casNextAccountMeta(meta, { asOf: "2026-11-06", owns: true,
+    provisional: false });
   assert.equal(newer.holdings_as_of, "2026-11-06");
   assert.equal(newer.holdings_source, "cas");
+});
+
+test("a buy-only estimate becomes custody and moves the flow date back", () => {
+  const estimate = { holdings_source: "digifinn", holdings_as_of: "2026-11-04",
+    holdings_provisional: "1", flow_source: "digifinn", flow_as_of: "2026-11-04" };
+  const owned = casNextAccountMeta(estimate, { asOf: "2026-10-31", owns: true,
+    provisional: true });
+  assert.equal(owned.holdings_source, "cas");
+  assert.equal(owned.holdings_as_of, "2026-10-31");
+  assert.equal(owned.flow_as_of, "2026-10-31");
+  assert.equal(owned.holdings_provisional, undefined);
 });
 
 test("a caller that omits the account date never moves the numbers", () => {

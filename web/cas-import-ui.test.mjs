@@ -389,12 +389,12 @@ test("the printed-total dialog keeps its replace path", () => {
 });
 
 test("the CAS writer dates the account from the statement, never from today", () => {
-  assert.match(html, /const nextMeta = \{ \.\.\.casSnapshotMetaAfter\(meta, cas\),/);
+  assert.match(html, /const nextMeta = \{ \.\.\.casNextAccountMeta\(meta, \{/);
 });
 
 test("the CAS inbox patches identity before the writer and dates rows from the statement", () => {
-  assert.match(html, /casInboxPreWriteMeta\(metaOf\(account\), bundle, target\.plan\)/);
-  assert.match(html, /casInboxPostWriteMeta\(metaOf\(account\), bundle\)/);
+  assert.equal((html.match(/const meta = casNextAccountMeta\(metaOf\(account\), \{/g) || []).length, 2,
+    "both the pre-write and post-write patches use the one meta function");
   assert.match(html, /casRowStampDate\(cas, today\)/);
 });
 

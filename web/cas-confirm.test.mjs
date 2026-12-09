@@ -33,7 +33,7 @@ test("the confirm copy names a reflected sale and the disagreement", () => {
   const copy = casConfirmCopy({
     depository: "CDSL", statementAsOf: "2026-10-31", accountAsOf: "2026-11-05",
     incoming: 1, adding: 0, replacing: 0, keeping: 1, removing: 0, staying: 0,
-    stale: true, applied: 0, reflected: 1, conflicts: 1,
+    stale: true, reflectedDebits: 1, conflicts: 1,
   });
   assert.equal(copy.title, "Keep the account as it is and import the CDSL statement?");
   assert.equal(copy.detail, "The account is valued as on 2026-11-05, and the statement is "
@@ -48,13 +48,27 @@ test("the confirm copy says an applied sale will be recorded", () => {
   const copy = casConfirmCopy({
     depository: "CDSL", statementAsOf: "2026-11-05", accountAsOf: "2026-10-31",
     incoming: 1, adding: 0, replacing: 0, keeping: 1, removing: 0, staying: 0,
-    stale: true, applied: 1, reflected: 0, conflicts: 0,
+    stale: true, appliedDebits: 1,
   });
   assert.equal(copy.title, "Import the CDSL statement and apply 1 sale?");
   assert.equal(copy.detail, "The account is valued as on 2026-10-31, and the statement is "
     + "dated 2026-11-05. The holding it names that is already on file is not replaced by "
     + "this file's units, value or date. No new holding will be added. The statement's "
     + "1 sale or transfer will be recorded.");
+  assert.equal(copy.action, "Apply and import");
+});
+
+test("the confirm copy calls a purchase a purchase", () => {
+  const copy = casConfirmCopy({
+    depository: "CDSL", statementAsOf: "2026-11-05", accountAsOf: "2026-10-31",
+    incoming: 1, adding: 0, replacing: 0, keeping: 1, removing: 0, staying: 0,
+    stale: true, appliedCredits: 1,
+  });
+  assert.equal(copy.title, "Import the CDSL statement and apply 1 purchase?");
+  assert.equal(copy.detail, "The account is valued as on 2026-10-31, and the statement is "
+    + "dated 2026-11-05. The holding it names that is already on file is not replaced by "
+    + "this file's units, value or date. No new holding will be added. The statement's "
+    + "1 purchase will be recorded.");
   assert.equal(copy.action, "Apply and import");
 });
 

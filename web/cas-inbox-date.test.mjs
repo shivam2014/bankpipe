@@ -6,8 +6,10 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { listAccounts, listHoldings, makeStore, replaceHoldings, updateAccount,
   useDemoStore } from "./db.js";
-import { casAccountAsOf, casInboxPostWriteMeta, casInboxPreWriteMeta,
-  casReplacePlan, casRowStampDate, casSnapshotMetaAfter } from "./cas-apply.js";
+import { accountFieldState, mergeRowsFromPlan, nextAccountMeta, planMerge,
+  provisionalMeta } from "./import-flow.js";
+import { casAccountAsOf, casNextAccountMeta, casReplacePlan,
+  casRowStampDate } from "./cas-apply.js";
 
 const require = createRequire(import.meta.url);
 const initSqlJs = require("./vendor/sql-wasm.js");
@@ -56,9 +58,9 @@ async function freshStore(meta, rows) {
 // writer's meta, then run the post-write patch.
 async function applyLikePage(parsed) {
   const account = (await listAccounts()).find((item) => item.id === "d1");
-  const bundle = { family: "cas", asOf: parsed.asOf, base: { parsed },
-    plan: { incomingAsOf: parsed.asOf } };
-  const pre = casInboxPreWriteMeta(metaOf(account), bundle, bundle.plan);
+  const identityOnly = { asOf: parsed.asOf, owns: false, provisional: false,
+    depository: parsed.depository };
+  const pre = casNextAccountMeta(metaOf(account), identityOnly);
   await updateAccount("d1", { meta: JSON.stringify(pre) });
 
   const before = (await listAccounts()).find((item) => item.id === "d1");
@@ -70,15 +72,38 @@ async function applyLikePage(parsed) {
   // The old writer passed today as the row fallback; the helper must ignore it.
   await replaceHoldings("d1", plan.rows, casRowStampDate(parsed, TODAY),
     { caller: "test inbox CAS" });
-  await updateAccount("d1", {
-    meta: JSON.stringify(casSnapshotMetaAfter(writerMeta, parsed)) });
+  await updateAccount("d1", { meta: JSON.stringify(casNextAccountMeta(writerMeta, {
+    asOf: parsed.asOf, owns: plan.snapshotOwned === true,
+    provisional: provisionalMeta(writerMeta), depository: parsed.depository })) });
 
   const after = (await listAccounts()).find((item) => item.id === "d1");
-  const post = casInboxPostWriteMeta(metaOf(after), bundle, { identityOnly: false });
+  const post = casNextAccountMeta(metaOf(after), identityOnly);
   await updateAccount("d1", { meta: JSON.stringify(post) });
 
   const final = (await listAccounts()).find((item) => item.id === "d1");
   return { rows: await listHoldings("d1"), meta: metaOf(final) };
+}
+
+// The real DigiFinn path: plan the flow, merge it, and update the flow source.
+async function writeDigifinnBuy(asOf, units) {
+  const account = (await listAccounts()).find((item) => item.id === "d1");
+  const holdings = await listHoldings("d1");
+  const state = { ...accountFieldState(account, holdings), holdings };
+  const bundle = { family: "digifinn", asOf, accountKey: BO, label: "DigiFinn",
+    rows: [{ isin: ISIN_A, label: `TEST ${ISIN_A}`, category: "bond",
+      quantity: units, valuePaise: null, costPaise: units * 1000,
+      purchaseDate: asOf }] };
+  const plan = planMerge({
+    incoming: { kind: bundle.family, label: bundle.label, asOf: bundle.asOf,
+      identity: { kind: "bo", value: BO }, categories: ["bond"],
+      rows: bundle.rows },
+    existing: state, today: TODAY,
+  });
+  const rows = mergeRowsFromPlan(state.holdings, plan,
+    { family: bundle.family, label: bundle.label, asOf: bundle.asOf }, false);
+  await replaceHoldings("d1", rows, "");
+  await updateAccount("d1", { meta: JSON.stringify(nextAccountMeta(
+    metaOf(account), bundle, plan, bundle.label)) });
 }
 
 test("a newer CAS through the inbox replaces 10 units with 8", async () => {
@@ -106,13 +131,31 @@ test("an older CAS through the inbox replaces a buy-only estimate", async () => 
 });
 
 test("an older CAS through the inbox leaves a newer account date", async () => {
-  await freshStore({ holdings_source: "cas", holdings_as_of: "2026-11-05" },
-    [row(ISIN_A, 10, "2026-11-05")]);
+  await freshStore({ holdings_source: "cas", holdings_as_of: "2026-11-05",
+    identity_source: "cas", identity_as_of: "2026-11-05" },
+  [row(ISIN_A, 10, "2026-11-05")]);
   const out = await applyLikePage(parsedFor("2026-10-31", 8));
   const live = out.rows.filter((item) => !item.disposed_at);
   assert.equal(live.length, 1);
   assert.equal(live[0].quantity, 10);
   assert.equal(out.meta.holdings_as_of, "2026-11-05");
+  assert.equal(out.meta.identity_as_of, "2026-11-05",
+    "an older file does not move the identity date back");
+});
+
+test("a custody date moves the flow watermark back and the later buy lands", async () => {
+  await freshStore({ holdings_source: "digifinn", holdings_as_of: "2026-11-04",
+    holdings_provisional: "1", flow_source: "digifinn",
+    flow_as_of: "2026-11-04" }, [row(ISIN_A, 3, "")]);
+  const out = await applyLikePage(parsedFor("2026-10-31", 8));
+  const live = out.rows.filter((item) => !item.disposed_at);
+  assert.equal(live[0].quantity, 8);
+  assert.equal(out.meta.holdings_as_of, "2026-10-31");
+  assert.equal(out.meta.flow_as_of, "2026-10-31",
+    "the flow watermark follows the custody date");
+  await writeDigifinnBuy("2026-11-04", 3);
+  const after = (await listHoldings("d1")).filter((item) => !item.disposed_at);
+  assert.equal(after[0].quantity, 11, "8 held on 31 October plus the 4 November buy");
 });
 
 test("an undated new row is stored without a date, not today", async () => {
