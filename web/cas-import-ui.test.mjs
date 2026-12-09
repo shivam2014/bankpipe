@@ -393,7 +393,7 @@ test("the confirm learns the linked cost writes from the same plan", () => {
   assert.match(html, /casLinkedWrite\(entry\.plan\)/);
   assert.match(html, /casRefusedCreditKey\(item, assetId\)/);
   assert.match(html, /linked: linkedWrites/);
-  assert.match(html, /linkedStayed/);
+  assert.equal(/linkedStayed/.test(html), false, "the unreachable guard is gone");
   assert.match(html, /clearedAccounts,/);
   assert.match(html, /refusedCredits: refusedCreditKeys\.size/);
 });

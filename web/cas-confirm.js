@@ -13,15 +13,14 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
  *   removing?: number, staying?: number, stale?: boolean,
  *   appliedKinds?: object, reflectedKinds?: object,
  *   linked?: Array<{label: string, units: number, printed?: number,
- *     remainder?: number}>, linkedStayed?: Array<{label: string, units: number}>,
- *   conflicts?: number, clearedAccounts?: Array<string>,
+ *     remainder?: number}>, conflicts?: number, clearedAccounts?: Array<string>,
  *   refusedCredits?: number}} input
  * @returns {{title: string, detail: string, action: string}}
  */
 export function casConfirmCopy({ depository = "", statementAsOf = "", accountAsOf = "",
   incoming = 0, adding = 0, replacing = 0, keeping = 0, removing = 0, staying = 0,
   stale = false, appliedKinds = {}, reflectedKinds = {}, linked = [],
-  linkedStayed = [], conflicts = 0, clearedAccounts = [], refusedCredits = 0 } = {}) {
+  conflicts = 0, clearedAccounts = [], refusedCredits = 0 } = {}) {
   const source = depository ? `${depository} ` : "";
   const KIND_WORDS = {
     purchase: ["purchase", "purchases"],
@@ -49,18 +48,16 @@ export function casConfirmCopy({ depository = "", statementAsOf = "", accountAsO
   const linkedBody = linked.map((item) =>
     `${item.units} unit${item.units === 1 ? "" : "s"} out of ${item.label}`).join(" and ");
   const restParts = linked.filter((item) => Number(item.remainder) > 0)
-    .map((item) => `${item.remainder} unit${item.remainder === 1 ? "" : "s"}`);
+    .map((item) => `${item.remainder} unit${item.remainder === 1 ? "" : "s"} `
+      + `stay in ${item.label}`);
   const linkedText = linkedBody
     ? `It also takes ${linkedBody}, the linked cost record${
       linked.length === 1 ? "" : "s"}${restParts.length
-      ? `; the other ${restParts.join(" and ")} stay` : ""}.`
+      ? `; the other ${restParts.join(" and ")}` : ""}.`
     : "";
-  const stayedText = linkedStayed.map((item) =>
-    `The live units in the linked cost record ${item.label} did not change; the `
-    + `${item.units} units stay.`).join(" ");
   const refusedText = refusedCredits
     ? `The statement's ${refusedCredits} credit${refusedCredits === 1 ? "" : "s"} `
-      + `ha${refusedCredits === 1 ? "s" : "ve"} no purchase or transfer wording and `
+      + `ha${refusedCredits === 1 ? "s" : "ve"} no purchase or transfer-in wording and `
       + "will not be added."
     : "";
   const clearedText = clearedAccounts.length
@@ -73,7 +70,6 @@ export function casConfirmCopy({ depository = "", statementAsOf = "", accountAsO
       reflectedCount === 1 ? "is" : "are"} already reflected in the row on file, so the `
       + "units do not change." : "",
     linkedText,
-    stayedText,
     refusedText,
     conflicts ? "The report on file disagrees about the units." : "",
   ].filter(Boolean).join(" ");
@@ -155,11 +151,9 @@ export function casConfirmHtml(state = {}) {
   const key = String(state.key || "cas-host");
   const places = Number(state.places) || 1;
   const linked = Array.isArray(state.linked) ? state.linked : [];
-  const stayed = Array.isArray(state.linkedStayed) ? state.linkedStayed : [];
-  const linkedCount = linked.length + stayed.length;
   const accountsText = `${places} holding account${places === 1 ? "" : "s"}`;
-  const linkedText = linkedCount
-    ? ` and ${linkedCount} linked cost record${linkedCount === 1 ? "" : "s"}` : "";
+  const linkedText = linked.length
+    ? ` and ${linked.length} linked cost record${linked.length === 1 ? "" : "s"}` : "";
   return `<div class="card pad import-wrong">
         <b>${escapeHtml(copy.title)}</b>
         <div class="muted">${escapeHtml(copy.detail)}</div>

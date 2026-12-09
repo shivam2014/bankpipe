@@ -44,6 +44,10 @@ export function casHoldingLabel(h) {
 // full sale leaves a disposed record, never a silent deletion.
 
 const TOL = 1e-9;
+// The producer and the copy's refusal count share this exact reason. Copying
+// the string made the count silently miss every real skip once the wording moved.
+export const CAS_CREDIT_REFUSAL =
+  "a credit with no purchase or transfer-in wording is not added";
 const tidyText = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 const laterDate = (a, b) => {
   const one = String(a || "").slice(0, 10);
@@ -601,7 +605,7 @@ export function applyCasEvents(rows, events, { asOf = "", source = "CAS", assetI
         continue;
       }
       if (cls.side === "credit" && !["purchase", "transfer-in"].includes(cls.kind)) {
-        const reason = "a credit with no purchase or transfer-in wording is not added";
+        const reason = CAS_CREDIT_REFUSAL;
         skipped.push({ ...base, reason });
         warnings.push(`${isin}: ${reason}${cls.reason ? ` (${cls.reason})` : ""}.`);
         continue;
@@ -1537,7 +1541,7 @@ export function casLinkedWrite(plan = {}) {
  * @returns {string}
  */
 export function casRefusedCreditKey(item = {}, assetId = "") {
-  if (item.reason !== "a credit with no purchase or transfer wording is not added") return "";
+  if (item.reason !== CAS_CREDIT_REFUSAL) return "";
   const key = String(item.txn_key || "");
   return assetId && key.startsWith(`${assetId}|`)
     ? key.slice(assetId.length + 1) : key;

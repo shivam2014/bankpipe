@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { casConfirmCopy, casConfirmHtml } from "./cas-confirm.js";
+import { CAS_CREDIT_REFUSAL, casRefusedCreditKey, casReplacePlan }
+  from "./cas-apply.js";
 
 test("the confirm copy names what an older statement keeps and adds", () => {
   const state = {
@@ -104,7 +106,7 @@ test("the confirm copy reports only the units the linked record consumes", () =>
     linked: [{ label: "Cost portfolio A", units: 60, printed: 100, remainder: 40 }],
   });
   assert.match(copy.detail,
-    /It also takes 60 units out of Cost portfolio A, the linked cost record; the other 40 units stay\./);
+    /It also takes 60 units out of Cost portfolio A, the linked cost record; the other 40 units stay in Cost portfolio A\./);
 });
 
 test("the confirm copy uses one plural clause for two linked records", () => {
@@ -120,17 +122,23 @@ test("the confirm copy uses one plural clause for two linked records", () => {
     /It also takes 20 units out of Cost portfolio A and 10 units out of Cost portfolio B, the linked cost records\./);
 });
 
-test("the confirm copy says a linked record with no consumed units did not change", () => {
+test("the confirm copy names the linked record that keeps a remainder", () => {
   const copy = casConfirmCopy({
     depository: "CDSL", statementAsOf: "2026-11-05", accountAsOf: "2026-10-31",
     incoming: 1, keeping: 1, stale: true, appliedKinds: { sale: 1 },
-    linkedStayed: [{ label: "Cost portfolio A", units: 100 }],
+    linked: [
+      { label: "Cost portfolio A", units: 20, printed: 20, remainder: 0 },
+      { label: "Cost portfolio B", units: 60, printed: 100, remainder: 40 },
+    ],
   });
   assert.match(copy.detail,
-    /The live units in the linked cost record Cost portfolio A did not change; the 100 units stay\./);
+    /It also takes 20 units out of Cost portfolio A and 60 units out of Cost portfolio B, the linked cost records; the other 40 units stay in Cost portfolio B\./);
+});
+
+test("a stayed linked record is not a write", () => {
   const html = casConfirmHtml({ key: "cas-host", places: 1,
     linkedStayed: [{ label: "Cost portfolio A", units: 100 }] });
-  assert.match(html, /It writes into 1 holding account and 1 linked cost record\./);
+  assert.doesNotMatch(html, /linked cost record/);
 });
 
 test("the confirm says an undated file will clear the provisional account date", () => {
@@ -157,7 +165,29 @@ test("the confirm repeats a refused bare credit", () => {
     refusedCredits: 1,
   });
   assert.match(copy.detail,
-    /The statement's 1 credit has no purchase or transfer wording and will not be added\./);
+    /The statement's 1 credit has no purchase or transfer-in wording and will not be added\./);
+});
+
+test("a real skipped credit produces the refused-credit sentence", () => {
+  const event = { isin: "INE000000031", security: "TEST BOND", date: "2026-10-15",
+    type: "CREDIT", description: "CREDIT", quantity: 10, creditPaise: 1000,
+    debitPaise: 0, closingPaise: 0 };
+  const parsed = { asOf: "2026-10-31", holdings: [], transactions: [event],
+    counts: { rows: 0, quarantined: 0 }, printedTotalPaise: null };
+  const assetIds = ["d1", "d2", "d3", "d4"];
+  const keys = assetIds.map((assetId) => {
+    const plan = casReplacePlan({ parsed, existing: [], holdings: [],
+      events: [event], asOf: parsed.asOf, existingAsOf: "", assetId });
+    const skipped = plan.skipped.find((item) => item.side === "credit");
+    assert.equal(skipped.reason, CAS_CREDIT_REFUSAL);
+    return casRefusedCreditKey(skipped, assetId);
+  });
+  assert.ok(keys.every(Boolean), "every real skip has a key");
+  assert.equal(new Set(keys).size, 1, "the same event across four demats counts once");
+  const copy = casConfirmCopy({ depository: "CDSL", stale: true, keeping: 1,
+    refusedCredits: new Set(keys).size });
+  assert.match(copy.detail,
+    /The statement's 1 credit has no purchase or transfer-in wording and will not be added\./);
 });
 
 test("the confirm qualifies the account count", () => {

@@ -438,9 +438,3 @@ test("the linked write reports consumed units, not the printed sale", () => {
   assert.equal(plan.applied[0].matchedQuantity, 60);
   assert.deepEqual(casLinkedWrite(plan), { units: 60, printed: 100, remainder: 40 });
 });
-
-test("the linked write reports zero consumed as a guard", () => {
-  const plan = { applied: [{ status: "applied", quantity: 100, matchedQuantity: 0 }],
-    sold: [{ disposed_quantity: 100 }] };
-  assert.deepEqual(casLinkedWrite(plan), { units: 0, printed: 100, remainder: 100 });
-});

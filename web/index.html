@@ -13986,7 +13986,6 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
     const appliedKinds = {};
     const reflectedKinds = {};
     const linkedWrites = [];
-    const linkedStayed = [];
     const clearedAccounts = [];
     const refusedCreditKeys = new Set();
     let conflictCount = 0;
@@ -14049,20 +14048,16 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
         asOf: casRowStampDate(cas, today), portfolios: linkedPortfolios });
       for (const entry of linkedPlan.portfolios) {
         if (!entry.plan.sold.length) continue;
-        const { units, printed, remainder } = casLinkedWrite(entry.plan);
+        const { units, remainder } = casLinkedWrite(entry.plan);
         const id = String(entry.account.id || "");
         const label = entry.account.label || id;
-        if (!units) {
-          linkedStayed.push({ label, units: printed });
-          continue;
-        }
+        if (!units) continue;
         const prior = linkedWrites.find((item) => item.id === id);
         if (prior) {
           prior.units += units;
-          prior.printed += printed;
           prior.remainder += remainder;
         } else {
-          linkedWrites.push({ id, label, units, printed, remainder });
+          linkedWrites.push({ id, label, units, remainder });
         }
       }
     }
@@ -14124,7 +14119,7 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
         accountAsOf: staleAsOf, incoming, adding, replacing: ownedReplacing,
         keeping, removing, staying, stale,
         appliedKinds, reflectedKinds, linked: linkedWrites,
-        linkedStayed, conflicts: conflictCount, clearedAccounts,
+        conflicts: conflictCount, clearedAccounts,
         refusedCredits: refusedCreditKeys.size });
       ask.scrollIntoView({ block: "nearest", behavior: "smooth" });
       return;

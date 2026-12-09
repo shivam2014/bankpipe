@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { casApplyRows, casClosedRow, casHoldingLabel, casImportHoldings,
+import { CAS_CREDIT_REFUSAL, casApplyRows, casClosedRow, casHoldingLabel,
+  casImportHoldings,
   casManualTargetEvents, casManualTargetRows, casNextAccountMeta,
   casRefusedCreditKey,
   casUnhomedMovements,
@@ -668,7 +669,7 @@ test("a manual target takes an unnamed movement even with no row", () => {
 });
 
 test("only a wording refusal counts as a refused bare credit", () => {
-  const refusal = "a credit with no purchase or transfer wording is not added";
+  const refusal = CAS_CREDIT_REFUSAL;
   assert.equal(casRefusedCreditKey({ reason: refusal, txn_key: "d1|abc" }, "d1"), "abc");
   assert.equal(casRefusedCreditKey({ reason: refusal, txn_key: "d2|abc" }, "d2"), "abc",
     "the same event under another demat keeps the same unscoped key");
