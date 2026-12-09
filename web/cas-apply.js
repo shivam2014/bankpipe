@@ -8,7 +8,7 @@ import { casTotals } from "./cas.js";
 import { bondHomeOf, bondMaturity, carryBrokerFields, isLiveBondRow } from "./bonds.js";
 import { boId } from "./bo-id.js";
 import { folioKey, normalizeFolio } from "./folio.js";
-import { compareAsOf, provisionalMeta } from "./import-flow.js";
+import { compareAsOf, nextAccountMeta, provisionalMeta } from "./import-flow.js";
 
 // The month words a bond label can already carry. `en-IN` prints September as
 // "Sept", four letters, so the old three-letter guard missed it and appended
@@ -518,12 +518,14 @@ function rebuyRow(prior, event, { key, quantity, asOf }) {
  * @param {Array<object>} rows holding rows
  * @param {Array<object>} events parsed CAS transactions
  * @param {{asOf?: string, source?: string, assetId?: string,
- *   accounts?: Array<string>, route?: boolean, known?: Array<object>}} [opts]
+ *   accounts?: Array<string>, route?: boolean, known?: Array<object>,
+ *   manualTarget?: boolean, snapshotOwned?: boolean}} [opts]
  * @returns {{rows: Array<object>, applied: Array<object>, sold: Array<object>,
  *   skipped: Array<object>, warnings: Array<string>, conflicts: Array<object>}}
  */
 export function applyCasEvents(rows, events, { asOf = "", source = "CAS", assetId = "",
-  accounts = [], route = false, known = [], manualTarget = false } = {}) {
+  accounts = [], route = false, known = [], manualTarget = false,
+  snapshotOwned = true } = {}) {
   const out = (rows || []).map((row) => ({ ...row }));
   const applied = [];
   const sold = [];
@@ -657,7 +659,12 @@ export function applyCasEvents(rows, events, { asOf = "", source = "CAS", assetI
       // includes it: record the sale, never subtract it a second time. A fund
       // that is absent from the statement keeps its older row and the debit is
       // applied below.
-      const included = matchesFinal
+      // A movement dated on or before a live row's date is already inside that
+      // row when this plan does not own the snapshot. Record it as history and
+      // keep the conflict; never subtract it from the newer units.
+      const reflectedByRow = !snapshotOwned && !!rowAsOf && !!event.date
+        && String(event.date).slice(0, 10) <= rowAsOf;
+      const included = reflectedByRow || matchesFinal
         || (closing === null && !!rowAsOf && !!event.date && event.date <= rowAsOf)
         || (!!rowAsOf && !!event.date && event.date <= rowAsOf && !postAll);
       // A row older than the movement cannot already include it, even when its
@@ -1070,6 +1077,51 @@ export function casAccountAsOf(meta = {}) {
 }
 
 /**
+ * The account meta the inbox writes before the CAS writer runs. The writer
+ * compares against the date the account had before this file, so the holdings
+ * and flow dates are not advanced here.
+ * @param {object} meta the account meta on file
+ * @param {object} bundle the inbox bundle
+ * @param {object} plan the target plan
+ * @returns {object}
+ */
+export function casInboxPreWriteMeta(meta = {}, bundle = {}, plan = {}) {
+  const next = nextAccountMeta(meta, bundle, { incomingAsOf: plan?.incomingAsOf });
+  // Only the identity fields move here; the writer sets the snapshot date.
+  for (const key of ["holdings_source", "holdings_as_of", "holdings_provisional",
+    "flow_as_of"]) {
+    if (Object.prototype.hasOwnProperty.call(meta, key)) next[key] = meta[key];
+    else delete next[key];
+  }
+  return next;
+}
+
+/**
+ * The account meta the inbox writes after the CAS writer runs. The writer has
+ * already set the holdings date and source with the owned rule; this marks the
+ * identity. An older or undated file never moves the holdings date here.
+ * @param {object} meta the account meta on file
+ * @param {object} bundle the inbox bundle
+ * @returns {object}
+ */
+export function casInboxPostWriteMeta(meta = {}, bundle = {}) {
+  const next = { ...meta, identity_source: "cas",
+    identity_as_of: bundle.asOf || meta.identity_as_of || "", broker_only: "0" };
+  if (bundle.base?.parsed?.depository) next.depository = bundle.base.parsed.depository;
+  return next;
+}
+
+/**
+ * The date the writer stamps on a row. The statement's own date only; an
+ * undated file leaves the row undated. Today is not the statement's date.
+ * @param {object} parsed the parsed statement
+ * @returns {string}
+ */
+export function casRowStampDate(parsed = {}) {
+  return String(parsed?.asOf || "").slice(0, 10);
+}
+
+/**
  * Whether a statement may claim the account's holdings snapshot. The
  * statement's own date must be strictly newer than the date the account is
  * valued as on. An omitted account date is a caller error and fails closed; an
@@ -1094,9 +1146,13 @@ export function casSnapshotMetaAfter(meta = {}, parsed = {}) {
   const currentAsOf = casAccountAsOf(meta);
   const incomingAsOf = String(parsed.asOf || "").slice(0, 10);
   const owns = casOwnsSnapshot({ asOf: incomingAsOf, existingAsOf: currentAsOf });
-  return { ...meta,
+  const next = { ...meta,
     holdings_source: owns ? "cas" : (meta.holdings_source || "broker"),
     holdings_as_of: owns ? (incomingAsOf || currentAsOf) : currentAsOf };
+  // The estimate is replaced once a custody file owns the snapshot; a stale
+  // file leaves the flag so the account stays provisional.
+  if (owns) delete next.holdings_provisional;
+  return next;
 }
 
 /**
@@ -1221,7 +1277,7 @@ export function casReplacePlan({ parsed = {}, existing = [], holdings = [], even
       warnings, snapshotOwned: newerSnapshot, heldBack, added };
   }
   const result = applyCasEvents(baseRows, movements, { asOf, assetId, accounts, route,
-    manualTarget, known: parsed?.holdings || [] });
+    manualTarget, known: parsed?.holdings || [], snapshotOwned: newerSnapshot });
   return {
     ok: true, blocked: false, safety: verdict, preserveAbsent, ...applied,
     wouldDrop, wouldDropPaise,

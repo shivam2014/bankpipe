@@ -593,6 +593,55 @@ test("a stale movement already reflected in a newer row is recorded once", () =>
   assert.equal(again.events[0].status, "already");
 });
 
+test("a stale movement does not change a live row dated after it", () => {
+  // The account holds 150 because a later buy followed the 20-unit sale. The
+  // stale file predates the row and must not sell the same units again.
+  const parsed = {
+    asOf: "2026-10-31",
+    holdings: [{ isin: ISIN_A, label: "TEST BOND", kind: "bond", quantity: 100,
+      valuePaise: 1000000 }],
+    transactions: [{ isin: ISIN_A, security: "TEST BOND", date: "2026-10-15",
+      type: "SALE", description: "SALE", quantity: 20, openingPaise: 12000,
+      creditPaise: 0, debitPaise: 2000, closingPaise: 10000 }],
+    counts: { rows: 1, quarantined: 0 },
+    printedTotalPaise: 1000000,
+  };
+  const plan = casReplacePlan({ parsed,
+    existing: [existingBroker({ quantity: 150, value_paise: 1500000 })],
+    holdings: parsed.holdings, events: parsed.transactions, assetId: "demat-a",
+    asOf: parsed.asOf, existingAsOf: "2026-11-05", confirmed: true });
+  const live = plan.rows.filter((row) => !row.disposed_at);
+  assert.equal(live.length, 1);
+  assert.equal(live[0].quantity, 150, "the stale sale is not applied to a row that already has it");
+  assert.equal(plan.events[0].status, "reflected");
+  assert.equal(plan.sold.length, 1);
+  assert.equal(plan.sold[0].disposed_quantity, 20, "the sale is kept as history");
+  assert.equal(plan.conflicts.length, 1);
+  assert.match(plan.conflicts[0].message, /still shows 150 units/);
+});
+
+test("an undated movements-only file does not change a dated row", () => {
+  const parsed = {
+    asOf: "",
+    holdings: [],
+    transactions: [{ isin: ISIN_A, security: "TEST BOND", date: "2026-10-15",
+      type: "SALE", description: "SALE", quantity: 20, openingPaise: 12000,
+      creditPaise: 0, debitPaise: 2000, closingPaise: 10000 }],
+    counts: { rows: 0, quarantined: 0 },
+    printedTotalPaise: null,
+  };
+  const plan = casReplacePlan({ parsed,
+    existing: [existingBroker({ quantity: 150, value_paise: 1500000 })],
+    holdings: [], events: parsed.transactions, assetId: "demat-a",
+    asOf: "", existingAsOf: "2026-11-05", confirmed: true });
+  const live = plan.rows.filter((row) => !row.disposed_at);
+  assert.equal(live.length, 1);
+  assert.equal(live[0].quantity, 150);
+  assert.equal(plan.events[0].status, "reflected");
+  assert.equal(plan.sold.length, 1);
+  assert.equal(plan.sold[0].disposed_quantity, 20);
+});
+
 test("a manual target takes an unnamed movement even with no row", () => {
   const event = { isin: ISIN_A, side: "debit", quantity: 2 };
   const targets = [{ assetId: "demat-1", accounts: [], rows: [] }];

@@ -1848,8 +1848,9 @@ import { reconShape, reconShapeText } from "./recon-diagnostics.js";
 import { casRoute, cleanFundLabel, fundHouseFromLabel, fullAmcName, shortAmcName } from "./cas.js";
 import { casAccountAsOf, casClosedRow, casCostedImportHoldings, casDematRows,
   casGroupByAsset,
-  casHoldingLabel, casImportHoldings, casImportUnits, casManualTargetEvents,
-  casManualTargetRows, casMovementAccountBos, casUnhomedMovements,
+  casHoldingLabel, casImportHoldings, casImportUnits, casInboxPostWriteMeta,
+  casInboxPreWriteMeta, casManualTargetEvents,
+  casManualTargetRows, casMovementAccountBos, casRowStampDate, casUnhomedMovements,
   casPreviewAccounts, casReplacePlan, casSafety, casSnapshotMetaAfter,
   casWritableHoldings,
   linkedCostPortfolios, planLinkedSales } from "./cas-apply.js";
@@ -11184,16 +11185,13 @@ async function bpImportApplyCas(bundle, opts = {}) {
     if (target.plan?.identityOnly && target.targetId) identityOnly.push(target);
     else importTargets.push(target);
   }
-  // An older CAS attaches identity only. It did not own the snapshot, so it
-  // must not stamp its date over the newer broker report already on file.
-  const identityOnlyIds = new Set(identityOnly
-    .map((target) => String(target.targetId || "")).filter(Boolean));
+  // An older CAS attaches identity only. It did not own the snapshot, so its
+  // identity pass must not stamp the statement date over the newer report.
   for (const target of targets) {
     if (!target.targetId) continue;
     const account = (await store.listAccounts()).find((item) => item.id === target.targetId);
     if (!account) continue;
-    const meta = nextAccountMeta(metaOf(account), bundle,
-      { incomingAsOf: target.plan?.incomingAsOf }, bpImportBundleLabel(bundle));
+    const meta = casInboxPreWriteMeta(metaOf(account), bundle, target.plan);
     // A folio target's dpName is a synthetic label for the card, not a
     // depository. Only a demat names a DP.
     if (target.dpName && !target.folio) meta.dp = target.dpName;
@@ -11321,14 +11319,7 @@ async function bpImportApplyCas(bundle, opts = {}) {
   for (const id of touched) {
     const account = (await store.listAccounts()).find((item) => item.id === id);
     if (!account) continue;
-    const meta = { ...metaOf(account), identity_source: "cas",
-      identity_as_of: bundle.asOf || meta.identity_as_of || "",
-      broker_only: "0" };
-    if (!identityOnlyIds.has(id)) {
-      meta.holdings_source = "cas";
-      meta.holdings_as_of = bundle.asOf || meta.holdings_as_of || "";
-    }
-    if (bundle.base?.parsed?.depository) meta.depository = bundle.base.parsed.depository;
+    const meta = casInboxPostWriteMeta(metaOf(account), bundle);
     const patch = { meta: JSON.stringify(meta) };
     const home = (after.accounts || []).find((item) => item.assetId === id);
     if (home?.dpName) {
@@ -13952,7 +13943,6 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
       && !writtenFolios.has(normalizeFolio(holding.folio)));
     const events = casManualTargetEvents(cas.transactions, withheldRows);
     const today = new Date().toISOString().slice(0, 10);
-    const asOf = cas.asOf || today;
     // An event outside every target's scope is dropped without a trace. Ask
     // the same scoping question the per-target plans ask, and refuse the whole
     // write when one movement has no account or folio that could record it.
@@ -13987,6 +13977,9 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
     let staying = 0;
     let stale = false;
     let staleAsOf = "";
+    let appliedMovements = 0;
+    let reflectedMovements = 0;
+    let conflictCount = 0;
     const wouldDrop = [];
     for (const [assetId, holdings] of byAsset) {
       const existing = await store.listHoldings(assetId);
@@ -14023,6 +14016,12 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
           if (!staleAsOf) staleAsOf = existingAsOf;
         }
       }
+      for (const event of preview.events || []) {
+        if (event.status === "already") continue;
+        if (event.status === "reflected") reflectedMovements += 1;
+        else appliedMovements += 1;
+      }
+      conflictCount += (preview.conflicts || []).length;
     }
     const replaceGate = replacing && !confirmed && !movementsOnly;
     // A statement that printed no total cannot prove it lists the whole account.
@@ -14076,7 +14075,9 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
       ask.innerHTML = casConfirmHtml({ key, depository: cas.depository || "", places,
         statementAsOf: String(cas.asOf || "").slice(0, 10),
         accountAsOf: staleAsOf, incoming, adding, replacing: ownedReplacing,
-        keeping, removing, staying, stale });
+        keeping, removing, staying, stale,
+        applied: appliedMovements, reflected: reflectedMovements,
+        conflicts: conflictCount });
       ask.scrollIntoView({ block: "nearest", behavior: "smooth" });
       return;
     }
@@ -14120,18 +14121,20 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
       }
       const linkedPortfolios = linkedCostPortfolios(assetId, accounts, rowsOf)
         .map((account) => ({ account, rows: rowsOf(account.id) }));
-      const linked = planLinkedSales({ dematPlan: plan, dematAssetId: assetId, asOf,
+      const linked = planLinkedSales({ dematPlan: plan, dematAssetId: assetId,
+        asOf: casRowStampDate(cas, today),
         portfolios: linkedPortfolios });
       // The demat and its linked cost portfolio are two replaceHoldings calls, not
       // one transaction. A crash between them leaves the demat sale recorded and
       // the portfolio unconsumed; re-importing the statement repairs it, because
       // the event key is on file and the rebuild keeps the recorded live row.
-      await store.replaceHoldings(assetId, plan.rows, asOf,
+      await store.replaceHoldings(assetId, plan.rows, casRowStampDate(cas, today),
         { caller: "CAS sale import" });
       holdingsOf.set(assetId, plan.rows);
       for (const entry of linked.portfolios) {
         if (!entry.plan.sold.length) continue;
-        await store.replaceHoldings(entry.account.id, entry.plan.rows, asOf,
+        await store.replaceHoldings(entry.account.id, entry.plan.rows,
+          casRowStampDate(cas, today),
           { caller: "CAS sale import linked portfolio" });
         holdingsOf.set(entry.account.id, entry.plan.rows);
         linkedSold += entry.plan.sold.length;

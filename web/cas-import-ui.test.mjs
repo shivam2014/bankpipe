@@ -392,6 +392,12 @@ test("the CAS writer dates the account from the statement, never from today", ()
   assert.match(html, /const nextMeta = \{ \.\.\.casSnapshotMetaAfter\(meta, cas\),/);
 });
 
+test("the CAS inbox patches identity before the writer and dates rows from the statement", () => {
+  assert.match(html, /casInboxPreWriteMeta\(metaOf\(account\), bundle, target\.plan\)/);
+  assert.match(html, /casInboxPostWriteMeta\(metaOf\(account\), bundle\)/);
+  assert.match(html, /casRowStampDate\(cas, today\)/);
+});
+
 test("a kept folio keeps its movements out of the preview and the write", () => {
   const resolver = between("function bpImportResolveCas", "function bpImportPlanFiles");
   // The preview list drops the folio's ISIN before any target plans a sale.

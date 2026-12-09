@@ -10,13 +10,24 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
  * The heading, detail and button the confirm dialog shows.
  * @param {{depository?: string, statementAsOf?: string, accountAsOf?: string,
  *   incoming?: number, adding?: number, replacing?: number, keeping?: number,
- *   removing?: number, staying?: number, stale?: boolean}} input
+ *   removing?: number, staying?: number, stale?: boolean, applied?: number,
+ *   reflected?: number, conflicts?: number}} input
  * @returns {{title: string, detail: string, action: string}}
  */
 export function casConfirmCopy({ depository = "", statementAsOf = "", accountAsOf = "",
   incoming = 0, adding = 0, replacing = 0, keeping = 0, removing = 0, staying = 0,
-  stale = false } = {}) {
+  stale = false, applied = 0, reflected = 0, conflicts = 0 } = {}) {
   const source = depository ? `${depository} ` : "";
+  const countMovements = (n) => `${n} sale${n === 1 ? "" : "s"} or `
+    + `transfer${n === 1 ? "" : "s"}`;
+  const movementText = [
+    applied ? `The statement's ${countMovements(applied)} will be recorded.` : "",
+    reflected ? `The statement's ${countMovements(reflected)} ${
+      reflected === 1 ? "is" : "are"} already reflected in the row on file, so the `
+      + "units do not change." : "",
+    conflicts ? "The report on file disagrees about the units." : "",
+  ].filter(Boolean).join(" ");
+  const movementSuffix = movementText ? ` ${movementText}` : "";
   if (!stale) {
     return {
       title: `Replace ${plural(replacing, "existing holding")} with ${incoming} `
@@ -24,7 +35,7 @@ export function casConfirmCopy({ depository = "", statementAsOf = "", accountAsO
       detail: `${removing
         ? `${plural(removing, "holding")} not named in this statement will be removed.`
         : "No holding will be removed."}${staying
-        ? ` ${plural(staying, "other")} stay unchanged.` : ""}`,
+        ? ` ${plural(staying, "other")} stay unchanged.` : ""}${movementSuffix}`,
       action: "Replace and import",
     };
   }
@@ -40,41 +51,45 @@ export function casConfirmCopy({ depository = "", statementAsOf = "", accountAsO
     : `${adding} new holdings will be added.`;
   const replaceText = replacing
     ? ` ${plural(replacing, "holding")} will be replaced from the statement.` : "";
+  const title = (base) => applied
+    ? `Import the ${source}statement and apply ${applied} `
+      + `sale${applied === 1 ? "" : "s"}?`
+    : base;
   if (replacing && keeping) {
     return {
-      title: `Import the ${source}statement?`,
-      detail: `${valued} ${keepText}${replaceText}${adding ? ` ${addText}` : ""}`,
+      title: title(`Import the ${source}statement?`),
+      detail: `${valued} ${keepText}${replaceText}${adding ? ` ${addText}` : ""}${movementSuffix}`,
       action: "Import",
     };
   }
   if (keeping && adding) {
     return {
-      title: `Add ${adding} new holding${adding === 1 ? "" : "s"} from the `
-        + `${source}statement and keep ${keeping} on file?`,
-      detail: `${valued} ${keepText} ${addText}`,
+      title: title(`Add ${adding} new holding${adding === 1 ? "" : "s"} from the `
+        + `${source}statement and keep ${keeping} on file?`),
+      detail: `${valued} ${keepText} ${addText}${movementSuffix}`,
       action: "Add and import",
     };
   }
   if (keeping) {
     return {
-      title: `Keep the account as it is and import the ${source}statement?`,
-      detail: `${valued} ${keepText} No new holding will be added.`,
-      action: "Keep and import",
+      title: title(`Keep the account as it is and import the ${source}statement?`),
+      detail: `${valued} ${keepText} No new holding will be added.${movementSuffix}`,
+      action: applied ? "Apply and import" : "Keep and import",
     };
   }
   if (adding) {
     return {
-      title: `Add ${adding} new holding${adding === 1 ? "" : "s"} from the `
-        + `${source}statement without replacing the account?`,
+      title: title(`Add ${adding} new holding${adding === 1 ? "" : "s"} from the `
+        + `${source}statement without replacing the account?`),
       detail: `${valued} The rows on file are not replaced by this file's units, value `
-        + `or date. ${addText}`,
+        + `or date. ${addText}${movementSuffix}`,
       action: "Add and import",
     };
   }
   return {
-    title: `Import the ${source}statement without replacing the account?`,
+    title: title(`Import the ${source}statement without replacing the account?`),
     detail: `${valued} No holding will be added or replaced; the rows on file are not `
-      + "replaced by this file's units, value or date.",
+      + `replaced by this file's units, value or date.${movementSuffix}`,
     action: "Import",
   };
 }
