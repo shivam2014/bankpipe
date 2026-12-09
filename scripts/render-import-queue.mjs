@@ -217,21 +217,21 @@ const casEntry = () => {
   };
 };
 
-// The row geometry the owner reads: one line for the account name, a 44px
-// Change flush with the status pill, every bubble the same height, and no
-// empty band before the bar. The checks run on every shot, open or closed.
+// The row geometry the owner reads: the settled account line may wrap to two
+// lines, a 44px Change flush with the status pill, every bubble the same
+// height, and no empty band before the bar.
 function importLayoutWrong(state) {
   const wrong = [];
   for (const item of state.accountLines || []) {
     const line = Number.parseFloat(item.lineHeight) || 19;
-    // The evidence is its own line by design. The name above it must stay one
-    // ellipsized line; measuring the wrapper would count the evidence too.
+    // The name may wrap to two lines now that a settled match is a line, not a
+    // card. Three lines is a block again, so that is the boundary.
     const nameHeight = item.nameH || item.h;
-    if (nameHeight > line * 1.3 + 0.5) {
-      wrong.push(`the account name wraps to ${nameHeight}px at ${state.width}`);
+    if (nameHeight > line * 2.3 + 0.5) {
+      wrong.push(`the account name wraps past two lines at ${state.width}: ${nameHeight}px`);
     }
-    if (item.whiteSpace !== "nowrap" || item.textOverflow !== "ellipsis") {
-      wrong.push(`the account line is not a single ellipsized line at ${state.width}`);
+    if (item.whiteSpace === "nowrap" && item.textOverflow !== "ellipsis") {
+      wrong.push(`a one-line account is not ellipsized at ${state.width}`);
     }
   }
   (state.changeRects || []).forEach((item, index) => {
@@ -488,6 +488,16 @@ const SCENARIOS = [
       if (state.proposals.length !== 0) {
         wrong.push(`a row primary sits beside the bar: ${JSON.stringify(state.proposals)}`);
       }
+      if (state.accountCards.length !== 2) {
+        wrong.push(`account controls: ${JSON.stringify(state.accountCards)}`);
+      }
+      for (const card of state.accountCards) {
+        if (card.border !== "0px") wrong.push(`a settled match still has a card border: ${JSON.stringify(card)}`);
+        if (card.pill) wrong.push(`a settled match still carries a Recommended pill: ${JSON.stringify(card)}`);
+        if (/ISIN/i.test(card.evidence)) {
+          wrong.push(`a settled match repeats the overlap count: ${JSON.stringify(card)}`);
+        }
+      }
       if (state.barTop != null && state.lastRowBottom != null
         && state.barTop < state.lastRowBottom) {
         wrong.push("the bar covers the rows");
@@ -693,6 +703,13 @@ function pageScript(scenario) {
         scrollW: node.scrollWidth, clientW: node.clientWidth };
     })
     .filter((item) => item.h > 0);
+  const accountCards = [...host.querySelectorAll(".import-row-account-control")]
+    .map((control) => {
+      const summary = control.querySelector("summary");
+      return { border: summary ? getComputedStyle(summary).borderTopWidth : "",
+        pill: !!(summary && summary.querySelector(".import-pill")),
+        evidence: text(summary && summary.querySelector(".import-row-facts")) };
+    });
   const changeRects = [...document.querySelectorAll(".import-row-change")]
     .map((node) => {
       // The control's border is the row edge; the Change word sits inside its
@@ -799,7 +816,7 @@ function pageScript(scenario) {
     controls: controls.length,
     shortControls: short,
     docWidth: document.documentElement.scrollWidth,
-    accountLines, changeRects, pillRights, bubbleMetrics,
+    accountLines, changeRects, pillRights, bubbleMetrics, accountCards,
     removeBottom, barTop,
   });
 })()`;

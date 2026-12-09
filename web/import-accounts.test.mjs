@@ -795,19 +795,23 @@ test("a matched row's account line is the control that can change it", () => {
     "a new target cannot inherit an answer for the old one");
 });
 
-test("the chosen account is a bordered control that says Change", () => {
+test("the chosen account is a compact line that says Change", () => {
   const control = between("function bpImportAccountControlHtml", "function bpImportPlanStatus");
   assert.match(control, /<details class="import-row-account-control">/);
   assert.match(control, /class="import-row-change"><span class="import-row-change-closed">Change</);
   assert.match(control, /class="import-row-open-label">Choose the account</);
   assert.doesNotMatch(control, /sr-only">Change/, "the word is visible now");
-  assert.match(control, /import-pill good">Recommended/,
-    "the recommendation survives the choice");
+  assert.doesNotMatch(control, /import-pill good">Recommended/,
+    "a settled match no longer marks a choice");
   const summary = html.match(/\.import-row-account-control summary\{([^}]*)\}/);
   assert.ok(summary);
-  assert.match(summary[1], /border:1px solid var\(--line\)/,
-    "the chosen account reads as a control, not a heading");
-  assert.match(summary[1], /border-radius:9px/);
+  assert.match(summary[1], /border:0/,
+    "the settled line is not a card");
+  assert.match(summary[1], /border-radius:0/);
+  assert.match(html, /\.import-row-account-control\{[^}]*margin-top:6px/,
+    "the settled line sits under the meta");
+  assert.match(html, /\.import-row-account-control \.import-row-account\{[^}]*white-space:normal/,
+    "the settled account name may take a second line");
   assert.doesNotMatch(html, /\[open\] summary::before\{[\s\S]*?background:var\(--green\)/,
     "opening adds no second green mark");
 });
@@ -1522,6 +1526,22 @@ test("a suggested create is divided from the accounts on file", () => {
     "a leading create card does not read as an account");
   assert.match(match, /createRow, accountDivider, \.\.\.accountRows/,
     "the divider follows the leading create card");
+});
+
+test("a settled match is a compact line, not a second card", () => {
+  const control = between("function bpImportAccountControlHtml", "function bpImportPlanStatus");
+  assert.doesNotMatch(control, /import-pill good/,
+    "a settled match no longer marks a choice");
+  assert.match(control, /import-row-account-control/);
+  assert.match(control, /import-row-change/);
+  assert.doesNotMatch(control, /View holdings/,
+    "the settled summary carries no holdings card");
+  assert.match(html, /\.import-row-account-control\{[^}]*margin-top:6px/,
+    "the settled line sits 6px under the meta");
+  assert.match(html, /\.import-row-account-control summary\{[^}]*border:0/,
+    "the settled line has no card border");
+  assert.match(html, /\.import-row-account-control \.import-row-account\{[^}]*white-space:normal/,
+    "the settled account name may wrap to a second line");
 });
 
 test("one account option is one bordered card", () => {

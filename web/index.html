@@ -752,24 +752,26 @@ a.mini-btn{text-decoration:none;display:inline-flex;align-items:center;gap:4px}
 .import-row-account{font-size:13.5px;line-height:1.4;min-width:0;display:block;
  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .import-row-account b{font-weight:620}
-.import-row-account-control{grid-column:1/-1;min-width:0}
+.import-row-account-control{grid-column:1/-1;min-width:0;margin-top:6px}
 .import-row-head{grid-column:2;grid-row:1 / span 2;display:flex;align-items:flex-start;
  justify-content:flex-end;gap:8px;min-width:0}
 .import-row-head .import-row-remove{padding:0 4px}
 @media (max-width:340px){
   .import-row-head{flex-direction:column-reverse;align-items:flex-end;gap:0}
 }
-/* The chosen account is a control in every state, not a heading that turns
-   into a menu only when opened. Change is named, not just a chevron. */
+/* A settled match is a line under the meta, not a second card. The full option
+   cards live inside the Change menu, where a choice is still pending. */
 .import-row-account-control summary{display:grid;
  grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;min-height:44px;
- padding:0 11px;border:1px solid var(--line);border-radius:9px;background:var(--card);
+ padding:0;border:0;border-radius:0;background:transparent;
  cursor:pointer;list-style:none}
+.import-row-account-control .import-row-account{white-space:normal;overflow:visible;
+ text-overflow:clip}
 .import-row-account-control summary::-webkit-details-marker{display:none}
 .import-row-account-control summary:focus-visible{outline:2px solid var(--green);
  outline-offset:2px}
 @media (hover:hover){
-  .import-row-account-control summary:hover{border-color:var(--muted)}
+  .import-row-account-control summary:hover .import-row-change{color:var(--ink)}
 }
 .import-row-change{display:inline-flex;align-items:center;gap:4px;justify-self:end;
  min-height:44px;font-size:12px;line-height:1;color:var(--muted);white-space:nowrap}
@@ -782,8 +784,8 @@ a.mini-btn{text-decoration:none;display:inline-flex;align-items:center;gap:4px}
 .import-row-account-control[open] .import-row-change-closed{display:none}
 .import-row-account-control[open] .import-row-change-open{display:inline}
 /* Open, the row is a header for the list, not another option. */
-.import-row-account-control[open] summary{border-color:transparent;
- border-bottom-color:var(--hair);border-radius:0;background:transparent}
+.import-row-account-control[open] summary{border-bottom:1px solid var(--hair);
+ border-radius:0;background:transparent}
 .import-row-chevron{display:inline-block;font-size:15px;line-height:1;
  transition:transform .15s}
 .import-row-account-control[open] .import-row-change{color:var(--ink)}
@@ -9523,15 +9525,20 @@ function bpImportAccountMenuHtml(bundle) {
 }
 
 function bpImportAccountControlHtml(bundle, target) {
-  const chosen = bundle.createChoice ? "__create__" : (bundle.targetId || "");
-  const recommended = !!chosen && chosen === bpImportSuggestedId(bundle);
+  // A settled match is a line, not a card. The Recommended pill marked a choice
+  // while the choice was open; once settled it is noise. The full option cards,
+  // including their holdings, stay inside the Change menu, where a choice is
+  // pending. The row meta already carries the count, so a bare overlap count is
+  // dropped here; a demat warning still belongs on the settled line.
+  const evidence = String(target.evidence || "").split(" · ")
+    .filter((part) => !/^\d+\s+of\s+\d+\s+ISINs?\s+match$/i.test(part.trim()))
+    .join(" · ");
   return `<details class="import-row-account-control">
     <summary>
       <span class="import-row-account-main">
         <span class="import-row-account"><b>${esc(target.text)}</b>${
-          target.evidence ? ` <span class="import-row-facts">${
-            esc(target.evidence)}</span>` : ""}</span>
-        ${recommended ? '<span class="import-pill good">Recommended</span>' : ""}
+          evidence ? ` <span class="import-row-facts">${
+            esc(evidence)}</span>` : ""}</span>
       </span>
       <span class="import-row-open-label">Choose the account</span>
       <span class="import-row-change"><span class="import-row-change-closed">Change</span><span
