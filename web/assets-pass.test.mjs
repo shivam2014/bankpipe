@@ -35,8 +35,7 @@ test("Assets has one New asset button and a red Delete assets button", () => {
   assert.match(actions, /<button class="btn primary" id="asset-new"/);
   assert.match(actions, /New asset<\/button>/);
   assert.match(actions, /Import a statement<\/button>/);
-  assert.match(actions, /class="btn danger asset-delete-link\$\{selecting \? " on" : ""\}"/);
-  assert.match(actions, /Delete assets<\/button>/);
+  assert.match(actions, /<button class="btn danger asset-delete-link" id="asset-select-toggle"[\s\S]*?Delete assets<\/button>/);
   assert.doesNotMatch(actions, /linkish/,
     "Delete assets is a normal button, not the quiet link");
   const order = ["New asset", "Import a statement", "Delete assets"]
@@ -46,10 +45,29 @@ test("Assets has one New asset button and a red Delete assets button", () => {
   assert.match(html, /\.asset-actions\{[^}]*justify-content:flex-start/);
   assert.doesNotMatch(html, /\.asset-actions\{[^}]*justify-content:flex-end/,
     "the row is not right-aligned");
-  assert.match(html, /\.asset-actions \.asset-delete-link\.on\{[^}]*background:var\(--red\)[^}]*color:var\(--bg\)/,
-    "selecting fills the button red with page-background text");
+  assert.doesNotMatch(html, /\.asset-delete-link\.on\{/,
+    "selecting no longer fills the header control");
   assert.doesNotMatch(html, /Add bank account/);
   assert.doesNotMatch(html, /Add other asset/);
+});
+
+test("selecting has one Delete control and it lives in the bar", () => {
+  const actions = html.slice(html.indexOf("const actions = `<div class=\"asset-actions\">"),
+    html.indexOf("const selectHint ="));
+  const selecting = actions.slice(actions.indexOf("? `<button"),
+    actions.indexOf(": `<button"));
+  assert.match(selecting, /class="btn asset-select-cancel"/);
+  assert.match(selecting, />Cancel<\/button>/);
+  assert.doesNotMatch(selecting, /Delete/,
+    "the header control is not a second Delete");
+  assert.match(html, /class="btn danger asset-bulk-delete" id="asset-bulk-delete"/);
+  assert.match(html, /bulkDeleteBarText\(selSummary\.count/);
+  assert.match(html, /id="asset-bulk-delete"\$\{selSummary\.count \? "" : " disabled"\}/,
+    "the bar Delete is disabled until something is ticked");
+  assert.match(html, /<button class="btn ghost" onclick="bpAssetSelectOff\(\)">Cancel<\/button>/,
+    "the bar keeps its own Cancel");
+  assert.match(html, /\.btn\.danger\.asset-bulk-delete\{[^}]*background:var\(--red\)[^}]*color:var\(--bg\)/,
+    "the bar Delete is filled red with page-background text");
 });
 
 test("the new asset form waits for a category and clears the old fields", () => {

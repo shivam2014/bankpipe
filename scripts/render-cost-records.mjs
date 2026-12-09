@@ -200,12 +200,25 @@ function pageScript({ scene }) {
     const bar = document.getElementById("asset-bulk-bar");
     const cancel = [...(bar?.querySelectorAll("button") || [])]
       .find((button) => button.textContent.trim() === "Cancel");
+    const probe = document.createElement("span");
+    probe.style.color = "var(--red)";
+    probe.style.display = "none";
+    document.body.append(probe);
+    const red = getComputedStyle(probe).color;
+    probe.remove();
     const box = after?.getBoundingClientRect();
     state.topRow = readTopRow();
-    state.afterClass = after?.className || "";
-    state.afterFill = after ? getComputedStyle(after).backgroundColor : "";
-    state.afterText = after ? getComputedStyle(after).color : "";
-    state.bgColor = getComputedStyle(document.body).backgroundColor;
+    state.headerText = after?.textContent.trim() || "";
+    state.headerClass = after?.className || "";
+    state.headerFill = after ? getComputedStyle(after).backgroundColor : "";
+    state.red = red;
+    state.deleteControls = [...document.querySelectorAll("button")]
+      .filter((button) => /Delete/.test(button.textContent)
+        && button.getClientRects().length)
+      .map((button) => ({ text: button.textContent.replace(/\s+/g, " ").trim(),
+        cls: button.className, inBar: !!button.closest("#asset-bulk-bar"),
+        disabled: !!button.disabled,
+        fill: getComputedStyle(button).backgroundColor }));
     state.cancel = cancel?.textContent.trim() || "";
     state.bulkTop = bar ? Math.round(bar.getBoundingClientRect().top) : null;
     state.deleteBottom = box ? Math.round(box.bottom) : null;
@@ -395,16 +408,32 @@ function report(state, shot) {
   }
   if (shot.scene === "assets-select") {
     const labels = state.topRow.map((item) => item.text);
-    if (labels.join("|") !== "Delete assets") {
+    if (labels.join("|") !== "Cancel") {
       throw new Error(`render-cost-records (${where}): selecting row `
         + JSON.stringify(labels));
     }
-    if (!/asset-delete-link on/.test(state.afterClass)) {
-      throw new Error(`render-cost-records (${where}): not filled: ${state.afterClass}`);
+    if (state.headerText !== "Cancel" || /danger|delete/i.test(state.headerClass)) {
+      throw new Error(`render-cost-records (${where}): header control `
+        + `${state.headerText} / ${state.headerClass}`);
     }
-    if (state.afterFill === "rgba(0, 0, 0, 0)" || state.afterText !== state.bgColor) {
-      throw new Error(`render-cost-records (${where}): fill ${state.afterFill} / `
-        + `text ${state.afterText} / page ${state.bgColor}`);
+    if (state.headerFill === state.red) {
+      throw new Error(`render-cost-records (${where}): the header control is filled red`);
+    }
+    if (state.deleteControls.length !== 1) {
+      throw new Error(`render-cost-records (${where}): Delete controls `
+        + JSON.stringify(state.deleteControls));
+    }
+    const del = state.deleteControls[0];
+    if (!del.inBar || !/^Delete/.test(del.text)) {
+      throw new Error(`render-cost-records (${where}): Delete control is not the bar: `
+        + JSON.stringify(del));
+    }
+    if (!del.disabled) {
+      throw new Error(`render-cost-records (${where}): the empty bar Delete is enabled`);
+    }
+    if (del.fill !== state.red) {
+      throw new Error(`render-cost-records (${where}): the bar Delete is not filled red: `
+        + `${del.fill} / ${state.red}`);
     }
     if (state.cancel !== "Cancel") {
       throw new Error(`render-cost-records (${where}): cancel ${state.cancel}`);

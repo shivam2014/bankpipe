@@ -154,10 +154,6 @@ a.srow:hover{background:rgba(15,18,22,.03)}
 .asset-actions-main{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .asset-actions .asset-delete-link:hover{color:var(--red);
  border-color:color-mix(in srgb,var(--red) 60%,transparent)}
-.asset-actions .asset-delete-link.on{background:var(--red);border-color:var(--red);
- color:var(--bg)}
-.asset-actions .asset-delete-link.on:hover{background:var(--red);border-color:var(--red);
- color:var(--bg)}
 .empty-note{font-size:13.5px;margin-bottom:0}
 .bulk-bar{position:sticky;top:56px;z-index:4;display:flex;align-items:center;
  gap:8px;flex-wrap:wrap;margin:0 0 12px;padding:9px 10px;background:var(--card);
@@ -528,6 +524,9 @@ tr.bond-sub td{background:var(--hair);font-size:11.5px;color:var(--muted);
 .form-error{color:var(--red);font-size:12px;margin-top:10px}
 .uppercase-input{text-transform:uppercase}
 .btn.danger{color:var(--red);border-color:color-mix(in srgb,var(--red) 35%,transparent)}
+.btn.danger.asset-bulk-delete{background:var(--red);border-color:var(--red);color:var(--bg)}
+.btn.danger.asset-bulk-delete:hover:not(:disabled){background:color-mix(in srgb,var(--red) 88%,#000);
+ border-color:var(--red);color:var(--bg)}
 .bond-progress{margin-top:10px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;
  background:var(--hair)}
 .bond-progress .bp-top{display:flex;justify-content:space-between;align-items:baseline;gap:10px;
@@ -15028,18 +15027,20 @@ async function renderRealAssets(host) {
       </details>` : "";
     const actions = `<div class="asset-actions">
       <div class="asset-actions-main">
-        ${selecting ? "" : `<button class="btn primary" id="asset-new" onclick="bpAssetNew()">New asset</button>
-        <button class="btn" onclick="go('import')">Import a statement</button>`}
-        <button class="btn danger asset-delete-link${selecting ? " on" : ""}"
-          id="asset-select-toggle" aria-pressed="${selecting ? "true" : "false"}"
-          onclick="bpAssetSelectToggle()">Delete assets</button>
+        ${selecting
+          ? `<button class="btn asset-select-cancel" id="asset-select-toggle"
+              onclick="bpAssetSelectToggle()">Cancel</button>`
+          : `<button class="btn primary" id="asset-new" onclick="bpAssetNew()">New asset</button>
+            <button class="btn" onclick="go('import')">Import a statement</button>
+            <button class="btn danger asset-delete-link" id="asset-select-toggle"
+              onclick="bpAssetSelectToggle()">Delete assets</button>`}
       </div>
     </div>`;
     const selectHint = selecting ? `<div class="select-hint">Tick the assets to delete.
       Nothing is deleted until you press Delete.</div>` : "";
     const selectBar = selecting ? `<div class="bulk-bar" id="asset-bulk-bar"
       role="region" aria-label="Delete selected assets">
-      <button class="btn danger" id="asset-bulk-delete"${selSummary.count ? "" : " disabled"}
+      <button class="btn danger asset-bulk-delete" id="asset-bulk-delete"${selSummary.count ? "" : " disabled"}
         onclick="bpAssetBulkDelete()">${bulkDeleteBarText(selSummary.count,
           selSummary.valuePaise, money)}</button>
       <button class="btn ghost" onclick="bpAssetSelectOff()">Cancel</button>
