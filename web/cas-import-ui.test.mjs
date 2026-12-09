@@ -391,6 +391,7 @@ test("the printed-total dialog keeps its replace path", () => {
 test("the confirm learns the linked cost writes from the same plan", () => {
   assert.match(html, /const linkedPlan = planLinkedSales\(\{ dematPlan: preview,/);
   assert.match(html, /linked: linkedWrites/);
+  assert.match(html, /const writesPlaces = places \+ linkedWrites\.length/);
 });
 
 test("the CAS writer dates the account from the statement, never from today", () => {

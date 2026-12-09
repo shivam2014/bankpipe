@@ -14037,13 +14037,16 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
         const units = (entry.plan.sold || []).reduce((sum, row) =>
           sum + (Number(row.disposed_quantity) || 0), 0);
         if (!units) continue;
-        const label = entry.account.label || entry.account.id;
-        const prior = linkedWrites.find((item) => item.label === label);
+        const id = String(entry.account.id || "");
+        const prior = linkedWrites.find((item) => item.id === id);
         if (prior) prior.units += units;
-        else linkedWrites.push({ label, units });
+        else linkedWrites.push({ id, label: entry.account.label || id, units });
       }
     }
     const replaceGate = replacing && !confirmed && !movementsOnly;
+    // The confirm names every account the press writes, including a linked
+    // cost record. The receipt still counts the holding accounts only.
+    const writesPlaces = places + linkedWrites.length;
     // A statement that printed no total cannot prove it lists the whole account.
     // Its rows can still be imported; removing one it does not name takes a
     // separate choice that names the rows and their value. The choice travels as
@@ -14068,7 +14071,7 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
             rows it names.</div>
           <ul class="muted import-ask-list">${rows}${
             removing > 5 ? `<li>and ${removing - 5} more</li>` : ""}</ul>
-          <div class="muted">It writes into ${places} account${places === 1 ? "" : "s"}.
+          <div class="muted">It writes into ${writesPlaces} account${writesPlaces === 1 ? "" : "s"}.
             A backup is saved first, and nothing is written until you choose.</div>
           <div class="import-actions">
             <button class="btn primary" onclick="bpCasImportKeep('${key}')">
@@ -14092,7 +14095,8 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
         ask.id = `cas-confirm-${key}`;
         host.insertAdjacentElement("afterend", ask);
       }
-      ask.innerHTML = casConfirmHtml({ key, depository: cas.depository || "", places,
+      ask.innerHTML = casConfirmHtml({ key, depository: cas.depository || "",
+        places: writesPlaces,
         statementAsOf: String(cas.asOf || "").slice(0, 10),
         accountAsOf: staleAsOf, incoming, adding, replacing: ownedReplacing,
         keeping, removing, staying, stale,
