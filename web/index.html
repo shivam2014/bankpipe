@@ -9692,7 +9692,8 @@ function bpImportPlanAskDetails(plan) {
     ${bpImportDecisionsHtml(items)}</div>`;
 }
 
-function bpImportPlanActions(plan, status, entry, first = true, press = false) {
+function bpImportPlanActions(plan, status, entry, first = true, press = false,
+  busy = false) {
   const bundle = plan.head;
   const buttons = [];
   if (!first) return "";
@@ -9731,9 +9732,9 @@ function bpImportPlanActions(plan, status, entry, first = true, press = false) {
         onclick="bpImportCreateAndImport(${jsArg(plan.key)}, ${jsArg(bundle.key)},
           ${jsArg(bundle.key)})">${esc(proposal)} and import</button>`);
     }
-  } else if (status.key === "ready" && plan.payout) {
+  } else if (status.key === "ready" && plan.payout && press) {
     const count = Number(plan.payoutMatched || 0);
-    buttons.push(`<button class="btn primary"
+    buttons.push(`<button class="btn primary"${busy ? " disabled" : ""}
       onclick="bpImportApplyPlan(${jsArg(plan.key)})">Save ${count} payout schedule${
       count === 1 ? "" : "s"}</button>`);
   } else if (status.key === "ready" && press) {
@@ -9759,8 +9760,8 @@ function bpImportPlanRowHtml(plan, file, first) {
         duplicate.entryId === file.entryId))) || plan.head;
   const status = bpImportPlanStatus(plan);
   const target = bpImportPlanTarget(plan, bundle);
-  const press = planRowOwnsPress(bpImportQueueCounts(),
-    !!(state.batchBusy || window.bpBatch?.busy));
+  const busy = !!(state.batchBusy || window.bpBatch?.busy);
+  const press = planRowOwnsPress(bpImportQueueCounts(), busy);
   const consequenceText = bpImportEntryConsequence(entry, plan, bundle);
   const type = typeLabel(entry.kind);
   // A row that needs nothing says nothing beyond its pill.
@@ -9787,7 +9788,7 @@ function bpImportPlanRowHtml(plan, file, first) {
     </div>
     ${first ? bpImportPlanAccountDetails(plan, status) : ""}
     ${first && status.key === "review" ? bpImportPlanAskDetails(plan) : ""}
-    ${bpImportPlanActions(plan, status, entry, first, press)}
+    ${bpImportPlanActions(plan, status, entry, first, press, busy)}
     ${first && status.key !== "review" ? bpImportPlanAskDetails(plan) : ""}
     ${first ? bpImportPlanReviewDetails(plan) : ""}
   </div>`;
