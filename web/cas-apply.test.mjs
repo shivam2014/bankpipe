@@ -556,6 +556,43 @@ test("a caller that omits the account date never moves the numbers", () => {
   assert.equal(plan.snapshotOwned, false);
 });
 
+test("a stale movement already reflected in a newer row is recorded once", () => {
+  // The account row is dated after the sale and its 100 units already include
+  // the 20 sold. The stale file prints the same sale, 120 down to 100.
+  const parsed = {
+    asOf: "2026-10-31",
+    holdings: [{ isin: ISIN_A, label: "TEST BOND", kind: "bond", quantity: 100,
+      valuePaise: 1000000 }],
+    transactions: [{ isin: ISIN_A, security: "TEST BOND", date: "2026-10-15",
+      type: "SALE", description: "SALE", quantity: 20, openingPaise: 12000,
+      creditPaise: 0, debitPaise: 2000, closingPaise: 10000 }],
+    counts: { rows: 1, quarantined: 0 },
+    printedTotalPaise: 1000000,
+  };
+  const args = { parsed, existing: [existingBroker()], holdings: parsed.holdings,
+    events: parsed.transactions, assetId: "demat-a", asOf: parsed.asOf,
+    existingAsOf: "2026-11-05", confirmed: true };
+  const plan = casReplacePlan(args);
+  const live = plan.rows.filter((row) => !row.disposed_at);
+  assert.equal(live.length, 1);
+  assert.equal(live[0].quantity, 100, "the sale is not subtracted a second time");
+  assert.equal(live[0].as_of, "2026-11-05");
+  assert.equal(plan.events[0].status, "reflected");
+  assert.equal(plan.events[0].from, 100);
+  assert.equal(plan.events[0].to, 100);
+  assert.equal(plan.sold.length, 1);
+  assert.equal(plan.sold[0].quantity, 0);
+  assert.equal(plan.sold[0].disposed_quantity, 20, "the history keeps the sale");
+
+  // A re-import of the same stale file finds its key and records it once.
+  const again = casReplacePlan({ ...args, existing: plan.rows });
+  const againLive = again.rows.filter((row) => !row.disposed_at);
+  assert.equal(againLive.length, 1);
+  assert.equal(againLive[0].quantity, 100);
+  assert.equal(again.rows.filter((row) => row.disposed_at).length, 1);
+  assert.equal(again.events[0].status, "already");
+});
+
 test("a manual target takes an unnamed movement even with no row", () => {
   const event = { isin: ISIN_A, side: "debit", quantity: 2 };
   const targets = [{ assetId: "demat-1", accounts: [], rows: [] }];
