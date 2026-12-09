@@ -144,7 +144,7 @@ function pageScript({ seed = null, press = false } = {}) {
   const host = document.getElementById("import-inbox-host");
   const row = host.querySelector(".import-row");
   if (!row) throw new Error("the CAS row is missing");
-  const chooser = row.querySelector("details.import-row-account");
+  const chooser = row.querySelector(".import-row-account-picker");
   const choiceLines = [...row.querySelectorAll(".import-account-choice")].map(text);
   const primary = row.querySelector(".import-row-actions .btn.primary");
   const summary = {
@@ -153,7 +153,7 @@ function pageScript({ seed = null, press = false } = {}) {
     facts: text(row.querySelector(".import-row-facts")),
     note: text(row.querySelector(".import-row-note")),
     chooser: !!chooser,
-    chooserSummary: text(chooser?.querySelector("summary")),
+    chooserPrompt: text(row.querySelector(".import-row-note.prompt")),
     choiceLines,
     primary: text(primary),
     primaryDisabled: !!primary?.disabled,
@@ -210,9 +210,9 @@ function verifyEmpty(state) {
   if (state.note) {
     wrong.push(`the empty statement carries a note: ${JSON.stringify(state.note)}`);
   }
-  if (state.chooser || state.chooserSummary) {
+  if (state.chooser) {
     wrong.push(`the empty statement still shows a chooser: `
-      + JSON.stringify(state.chooserSummary));
+      + JSON.stringify(state.chooserPrompt));
   }
   if (state.choiceLines.length) {
     wrong.push(`the empty statement still lists choices: ${JSON.stringify(state.choiceLines)}`);
@@ -232,10 +232,10 @@ function verifyWrite(state) {
   const wrong = [];
   if (state.receipts !== 1) wrong.push(`receipts: ${state.receipts}`);
   if (state.rowCount !== 0) wrong.push(`rows left in the queue: ${state.rowCount}`);
-  if (!/7 holdings into 4 accounts\./.test(state.status || "")) {
+  if (!/Created 4 accounts with 7 holdings\./.test(state.status || "")) {
     wrong.push(`status: ${JSON.stringify(state.status)}`);
   }
-  if (!/4 accounts created/.test(state.receipt || "")) {
+  if (!/Created 4 accounts with 7 holdings/.test(state.receipt || "")) {
     wrong.push(`receipt does not name the accounts it created: ${JSON.stringify(state.receipt)}`);
   }
   if (state.accounts.length !== 4) {
@@ -261,8 +261,11 @@ function verifyNear(state) {
   if (state.pill !== "Needs an account") {
     wrong.push(`pill: want "Needs an account", got ${JSON.stringify(state.pill)}`);
   }
-  if (!state.chooser || state.chooserSummary !== "Choose the account") {
-    wrong.push(`the near match lost its chooser: ${JSON.stringify(state.chooserSummary)}`);
+  if (!state.chooser) {
+    wrong.push("the near match lost its chooser");
+  }
+  if (!/^Choose an account for this file\./.test(state.chooserPrompt || "")) {
+    wrong.push(`the near match has no prompt: ${JSON.stringify(state.chooserPrompt)}`);
   }
   if (!state.choiceLines.some((line) => /…1111/.test(line))) {
     wrong.push(`the existing candidate is not offered: ${JSON.stringify(state.choiceLines)}`);

@@ -796,6 +796,9 @@ a.mini-btn{text-decoration:none;display:inline-flex;align-items:center;gap:4px}
 .import-row-account-menu input{width:100%;min-height:44px;margin-top:6px}
 .import-row-note{grid-column:1/-1;font-size:12px;color:var(--muted);
  line-height:1.45;overflow-wrap:anywhere}
+.import-row-note.prompt{font-size:13.5px;font-weight:620;color:var(--ink);margin-top:8px}
+.import-row-note-detail{display:block;font-size:12px;font-weight:400;color:var(--muted);
+ margin-top:2px}
 .import-row-note.error{color:var(--red)}
 .import-row-group{grid-column:1/-1;font-size:12px;color:var(--muted);line-height:1.4}
 .import-row-pill{grid-column:2;grid-row:1;display:inline-flex;align-items:center;
@@ -820,9 +823,11 @@ a.mini-btn{text-decoration:none;display:inline-flex;align-items:center;gap:4px}
  border-radius:9px;background:var(--bg);color:var(--ink)}
 .import-row-pw input:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .import-row-more{grid-column:1/-1;margin-top:6px}
-/* The row's account line is one clipped line; the details it opens carry the
-   full question and must wrap normally. */
-.import-row-more.import-row-account[open]{white-space:normal;overflow:visible}
+/* The row's account line is one clipped line; the chooser it opens carries the
+   full question and must wrap normally. The chooser is a section, not a second
+   prompt: the row note above it names the action. */
+.import-row-account-picker{grid-column:1/-1;min-width:0;margin-top:6px;
+ white-space:normal;overflow:visible}
 .import-row-more summary{cursor:pointer;font-size:12px;color:var(--muted);
  display:flex;align-items:center;min-height:44px}
 .import-row-more summary:hover{color:var(--ink)}
@@ -969,13 +974,23 @@ a.mini-btn{text-decoration:none;display:inline-flex;align-items:center;gap:4px}
  flex:1}
 .import-choice-warning{padding:0 11px 9px;font-size:12px;line-height:1.45;color:var(--amber)}
 .import-choice-warning b{font-weight:680}
-.import-choice-holdings{margin:0;border-top:1px solid var(--hair);padding:0 11px}
-.import-choice-holdings summary{display:flex;justify-content:space-between;gap:10px;
+/* One option is one card. The card body selects it too, but the footer button
+   is the visible affordance; View holdings stays a secondary text link. The
+   footer wraps instead of widening a narrow card. */
+.import-choice-footer{display:flex;flex-wrap:wrap;justify-content:space-between;
+ align-items:center;gap:0 12px;
+ border-top:1px solid var(--hair);padding:4px 11px 8px}
+.import-choice-use{min-height:44px}
+.import-account-option .import-choice-use:focus,
+.import-account-option .import-choice-use:focus-visible{outline:none}
+.import-choice-holdings{flex:0 1 auto;min-width:0;margin:0;padding:0;border:0}
+.import-choice-holdings[open]{flex:1 1 100%}
+.import-choice-holdings summary{display:inline-flex;justify-content:space-between;gap:4px;
  align-items:center;min-height:44px;cursor:pointer;font-size:12px;color:var(--muted);
  list-style:none}
 .import-choice-holdings summary::-webkit-details-marker{display:none}
 .import-choice-holdings summary:hover{color:var(--ink)}
-.import-choice-holdings-body{padding:0 0 9px}
+.import-choice-holdings-body{padding:0 0 8px}
 .import-choice-holdings-list{list-style:none;margin:0;padding:0;display:grid;gap:4px;
  font-size:12px}
 .import-choice-holdings-list li{display:grid;grid-template-columns:minmax(0,1fr) auto;
@@ -9466,7 +9481,15 @@ function bpImportAccountOptionHtml({ match = null, bundle = null, choiceKey, cho
     </button>
     ${warning ? `<div class="import-choice-warning"><b>Check the demat.</b> ${
       esc(warning)}</div>` : ""}
-    ${creating ? "" : bpImportChoiceHoldingsHtml(match, bundle)}
+    <div class="import-choice-footer">
+      <button type="button" class="btn ${suggested ? "primary" : "ghost"} import-choice-use"
+        aria-pressed="${chosen ? "true" : "false"}"${chosen
+          ? ' disabled aria-label="Selected account"' : ` aria-label="Use this account for ${
+          esc(name)}"`}
+        onclick="bpImportChoose(${jsArg(choiceKey)}, ${jsArg(id)})">${
+        chosen ? "Selected" : "Use this account"}</button>
+      ${creating ? "" : bpImportChoiceHoldingsHtml(match, bundle)}
+    </div>
   </div>`;
 }
 
@@ -9566,10 +9589,11 @@ function bpImportPlanStatus(plan) {
         note: "No account on file holds these ISINs. Import the holdings report for this account first." };
     }
     return { key: "account", label: "Needs an account", tone: "warn",
-      note: bundle.match.tie
+      note: "Choose an account for this file.", noteTone: "prompt",
+      noteDetail: bundle.match.tie
         ? `${bundle.match.matches.length} accounts share these ISINs. The best overlap is `
-          + "recommended; choose one."
-        : "No account holds 80% of these ISINs. Choose where this file belongs." };
+          + "recommended."
+        : "No account holds 80% of these ISINs." };
   }
   if (plan.noWork) {
     const reason = String(plan.noWorkCopy?.reason || "Nothing to import yet.")
@@ -9591,7 +9615,8 @@ function bpImportPlanStatus(plan) {
   if (plan.needsChoice) {
     const count = Number((bundle.match?.matches || []).length);
     return { key: "account", label: "Needs an account", tone: "warn",
-      note: count > 1 ? `${count} accounts match this file. Choose one.` : "" };
+      note: "Choose an account for this file.", noteTone: "prompt",
+      noteDetail: count > 1 ? `${count} accounts match this file.` : "" };
   }
   if (!bundle.targetId) {
     return { key: "account", label: "Needs an account", tone: "warn",
@@ -9661,9 +9686,7 @@ function bpImportPlanAccountDetails(plan, status) {
   if (!body) return "";
   if (bundle.family !== "cas" && bundle.create && !bundle.createChoice
     && !bundle.needsChoice) return "";
-  return `<details class="import-row-more import-row-account" open>
-    <summary>Choose the account</summary>
-    ${body}</details>`;
+  return `<div class="import-row-account-picker">${body}</div>`;
 }
 
 function bpImportPlanReviewDetails(plan) {
@@ -9776,6 +9799,7 @@ function bpImportPlanRowHtml(plan, file, first) {
     ? `Goes with the ${typeLabel(plan.files[0].kind)} above` : "";
   const note = status.note && status.key !== "ready" && status.key !== "empty"
     ? status.note : "";
+  const noteDetail = note ? String(status.noteDetail || "") : "";
   return `<div class="import-row" data-plan="${esc(plan.key)}"
       data-bundle="${esc(bundle?.key || "")}" data-entry="${esc(entry.id)}">
     <div class="import-row-main">
@@ -9784,8 +9808,9 @@ function bpImportPlanRowHtml(plan, file, first) {
         `<span>${esc(fact)}</span>`).join("")}</div>
       ${target ? bpImportAccountControlHtml(bundle, target) : ""}
       ${group ? `<div class="import-row-group">${esc(group)}</div>` : ""}
-      ${note ? `<div class="import-row-note${status.key === "empty" ? "" : ""}">${
-        esc(note)}</div>` : ""}
+      ${note ? `<div class="import-row-note${
+        status.noteTone === "prompt" ? " prompt" : ""}">${esc(note)} ${
+        noteDetail ? `<span class="import-row-note-detail">${esc(noteDetail)}</span>` : ""}</div>` : ""}
     </div>
     <div class="import-row-head">
       <button class="btn ghost import-row-remove"

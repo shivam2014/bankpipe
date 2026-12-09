@@ -297,6 +297,29 @@ function importLayoutWrong(state) {
       wrong.push(`the gap after the menu is ${gap}px at ${state.width}`);
     }
   }
+  // A chooser shows a select action on every option. The recommended option's
+  // action is primary, the rest are ghost, and View holdings stays beside it.
+  for (const card of state.menuCards || []) {
+    if (!card.footer) {
+      wrong.push(`an option has no footer at ${state.width}: ${card.name}`);
+      continue;
+    }
+    if (card.use !== "Use this account" && card.use !== "Selected") {
+      wrong.push(`an option has no select button at ${state.width}: ${JSON.stringify(card)}`);
+    }
+    if (card.use && card.useHeight < 44) {
+      wrong.push(`an option select button is under 44px at ${state.width}: ${card.useHeight}`);
+    }
+    if (card.recommended && !card.usePrimary) {
+      wrong.push(`the recommended option's button is not primary at ${state.width}: ${card.name}`);
+    }
+    if (!card.recommended && !card.useGhost) {
+      wrong.push(`a non-recommended option's button is not ghost at ${state.width}: ${card.name}`);
+    }
+    if (card.holdingsInside && !card.holdingsInFooter) {
+      wrong.push(`View holdings is not beside the select button at ${state.width}: ${card.name}`);
+    }
+  }
   return wrong;
 }
 
@@ -436,6 +459,24 @@ const SCENARIOS = [
       if (state.rows !== 1) wrong.push(`rows: ${state.rows}`);
       if (state.pills[0] !== "Needs an account") {
         wrong.push(`pill: ${JSON.stringify(state.pills)}`);
+      }
+      const prompt = state.prompts[0];
+      if (!state.picker || state.oldChooser) {
+        wrong.push(`the chooser is not one section: ${JSON.stringify({
+          picker: state.picker, oldChooser: state.oldChooser })}`);
+      }
+      if (!prompt || !/^Choose an account for this file\./.test(prompt.text)) {
+        wrong.push(`the chooser prompt is not the next step: ${JSON.stringify(prompt)}`);
+      } else {
+        if (prompt.color !== prompt.bodyColor) {
+          wrong.push(`the chooser prompt is not body ink: ${JSON.stringify(prompt)}`);
+        }
+        if (prompt.size < 13.5) {
+          wrong.push(`the chooser prompt is ${prompt.size}px`);
+        }
+      }
+      if (!/^2 accounts match this file\.$/.test(state.noteDetails[0] || "")) {
+        wrong.push(`the count is not the second line: ${JSON.stringify(state.noteDetails)}`);
       }
       const zerodha = state.menuCards.find((card) => /Demat · Zerodha · …8002/.test(card.name));
       const icici = state.menuCards.find((card) => /ICICI Direct · …3122/.test(card.name));
@@ -677,7 +718,10 @@ function pageScript(scenario) {
     await sleep(250);
   }
   if (${scenario.focus ? "true" : "false"}) {
-    document.querySelector(".import-account-option.on .import-account-choice")?.focus();
+    const choice = document.querySelector(
+      ".import-account-option.on .import-account-choice")
+      || document.querySelector(".import-account-option .import-account-choice");
+    choice?.focus();
     await sleep(150);
   }
 
@@ -689,6 +733,7 @@ function pageScript(scenario) {
   const drop = document.getElementById("import-inbox-drop");
   const empty = host.querySelector(".import-empty");
   const controls = [...document.querySelectorAll(".import-type, .import-batchbar .btn, .import-row .btn, .import-row-pw input, .import-row-account-control summary, .import-row-account select, .import-row-account-menu select, .import-row-account-menu input, .import-drop")]
+    .filter((node) => !node.closest("details:not([open])"))
     .filter((node) => {
       const style = getComputedStyle(node);
       return style.display !== "none" && style.visibility !== "hidden"
@@ -734,9 +779,12 @@ function pageScript(scenario) {
     return { h: Math.round(node.getBoundingClientRect().height),
       labelH: label ? Math.round(label.getBoundingClientRect().height) : 0 };
   });
-  const openMenuCards = [...host.querySelectorAll(".import-account-option")]
-    .filter((node) => !!node.closest("details")?.open);
-  const menuRowNodes = openMenuCards.map((card) =>
+  const optionCards = [...host.querySelectorAll(".import-account-option")]
+    .filter((node) => {
+      const details = node.closest("details");
+      return (!details || details.open) && node.getClientRects().length > 0;
+    });
+  const menuRowNodes = optionCards.map((card) =>
     card.querySelector(".import-account-choice")).filter(Boolean);
   const menuRows = menuRowNodes.map((node) => {
     const box = node.getBoundingClientRect();
@@ -749,14 +797,16 @@ function pageScript(scenario) {
       badge: text(hits),
       name: text(node.querySelector(".import-choice-name")) };
   });
-  const menuList = openMenuCards.length
-    ? openMenuCards[0].closest(".import-account-list") : null;
-  const menuLastBottom = menuList
-    ? Math.round(menuList.getBoundingClientRect().bottom) : null;
-  const menuCards = openMenuCards.map((card) => {
+  const changeMenuList = host.querySelector(
+    ".import-row-account-control[open] .import-account-list");
+  const menuLastBottom = changeMenuList
+    ? Math.round(changeMenuList.getBoundingClientRect().bottom) : null;
+  const menuCards = optionCards.map((card) => {
     const choice = card.querySelector(".import-account-choice");
     const pill = choice?.querySelector(".import-pill.good");
     const details = card.querySelector(".import-choice-holdings");
+    const use = card.querySelector(".import-choice-use");
+    const footer = card.querySelector(".import-choice-footer");
     return {
       name: text(card.querySelector(".import-choice-name")),
       meta: text(card.querySelector(".import-choice-meta")),
@@ -766,6 +816,12 @@ function pageScript(scenario) {
       warning: text(card.querySelector(".import-choice-warning")),
       holdings: details ? text(details.querySelector("summary")) : "",
       holdingsInside: !!details,
+      holdingsInFooter: !!(footer && details && footer.contains(details)),
+      footer: !!footer,
+      use: text(use),
+      usePrimary: !!use && use.classList.contains("primary"),
+      useGhost: !!use && use.classList.contains("ghost"),
+      useHeight: use ? Math.round(use.getBoundingClientRect().height) : 0,
       cardBorder: getComputedStyle(card).borderTopWidth,
       choiceBorder: choice ? getComputedStyle(choice).borderTopWidth : "",
       cardFocus: card.contains(document.activeElement),
@@ -810,15 +866,28 @@ function pageScript(scenario) {
     accounts: rows.map((row) => text(row.querySelector("span.import-row-account")))
       .filter(Boolean),
     notes: rows.map((row) => text(row.querySelector(".import-row-note"))),
+    prompts: rows.map((row) => {
+      const node = row.querySelector(".import-row-note.prompt");
+      return node ? { text: text(node), color: getComputedStyle(node).color,
+        bodyColor: getComputedStyle(document.body).color,
+        size: Math.round(Number.parseFloat(getComputedStyle(node).fontSize) * 10) / 10 }
+        : null;
+    }),
+    noteDetails: rows.map((row) => text(row.querySelector(".import-row-note-detail"))),
     groups: rows.map((row) => text(row.querySelector(".import-row-group"))).filter(Boolean),
-    proposals: [...host.querySelectorAll(".import-row .btn.primary")].map(text),
+    proposals: [...host.querySelectorAll(".import-row .btn.primary")]
+      .filter((node) => !node.closest("details:not([open])"))
+      .filter((node) => node.getClientRects().length > 0).map(text),
+    picker: !!host.querySelector(".import-row-account-picker"),
+    oldChooser: !!host.querySelector("details.import-row-more.import-row-account"),
     passwordInput: !!host.querySelector(".import-row-pw input[type=password]"),
     passwordHint: text(host.querySelector(".import-row-pw .import-row-note")),
     bar: text(bar),
     barDisabled: !!bar?.disabled,
     emptyText: text(empty),
     menuItems: [...document.querySelectorAll(
-      ".import-row-account-control[open] .import-account-choice")].map(text),
+      ".import-row-account-control[open] .import-account-choice, "
+      + ".import-row-account-picker .import-account-choice")].map(text),
     menuRows, menuLastBottom,
     menuCards, createDivider, decisionCards, lastRowBottom,
     controls: controls.length,

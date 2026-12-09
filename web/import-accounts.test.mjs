@@ -822,6 +822,13 @@ test("both choosers print the same option row", () => {
   assert.match(option, /import-pill good">Recommended/);
   assert.match(option, /chosen \? "Selected" : ""/);
   assert.match(option, /import-choice-check/, "the chosen row carries a check, not a border");
+  assert.match(option, /import-choice-footer/);
+  assert.match(option, /import-choice-use/);
+  assert.match(option, /Use this account/);
+  assert.match(option, /suggested \? "primary" : "ghost"/,
+    "the recommended option is the primary action");
+  assert.match(option, /import-choice-footer[\s\S]*bpImportChoiceHoldingsHtml\(match, bundle\)/,
+    "View holdings sits beside the select action");
   assert.doesNotMatch(option, /Current/, "a choice is not a stored state");
   const menu = between("function bpImportSingleAccountMenu",
     "function bpImportAccountMenuHtml");
@@ -831,6 +838,20 @@ test("both choosers print the same option row", () => {
   assert.match(first, /bpImportAccountOptionHtml/);
   assert.doesNotMatch(first, /Best match/, "one word for the suggestion");
   assert.doesNotMatch(html, /import-account-listbox\{/, "the borderless menu is gone");
+});
+
+test("the pending chooser asks once, in body ink", () => {
+  const status = between("function bpImportPlanStatus", "function bpImportPlanAccountDetails");
+  assert.match(status, /note: "Choose an account for this file\.", noteTone: "prompt"/);
+  assert.match(status, /noteDetail: count > 1 \? `\$\{count\} accounts match this file\.`/,
+    "the count is the second, muted line");
+  const details = between("function bpImportPlanAccountDetails",
+    "function bpImportPlanReviewDetails");
+  assert.match(details, /<div class="import-row-account-picker">/);
+  assert.doesNotMatch(details, /<summary>Choose the account<\/summary>/,
+    "the chooser is not a second prompt");
+  assert.match(html, /\.import-row-note\.prompt\{[^}]*color:var\(--ink\)/);
+  assert.match(html, /\.import-row-note-detail\{[^}]*color:var\(--muted\)/);
 });
 
 test("Remove sits in the row header, not under the menu", () => {
@@ -1554,9 +1575,13 @@ test("one account option is one bordered card", () => {
   assert.match(inner[1], /border:0/, "the choice does not draw a second card");
   const holdings = html.match(/\.import-choice-holdings\{([^}]*)\}/);
   assert.ok(holdings);
-  assert.match(holdings[1], /border-top:1px solid var\(--hair\)/,
-    "the holdings disclosure is inside the card, separated by a hairline");
+  assert.match(holdings[1], /border:0/,
+    "the footer carries the hairline, not a second edge");
   assert.match(holdings[1], /margin:0/);
+  const footer = html.match(/\.import-choice-footer\{([^}]*)\}/);
+  assert.ok(footer);
+  assert.match(footer[1], /border-top:1px solid var\(--hair\)/,
+    "the select action sits inside the card, separated by a hairline");
   assert.doesNotMatch(html, /\.import-choice-meta \.import-pill\{/,
     "the recommendation keeps the standard pill, not a second style");
   assert.doesNotMatch(html, /\.import-batchbar\{[^}]*position:sticky/,
