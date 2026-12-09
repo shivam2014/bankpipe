@@ -12,20 +12,21 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
  *   incoming?: number, adding?: number, replacing?: number, keeping?: number,
  *   removing?: number, staying?: number, stale?: boolean,
  *   appliedKinds?: object, reflectedKinds?: object,
- *   linked?: Array<{label: string, units: number}>, conflicts?: number}} input
+ *   linked?: Array<{label: string, units: number}>, conflicts?: number,
+ *   clearsAccountDate?: boolean, refusedCredits?: number}} input
  * @returns {{title: string, detail: string, action: string}}
  */
 export function casConfirmCopy({ depository = "", statementAsOf = "", accountAsOf = "",
   incoming = 0, adding = 0, replacing = 0, keeping = 0, removing = 0, staying = 0,
   stale = false, appliedKinds = {}, reflectedKinds = {}, linked = [],
-  conflicts = 0 } = {}) {
+  conflicts = 0, clearsAccountDate = false, refusedCredits = 0 } = {}) {
   const source = depository ? `${depository} ` : "";
   const KIND_WORDS = {
     purchase: ["purchase", "purchases"],
     sale: ["sale", "sales"],
-    "transfer-in": ["transfer in", "transfers in"],
-    "transfer-out": ["transfer out", "transfers out"],
-    movement: ["movement", "movements"],
+    "transfer-in": ["inbound transfer", "inbound transfers"],
+    "transfer-out": ["outbound transfer", "outbound transfers"],
+    movement: ["disposal", "disposals"],
   };
   const kindList = (counts = {}) => {
     const parts = [];
@@ -44,9 +45,14 @@ export function casConfirmCopy({ depository = "", statementAsOf = "", accountAsO
   const appliedCount = kindTotal(appliedKinds);
   const reflectedCount = kindTotal(reflectedKinds);
   const linkedText = linked.length
-    ? `This also reduces ${linked.map((item) =>
-      `the linked cost record ${item.label} by ${item.units} `
-      + `unit${item.units === 1 ? "" : "s"}`).join(" and ")}.`
+    ? `It also takes ${linked.map((item) =>
+      `${item.units} unit${item.units === 1 ? "" : "s"} out of ${item.label}, `
+      + "the linked cost record").join(" and ")}.`
+    : "";
+  const refusedText = refusedCredits
+    ? `The statement's ${refusedCredits} credit${refusedCredits === 1 ? "" : "s"} `
+      + `ha${refusedCredits === 1 ? "s" : "ve"} no purchase or transfer wording and `
+      + "will not be added."
     : "";
   const movementText = [
     appliedText ? `The statement's ${appliedText} will be recorded.` : "",
@@ -54,20 +60,26 @@ export function casConfirmCopy({ depository = "", statementAsOf = "", accountAsO
       reflectedCount === 1 ? "is" : "are"} already reflected in the row on file, so the `
       + "units do not change." : "",
     linkedText,
+    refusedText,
     conflicts ? "The report on file disagrees about the units." : "",
   ].filter(Boolean).join(" ");
   const movementSuffix = movementText ? ` ${movementText}` : "";
+  const onlyDisposals = appliedCount > 0
+    && Object.keys(appliedKinds).every((kind) => kind === "movement");
   const title = (base) => appliedText
-    ? `Import the ${source}statement and apply ${appliedText}?`
+    ? `Import the ${source}statement and ${onlyDisposals ? "record" : "apply"} ${appliedText}?`
     : base;
   if (!stale) {
+    const clearsText = clearsAccountDate
+      ? " The file prints no date, so the account's holdings date will be cleared."
+      : "";
     return {
       title: `Replace ${plural(replacing, "existing holding")} with ${incoming} `
         + `from the ${source}statement?`,
       detail: `${removing
         ? `${plural(removing, "holding")} not named in this statement will be removed.`
         : "No holding will be removed."}${staying
-        ? ` ${plural(staying, "other")} stay unchanged.` : ""}${movementSuffix}`,
+        ? ` ${plural(staying, "other")} stay unchanged.` : ""}${movementSuffix}${clearsText}`,
       action: "Replace and import",
     };
   }
@@ -131,10 +143,14 @@ export function casConfirmHtml(state = {}) {
   const copy = casConfirmCopy(state);
   const key = String(state.key || "cas-host");
   const places = Number(state.places) || 1;
+  const linked = Array.isArray(state.linked) ? state.linked : [];
+  const accountsText = `${places} holding account${places === 1 ? "" : "s"}`;
+  const linkedText = linked.length
+    ? ` and ${linked.length} linked cost record${linked.length === 1 ? "" : "s"}` : "";
   return `<div class="card pad import-wrong">
         <b>${escapeHtml(copy.title)}</b>
         <div class="muted">${escapeHtml(copy.detail)}</div>
-        <div class="muted">It writes into ${places} account${places === 1 ? "" : "s"}.
+        <div class="muted">It writes into ${accountsText}${linkedText}.
           A backup is saved first, and nothing is written until you confirm.</div>
         <div class="import-actions">
           <button class="btn primary" onclick="bpCasImportConfirm(${jsArg(key)})">

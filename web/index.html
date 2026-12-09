@@ -13985,6 +13985,8 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
     const reflectedKinds = {};
     const linkedWrites = [];
     let conflictCount = 0;
+    let refusedCredits = 0;
+    let clearsAccountDate = false;
     const wouldDrop = [];
     for (const [assetId, holdings] of byAsset) {
       const existing = await store.listHoldings(assetId);
@@ -14029,6 +14031,12 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
         bucket[kind] = (bucket[kind] || 0) + 1;
       }
       conflictCount += (preview.conflicts || []).length;
+      refusedCredits += (preview.skipped || [])
+        .filter((item) => item.side === "credit").length;
+      if (!String(cas.asOf || "").trim() && provisionalMeta(accountMeta)
+        && preview.snapshotOwned) {
+        clearsAccountDate = true;
+      }
       const linkedPortfolios = linkedCostPortfolios(assetId, accounts, rowsOf)
         .map((account) => ({ account, rows: rowsOf(account.id) }));
       const linkedPlan = planLinkedSales({ dematPlan: preview, dematAssetId: assetId,
@@ -14044,9 +14052,6 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
       }
     }
     const replaceGate = replacing && !confirmed && !movementsOnly;
-    // The confirm names every account the press writes, including a linked
-    // cost record. The receipt still counts the holding accounts only.
-    const writesPlaces = places + linkedWrites.length;
     // A statement that printed no total cannot prove it lists the whole account.
     // Its rows can still be imported; removing one it does not name takes a
     // separate choice that names the rows and their value. The choice travels as
@@ -14071,7 +14076,10 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
             rows it names.</div>
           <ul class="muted import-ask-list">${rows}${
             removing > 5 ? `<li>and ${removing - 5} more</li>` : ""}</ul>
-          <div class="muted">It writes into ${writesPlaces} account${writesPlaces === 1 ? "" : "s"}.
+          <div class="muted">It writes into ${places} holding account${
+            places === 1 ? "" : "s"}${linkedWrites.length
+            ? ` and ${linkedWrites.length} linked cost record${
+              linkedWrites.length === 1 ? "" : "s"}` : ""}.
             A backup is saved first, and nothing is written until you choose.</div>
           <div class="import-actions">
             <button class="btn primary" onclick="bpCasImportKeep('${key}')">
@@ -14096,12 +14104,12 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
         host.insertAdjacentElement("afterend", ask);
       }
       ask.innerHTML = casConfirmHtml({ key, depository: cas.depository || "",
-        places: writesPlaces,
+        places,
         statementAsOf: String(cas.asOf || "").slice(0, 10),
         accountAsOf: staleAsOf, incoming, adding, replacing: ownedReplacing,
         keeping, removing, staying, stale,
         appliedKinds, reflectedKinds, linked: linkedWrites,
-        conflicts: conflictCount });
+        conflicts: conflictCount, clearsAccountDate, refusedCredits });
       ask.scrollIntoView({ block: "nearest", behavior: "smooth" });
       return;
     }
@@ -14307,7 +14315,7 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
     window.bpCasRoute = null;
     delete window.bpCasCards?.[key];
     if (host) host.innerHTML = `<div class="muted" style="font-size:12.5px">Imported ${
-      written} holdings into ${places} account${places === 1 ? "" : "s"}.${
+      written} holdings into ${places} holding account${places === 1 ? "" : "s"}.${
       soldCount ? ` ${soldCount} sale${soldCount === 1 ? "" : "s"} or transfer${
         soldCount === 1 ? "" : "s"} recorded as sold; they stay on the account as history.` : ""}${
       linkedSold ? ` ${linkedSold} of them also reduced in the linked cost portfolio.` : ""}${

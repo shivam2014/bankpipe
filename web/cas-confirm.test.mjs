@@ -25,6 +25,7 @@ test("the confirm copy names what an older statement keeps and adds", () => {
   const html = casConfirmHtml({ ...state, key: "cas-host", places: 1 });
   assert.match(html, /Keep the account as it is and import the CDSL statement\?/);
   assert.match(html, /No new holding will be added\./);
+  assert.match(html, /It writes into 1 holding account\./);
   assert.match(html, /Keep and import/);
   assert.doesNotMatch(html, /Replace 1 existing holding/);
 });
@@ -72,18 +73,18 @@ test("the confirm copy calls a purchase a purchase", () => {
   assert.equal(copy.action, "Apply and import");
 });
 
-test("the confirm copy labels a transfer in, a transfer out and an unknown movement", () => {
+test("the confirm copy labels an inbound transfer, an outbound transfer and a disposal", () => {
   const base = { depository: "CDSL", statementAsOf: "2026-11-05",
     accountAsOf: "2026-10-31", incoming: 1, keeping: 1, stale: true };
   const inbound = casConfirmCopy({ ...base, appliedKinds: { "transfer-in": 1 } });
-  assert.equal(inbound.title, "Import the CDSL statement and apply 1 transfer in?");
-  assert.match(inbound.detail, /The statement's 1 transfer in will be recorded\./);
+  assert.equal(inbound.title, "Import the CDSL statement and apply 1 inbound transfer?");
+  assert.match(inbound.detail, /The statement's 1 inbound transfer will be recorded\./);
   const outbound = casConfirmCopy({ ...base, appliedKinds: { "transfer-out": 1 } });
-  assert.equal(outbound.title, "Import the CDSL statement and apply 1 transfer out?");
-  assert.match(outbound.detail, /The statement's 1 transfer out will be recorded\./);
+  assert.equal(outbound.title, "Import the CDSL statement and apply 1 outbound transfer?");
+  assert.match(outbound.detail, /The statement's 1 outbound transfer will be recorded\./);
   const neutral = casConfirmCopy({ ...base, appliedKinds: { movement: 1 } });
-  assert.equal(neutral.title, "Import the CDSL statement and apply 1 movement?");
-  assert.match(neutral.detail, /The statement's 1 movement will be recorded\./);
+  assert.equal(neutral.title, "Import the CDSL statement and record 1 disposal?");
+  assert.match(neutral.detail, /The statement's 1 disposal will be recorded\./);
 });
 
 test("the confirm copy names the linked cost record and its units", () => {
@@ -93,7 +94,30 @@ test("the confirm copy names the linked cost record and its units", () => {
     linked: [{ label: "Cost portfolio A", units: 20 }],
   });
   assert.match(copy.detail,
-    /The statement's 1 sale will be recorded\. This also reduces the linked cost record Cost portfolio A by 20 units\./);
+    /The statement's 1 sale will be recorded\. It also takes 20 units out of Cost portfolio A, the linked cost record\./);
+});
+
+test("the confirm says an undated file will clear the account date", () => {
+  const copy = casConfirmCopy({ depository: "CDSL", incoming: 1, replacing: 1,
+    clearsAccountDate: true });
+  assert.match(copy.detail,
+    /The file prints no date, so the account's holdings date will be cleared\./);
+});
+
+test("the confirm repeats a refused bare credit", () => {
+  const copy = casConfirmCopy({
+    depository: "CDSL", statementAsOf: "2026-11-05", accountAsOf: "2026-10-31",
+    incoming: 1, keeping: 1, stale: true, appliedKinds: { sale: 1 },
+    refusedCredits: 1,
+  });
+  assert.match(copy.detail,
+    /The statement's 1 credit has no purchase or transfer wording and will not be added\./);
+});
+
+test("the confirm qualifies the account count", () => {
+  const html = casConfirmHtml({ depository: "CDSL", key: "cas-host", places: 1,
+    linked: [{ label: "Cost portfolio A", units: 20 }] });
+  assert.match(html, /It writes into 1 holding account and 1 linked cost record\./);
 });
 
 test("the confirm copy still describes a replace for a newer statement", () => {
