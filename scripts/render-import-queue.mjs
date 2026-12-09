@@ -234,6 +234,20 @@ function importLayoutWrong(state) {
       wrong.push(`a one-line account is not ellipsized at ${state.width}`);
     }
   }
+  // Every chooser shot asserts the settled summary is a line, not a card. An
+  // open control is a chooser again, so its full option cards are expected.
+  for (const card of state.accountCards || []) {
+    if (card.open) continue;
+    if (card.border !== "0px") {
+      wrong.push(`a settled match has a card border at ${state.width}: ${JSON.stringify(card)}`);
+    }
+    if (card.pill) {
+      wrong.push(`a settled match carries a Recommended pill at ${state.width}: ${JSON.stringify(card)}`);
+    }
+    if (/ISIN/i.test(card.evidence)) {
+      wrong.push(`a settled match repeats the overlap count at ${state.width}: ${JSON.stringify(card)}`);
+    }
+  }
   (state.changeRects || []).forEach((item, index) => {
     if (item.h < 44) wrong.push(`Change is ${item.h}px high at ${state.width}`);
     const pill = (state.pillRights || [])[index];
@@ -393,8 +407,8 @@ const SCENARIOS = [
       if (!/Matches Demat · Zerodha · …8002/.test(state.accounts[0] || "")) {
         wrong.push(`the largest overlap is not the target: ${JSON.stringify(state.accounts)}`);
       }
-      if (!/16 of 16 ISINs match/.test(state.accounts[0] || "")) {
-        wrong.push(`the target has no overlap count: ${JSON.stringify(state.accounts)}`);
+      if (/ISINs? match/.test(state.accounts[0] || "")) {
+        wrong.push(`the settled line repeats the overlap count: ${JSON.stringify(state.accounts)}`);
       }
       if (!state.menuItems.some((line) => /Demat · Zerodha · …8002/.test(line)
         && /16 of 16 ISINs match/.test(line) && /Recommended/.test(line))) {
@@ -490,13 +504,6 @@ const SCENARIOS = [
       }
       if (state.accountCards.length !== 2) {
         wrong.push(`account controls: ${JSON.stringify(state.accountCards)}`);
-      }
-      for (const card of state.accountCards) {
-        if (card.border !== "0px") wrong.push(`a settled match still has a card border: ${JSON.stringify(card)}`);
-        if (card.pill) wrong.push(`a settled match still carries a Recommended pill: ${JSON.stringify(card)}`);
-        if (/ISIN/i.test(card.evidence)) {
-          wrong.push(`a settled match repeats the overlap count: ${JSON.stringify(card)}`);
-        }
       }
       if (state.barTop != null && state.lastRowBottom != null
         && state.barTop < state.lastRowBottom) {
@@ -706,7 +713,8 @@ function pageScript(scenario) {
   const accountCards = [...host.querySelectorAll(".import-row-account-control")]
     .map((control) => {
       const summary = control.querySelector("summary");
-      return { border: summary ? getComputedStyle(summary).borderTopWidth : "",
+      return { open: !!control.open,
+        border: summary ? getComputedStyle(summary).borderTopWidth : "",
         pill: !!(summary && summary.querySelector(".import-pill")),
         evidence: text(summary && summary.querySelector(".import-row-facts")) };
     });
@@ -1114,8 +1122,7 @@ const FLOWS = [
     `,
     checks: (state) => {
       const wrong = [];
-      if (!/Matches Demat · Zerodha · …8002/.test(state.before.account)
-        || !/16 of 16 ISINs match/.test(state.before.account)) {
+      if (!/Matches Demat · Zerodha · …8002/.test(state.before.account)) {
         wrong.push(`the largest overlap is not the recommendation: ${
           JSON.stringify(state.before)}`);
       }
