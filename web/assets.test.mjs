@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { importFillPlan, CATEGORIES, categoryOf, typesFor, assetValue, totalAssets, groupAssets, allocationGroups } from "./assets.js";
+import { importFillPlan, CATEGORIES, NEW_ASSET_CATEGORIES, NEW_DEMAT_KINDS, categoryOf, typesFor, assetValue, totalAssets, groupAssets, allocationGroups, holdingsDateLabel } from "./assets.js";
 
 test("legacy account types map to an asset category", () => {
   assert.equal(categoryOf({ type: "savings" }), "bank");
@@ -78,6 +78,22 @@ test("every category offers at least one kind", () => {
   }
 });
 
+test("the New asset list is containers and simple assets only, in order", () => {
+  assert.deepEqual(NEW_ASSET_CATEGORIES.map((c) => c.id),
+    ["bank", "demat", "gold", "cash", "property", "insurance"]);
+  assert.deepEqual(NEW_ASSET_CATEGORIES.map((c) => c.label),
+    ["Bank account", "Demat", "Gold", "Cash", "Property", "Insurance"]);
+  assert.deepEqual(NEW_DEMAT_KINDS, ["equity"]);
+  const ids = NEW_ASSET_CATEGORIES.map((c) => c.id);
+  for (const missing of ["fd", "bonds", "other"]) {
+    assert.equal(ids.includes(missing), false, `${missing} is not a New asset category`);
+  }
+  assert.equal(CATEGORIES.some((c) => c.id === "fd"), true,
+    "an existing FD still maps to its category");
+  assert.equal(CATEGORIES.some((c) => c.id === "bonds"), true,
+    "an existing bond portfolio still maps to its category");
+});
+
 test("a non-bank asset is never valued by a bank balance", () => {
   const v = assetValue({ category: "gold", facts: 3, balance: 100, value_paise: 999 });
   assert.equal(v.paise, 999);
@@ -114,4 +130,13 @@ test("an import fills an empty account and leaves typed values alone", () => {
   assert.deepEqual(kept, { bank: "DigiFinn" });
 
   assert.deepEqual(importFillPlan({}), {});
+});
+
+test("the holdings chip uses dateLabel and the word to", () => {
+  const label = (day) => `D${day}`;
+  assert.equal(holdingsDateLabel([], label), "");
+  assert.equal(holdingsDateLabel(["2026-09-30"], label), "holdings D2026-09-30");
+  assert.equal(holdingsDateLabel(["2026-11-25", "2026-09-30", "2026-09-30"], label),
+    "holdings D2026-09-30 to D2026-11-25");
+  assert.doesNotMatch(holdingsDateLabel(["2026-09-30", "2026-11-25"], label), /…|\.\.\./);
 });

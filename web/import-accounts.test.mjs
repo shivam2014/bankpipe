@@ -602,11 +602,14 @@ test("the disclosure prints the account sentences before the bond rows", () => {
   const card = html.slice(html.indexOf("function holdingsCard"),
     html.indexOf("// A demat account's holdings arrive"));
   assert.match(card, /const importGaps = importAccountGaps\(account, rows, dateLabel,\n\s*new Date\(\)\.toISOString\(\)\.slice\(0, 10\),\n\s*\{ accounts: window\.bpGapAccountRows \|\| \[\],/);
-  assert.match(card, /importGaps\.gaps\.map\(\(gap\) =>/);
+  assert.match(card, /const attention = importGaps\.gaps/);
+  assert.match(card, /attention\.map\(\(gap\) =>/);
   assert.match(card, /esc\(gap\.text\)/);
+  assert.ok(card.indexOf("attention.map") < card.indexOf("needRows.map"),
+    "the account sentences lead the per-bond rows");
 });
 
-test("the bond page wires the banner before the summary and no filled button", () => {
+test("the holdings card owns one status line, its disclosure and the summary", () => {
   const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
   const card = html.slice(html.indexOf("function holdingsCard"),
     html.indexOf("// A demat account's holdings arrive"));
@@ -617,53 +620,42 @@ test("the bond page wires the banner before the summary and no filled button", (
     html.indexOf("// One press for the whole portfolio"));
   assert.match(sort, /window\.bpAssetsForFocus \|\| \[\]\)\.find/,
     "a re-render looks the account up again");
-  assert.match(card, /const banner = bondGapBanner\(account, rows\)/);
+  assert.match(card, /const need = bondNeedsDetails\(rows\)/);
+  assert.match(card, /const needCount = need\.need/);
+  assert.match(card, /const statusText = `\$\{s\.count\} holding/);
+  assert.match(card, /<details class="hold-needs needs-details">/);
+  assert.match(card, /<summary><span>\$\{statusText\}<\/span>/);
+  assert.match(card, /onclick="bpBondFetchAll\(\$\{jsArg\(assetId\)\}\)">\$\{fetching \? "Fetching…" : "Fetch online"\}<\/button>/);
+  assert.match(card, /<button class="btn" onclick="\$\{importAction\}">Import<\/button>/);
+  assert.doesNotMatch(card, /bondGapBannerHtml/, "the banner is gone");
+  assert.doesNotMatch(card, /const banner = /, "no second gap sentence survives");
+  assert.doesNotMatch(card, /Which bonds need details\?/,
+    "the second overlapping line is gone");
+  assert.doesNotMatch(card, /needsFetch/, "the old flag is gone");
   assert.match(card, /const importOf = bondImportOf\(account, assetId\)/);
   assert.match(card, /const \{ importTarget, importVia \} = importOf/);
   assert.match(card, /const atCost = assetAtCost\(account\)/,
     "the card follows the account's at-cost measure");
   assert.match(card, /atCost: atCost \|\| \(v\.value === null && v\.cost !== null\)/,
     "a cost-only lot stays at cost when a neighbour has a price");
-  assert.match(card, /bondGapBannerHtml\(banner, importTarget, importVia\)/);
-  assert.match(card, /needsFetch \|\| importGaps\.gaps\.length \? `<details class="needs-details">/);
-  assert.doesNotMatch(card, /class="needs-details" open/,
-    "the disclosure starts closed");
-  assert.doesNotMatch(card, /Import broker report/,
-    "the banner sentence is the only action wording");
-  assert.match(card, /needsFetch && !banner \? "primary" : ""/);
-  assert.match(card, /costNote = missingCost && !banner/);
-  assert.match(card, /needsFetch \|\| importGaps\.gaps\.length \? ""/);
+  assert.match(card, /id="bond-fetch-btn"/, "Fetch online stays in the header");
+  assert.match(card, /id="holding-select-toggle"/, "holdings can be ticked");
   assert.match(card, /summaryFigures/);
   assert.match(card, /data-empty="true"/, "an empty summary bar drops its chrome");
-  assert.match(card, /const marketViews = views\.filter\(\(v\) => v\.value !== null\)/);
-  assert.match(card, /market value \$\{moneyOrDash\(marketValue\)\}/);
   assert.match(card, /bondCoverageText\(summary\.costed, summary\.count, "costed"\)/);
   assert.match(card, /class="bs-scope"/);
   assert.match(card, /data-scope="true"/);
-  assert.match(card, /const costedCount = views\.filter/);
-  assert.match(card, /bondCoverageText\(costedCount, views\.length, "costed"\)/);
-  assert.match(card, /bondCoverageText\(marketViews\.length, views\.length, "priced"\)/);
-  assert.doesNotMatch(card, /moneyOrDash\(s\.value\)/,
-    "the statement value never reaches the market-value slot");
-  assert.match(card, /const showHoldFigures = s\.cost !== null \|\| marketValue !== null/);
-  assert.match(card, /needsFetch \? missingLine : showHoldFigures \? figuresLine : ""/);
-  const disclosure = card.indexOf("needs-details");
-  const banner = card.indexOf("bondGapBannerHtml(banner, importTarget, importVia)");
+  const disclosure = card.indexOf("<details class=\"hold-needs");
   const summary = card.indexOf("${summaryBar}");
-  assert.ok(disclosure > -1 && banner > disclosure && summary > banner,
-    "the banner sits after the disclosure and before the summary bar");
+  assert.ok(disclosure > -1 && summary > disclosure,
+    "the summary bar follows the one disclosure");
   const css = html.slice(0, html.indexOf("</style>"));
   assert.match(css, /\.bond-gap-line\{[^}]*font-size:13\.5px/);
-  assert.match(css, /\.bond-gap-banner\{[^}]*border-radius:10px/);
-  assert.match(css, /\.bond-gap-link:focus-visible/);
-  assert.match(css, /\.bond-gap-banner:focus-visible/);
-  assert.match(css, /@media \(pointer:coarse\)\{\.bond-gap-banner\{min-height:44px\}\}/);
+  assert.match(css, /\.hold-needs > summary\{[^}]*border-radius:9px/);
   assert.match(css, /\.bond-summary\[data-empty="true"\]\{position:static;border:0;background:none;padding:0;justify-content:flex-end\}/);
   assert.match(css, /\.bond-summary\[data-scope="true"\]\{flex-wrap:wrap\}/);
   assert.match(css, /\.bond-summary \.bs-scope\{[^}]*font-size:11px/);
   assert.match(css, /\.bond-matured-gap\{[^}]*font-size:12px/);
-  assert.doesNotMatch(css, /\.bond-gap-banner \.btn/,
-    "the banner is the action, not a box around one");
 });
 
 test("the guide names three reports and claims nothing live", () => {

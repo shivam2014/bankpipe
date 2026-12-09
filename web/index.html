@@ -149,7 +149,10 @@ a.srow:hover{background:rgba(15,18,22,.03)}
 .selrow:focus-within{outline:2px solid var(--green);outline-offset:-2px;
  border-radius:8px}
 .select-hint{margin:-4px 2px 12px;font-size:12px;color:var(--muted)}
-.asset-actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.asset-actions{display:flex;flex-direction:column;align-items:flex-start;gap:8px;
+ margin-bottom:14px}
+.asset-actions-main{display:flex;gap:8px;flex-wrap:wrap}
+.asset-delete-link{align-self:flex-start}
 .empty-note{font-size:13.5px;margin-bottom:0}
 .bulk-bar{position:sticky;top:56px;z-index:4;display:flex;align-items:center;
  gap:8px;flex-wrap:wrap;margin:0 0 12px;padding:9px 10px;background:var(--card);
@@ -1107,6 +1110,32 @@ textarea.inline-input{resize:vertical;min-height:48px}
  font-size:12.5px;color:var(--muted)}
 .hold-bar .done{color:var(--green);font-weight:600}
 .hold-bar .sep{opacity:.45}
+.hold-needs{margin-top:9px;font-size:12px;color:var(--muted)}
+.hold-needs > summary{display:flex;align-items:center;gap:6px;width:fit-content;
+ cursor:pointer;padding:5px 10px;border:1px solid var(--line);border-radius:9px;
+ color:var(--ink);list-style:none}
+.hold-needs > summary::-webkit-details-marker{display:none}
+.hold-needs[open] > summary{border-color:var(--green);color:var(--green)}
+.hold-needs .needs-list{margin-top:8px}
+.need-actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.need-row{display:flex;gap:10px;justify-content:space-between;align-items:baseline;
+ border-top:1px solid var(--hair);padding:6px 0;color:var(--ink)}
+.need-row:first-of-type{border-top:0}
+.need-row .need-what{color:var(--muted)}
+.bond-inline-edit{margin-left:4px}
+.bond-inline-form{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:2px}
+.bond-inline-form .inline-input{font:inherit;font-size:var(--control-font);
+ color:var(--ink);background:var(--card);border:1px solid var(--line);
+ border-radius:8px;padding:5px 8px;min-width:0;max-width:100%}
+.bond-inline-form .inline-input:focus{outline:2px solid var(--green);outline-offset:1px}
+.bond-inline-error{color:var(--red);font-size:11px;margin-top:2px}
+.bond-terms{margin-top:10px;border-top:1px solid var(--hair);padding-top:8px}
+.bond-terms > summary{cursor:pointer;font-size:12px;color:var(--muted)}
+.bond-form-note{font-size:12px;color:var(--muted);margin:8px 0 0}
+.form-note{font-size:12px;color:var(--muted);margin:0 0 10px}
+.bond-card-more{margin:0}
+label.bond-card{cursor:pointer}
+.upcoming-note{font-size:11px;color:var(--muted);margin-top:14px;line-height:1.5}
 .actlink{appearance:none;background:none;border:0;padding:0;font:inherit;font-size:12.5px;
  font-weight:620;color:var(--green);text-decoration:underline;text-underline-offset:2px;
  cursor:pointer;white-space:nowrap}
@@ -1523,6 +1552,10 @@ function go(name, opts = {}) {
     window.bpAssetSelecting = false;
     window.bpAssetSel = new Set();
   }
+  if (name !== "asset" && window.bpHoldingSelecting) {
+    window.bpHoldingSelecting = false;
+    window.bpHoldingSel = new Set();
+  }
   const entry = { view: name, state: { ...(window.bpState || {}) }, scroll: window.scrollY };
   if (opts.fromBack) {
     bpCurrentEntry = entry;
@@ -1721,7 +1754,7 @@ import { balanceRunsFromSheet } from "./balance-formula.js";
 import { choosePdfBlock, duplicateFile, accountLabel, batchPressOwner,
   bankRowOwnsPress } from "./batch.js";
 import { buildReport, sheetReport, diagnosticsFileName, shape } from "./diagnostics.js";
-import { CATEGORIES, categoryOf, categoryLabel, typesFor, assetValue, totalAssets, groupAssets, assetSections, allocationGroups, allocationByClass, assetClassParts, classPage, holdingClass, holdingValue, assetAtCost, isFundAccount, isImportAccount, isDepositoryAccount, importFillPlan } from "./assets.js";
+import { NEW_ASSET_CATEGORIES, NEW_DEMAT_KINDS, categoryOf, categoryLabel, typesFor, assetValue, totalAssets, groupAssets, assetSections, allocationGroups, allocationByClass, assetClassParts, classPage, holdingClass, holdingValue, assetAtCost, isFundAccount, isImportAccount, isDepositoryAccount, importFillPlan, holdingsDateLabel } from "./assets.js";
 import { isCostRecord, liveDemats, unattachedCostRecords, costRecordTasks,
   costRecordSentence, attachActionLabel, NO_DEMAT_SENTENCE } from "./cost-records.js";
 import { buildFdGroups, fdMatured, fdGroupsTotal,
@@ -1731,11 +1764,15 @@ import { summarizeHoldings, adoptionReset } from "./holdings.js";
 import { parseHoldingsMatrix, diffHoldings } from "./holding-import.js";
 import { bondAnalytics, bondSummary, bondMaturity, splitMatured, parseBondLabel,
   bondLabelName, inferFace, bondFillPlan, bondRatingChange, termSourceRank,
-  bondWriteRow, bondInputsMissing, bondTermGaps } from "./bonds.js";
-import { bondCardHtml, bondBookSummary, bondCoverageText, bondGapBannerHtml,
-  bondHoldingGaps, bondRowView, bondSortValue, bondRatingOf, bondFrequency }
-  from "./bond-book.js";
-import { bondLabelText, bondHoldingPatch, bondKeptLine } from "./bond-holding.js";
+  bondWriteRow } from "./bonds.js";
+import { bondCardHtml, bondBookSummary, bondCoverageText,
+  bondNeedsDetails, bondRowView, bondSortValue } from "./bond-book.js";
+import { bondHoldingPatch, bondKeptLine } from "./bond-holding.js";
+import { BOND_FORM_FREQUENCIES, bondFormLabel, bondFormPlan, bondFactPatch,
+  bondFrequencyValue } from "./bond-form.js";
+import { bulkDeleteHoldings, holdingDeleteBarText, holdingDeleteConfirmText,
+  holdingSelectionSummary } from "./holding-selection.js";
+import { bondMaturityItems, bondUpcomingItems, bondWhenText } from "./bond-upcoming.js";
 import { bondPrefill } from "./bond-source.js";
 import { BOND_BROKERS, bondBroker, brokerReport, parseBrokerReport,
   EQUITY_BROKERS, equityBroker } from "./brokers.js";
@@ -1768,7 +1805,7 @@ import { detectImportFile, groupBundles, groupResolvedPlans, accountMatches, pla
   statementAccounts,
   movementAccountGap, importWarningDigest,
   planHasWork, planNetChange,
-  importAccountSummary, importAccountGaps, bondGapBanner, bondImportOf,
+  importAccountSummary, importAccountGaps, bondImportOf,
   importPlanPrimary, importNoWorkCopy, duplicateFileLabel, brokerDematAccounts,
   nextAccountMeta, matchPayoutAccount,
   IMPORT_REPORT_GUIDE,
@@ -6592,12 +6629,11 @@ async function renderRealHome() {
     const horizon = horizonDate.toISOString().slice(0, 10);
     const upcoming = assets.filter((a) => categoryOf(a) !== "insurance"
       && a.maturity_date && a.maturity_date >= today && a.maturity_date <= horizon)
-      .sort((a, b) => String(a.maturity_date).localeCompare(String(b.maturity_date)))
-      .slice(0, 4);
+      .sort((a, b) => String(a.maturity_date).localeCompare(String(b.maturity_date)));
     const unvalued = listed.filter((a) => assetValue(a).paise === null);
 
     const months = await store.monthlyFlows(36);
-    const dueItems = upcoming.map((a) => {
+    const dueFromAccounts = upcoming.map((a) => {
       const cat = categoryOf(a);
       const m = assetMetrics(a, cat);
       const value = m.expectedAtMaturity !== null ? m.expectedAtMaturity : m.value;
@@ -6607,9 +6643,39 @@ async function renderRealHome() {
       const monthShort = new Date(a.maturity_date + "T00:00:00Z")
         .toLocaleString("en-IN", { month: "short", timeZone: "UTC" }).toUpperCase();
       const dot = cat === "bonds" ? "var(--blue)" : cat === "insurance" ? "var(--amber)" : "var(--green)";
-      return { a, cat, value, when, monthShort,
+      return { a, cat, value, when, monthShort, date: a.maturity_date,
         year: a.maturity_date.slice(0, 4), day: a.maturity_date.slice(8, 10), dot };
     });
+    // A bond lot is a row inside an account, so the account list alone never
+    // sees its date. Read the securities accounts and add every live, future
+    // lot at face value. A matured lot stays on its account as awaiting
+    // payment and is not a coming-up item.
+    const holdingsByAccount = {};
+    for (const a of assets) {
+      if (["demat", "bonds"].includes(categoryOf(a))) {
+        holdingsByAccount[a.id] = await store.listHoldings(a.id);
+      }
+    }
+    const bondDue = bondUpcomingItems(assets, holdingsByAccount, today)
+      .map((item) => {
+        const monthShort = new Date(item.date + "T00:00:00Z")
+          .toLocaleString("en-IN", { month: "short", timeZone: "UTC" }).toUpperCase();
+        return {
+          a: { id: item.account.id, label: item.name, category: "bonds",
+            classPart: "bond" },
+          cat: "bonds",
+          value: item.value,
+          when: bondWhenText(item.days),
+          monthShort,
+          date: item.date,
+          year: item.date.slice(0, 4),
+          day: item.date.slice(8, 10),
+          dot: "var(--blue)",
+        };
+      });
+    const dueItems = [...dueFromAccounts, ...bondDue]
+      .sort((x, y) => String(x.date).localeCompare(String(y.date)))
+      .slice(0, 4);
     const dueTotal = dueItems.reduce((t, x) => t + (x.value || 0), 0);
     const due = dueItems.length ? `<div class="timeline">${dueItems.map((x) => `
         <a class="tl-row" href="#" onclick="${assetOpen(x.a)};return false">
@@ -14170,8 +14236,12 @@ async function renderCategory() {
       </div>` : ""}
       <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn" onclick="go('home')">Back to home</button>
-        <button class="btn" onclick="bpAssetNew('${classView ? "demat" : id === "other" ? "" : id}')">${
-          classView ? "Add a demat account" : "Add an asset"}</button>
+        ${!classView && id === "fd" ? `<span class="muted">Fixed deposits are added from
+          their bank account's FDs section.</span>`
+          : !classView && id === "bonds" ? `<span class="muted">Bonds are added inside a
+            Demat account.</span>`
+          : `<button class="btn" onclick="bpAssetNew('${classView ? "demat" : id === "other" ? "" : id}')">${
+            classView ? "Add a demat account" : "Add an asset"}</button>`}
       </div>`;
   } catch (e) {
     if (/locked/i.test(String(e.message || e))) {
@@ -14727,14 +14797,13 @@ async function renderRealAssets(host) {
       </div>` : ""}
       </div>`}
       </details>` : "";
-    const selectToggle = `<button class="btn" id="asset-select-toggle"
-      aria-pressed="${selecting ? "true" : "false"}" onclick="bpAssetSelectToggle()">${
-      selecting ? "Done selecting" : "Select"}</button>`;
     const actions = `<div class="asset-actions">
-      ${selecting ? "" : `<button class="btn" onclick="bpAssetNew('bank')">Add bank account</button>
-      <button class="btn" onclick="bpAssetNew()">Add other asset</button>
-      <button class="btn" onclick="go('import')">Import a statement</button>`}
-      ${selectToggle}</div>`;
+      ${selecting ? "" : `<div class="asset-actions-main">
+        <button class="btn primary" id="asset-new" onclick="bpAssetNew()">New asset</button>
+        <button class="btn" onclick="go('import')">Import a statement</button>
+      </div>
+      <button class="linkish asset-delete-link" id="asset-select-toggle"
+        onclick="bpAssetSelectToggle()">Delete assets</button>`}</div>`;
     const selectHint = selecting ? `<div class="select-hint">Tick the assets to delete.
       Nothing is deleted until you press Delete.</div>` : "";
     const selectBar = selecting ? `<div class="bulk-bar" id="asset-bulk-bar"
@@ -14749,8 +14818,8 @@ async function renderRealAssets(host) {
     if (!assets.length) {
       host.innerHTML = `${head}
         <div class="card pad"><b>No assets yet.</b>
-        <p class="muted empty-note">Add a bank account, fixed deposit, demat account, bond,
-        gold or cash. Import a statement and the bank account is created from its
+        <p class="muted empty-note">Add a bank account, demat, gold, cash, property or
+        insurance. Import a statement and the bank account is created from its
         preamble.</p></div>`;
       return;
     }
@@ -14801,14 +14870,13 @@ async function renderRealAssets(host) {
         <div class="chips"><span>${valued} of ${listed.length} valued</span>
         <span>${statements} with statements</span>${
           (() => {
-            const dates = [...new Set(assets
-              .filter((a) => categoryOf(a) === "demat" && a.meta)
+            const dates = assets
+              .filter((a) => ["demat", "bonds"].includes(categoryOf(a)) && a.meta)
               .map((a) => { try { return JSON.parse(a.meta).holdings_as_of || ""; }
                 catch (e) { return ""; } })
-              .filter(Boolean))].sort();
-            if (!dates.length) return "";
-            return `<span>holdings as on ${esc(dates.length === 1 ? dates[0]
-              : `${dates[0]} … ${dates[dates.length - 1]}`)}</span>`;
+              .filter(Boolean);
+            const line = holdingsDateLabel(dates, dateLabel);
+            return line ? `<span>${esc(line)}</span>` : "";
           })()}</div>
         <div style="font-size:12px;margin-top:10px;color:rgba(255,255,255,.75)">
           bank balances come from statements. FD and bond values are calculated from the
@@ -15077,27 +15145,20 @@ function holdingsCard(allRows, assetId, account) {
   const { current: rows, matured, maturedValue } = splitMatured(allRows);
   const state = window.bpBondSortState || { key: "maturity", dir: 1 };
   const s = summarizeHoldings(rows);
-  const moneyOrDash = (v) => v === null || v === undefined ? "—" : money(v);
-  const bondBook = rows.some((h) => bondAnalytics(h));
+  const selecting = !!window.bpHoldingSelecting
+    && String(window.bpHoldingAsset || "") === String(assetId);
+  const sel = window.bpHoldingSel instanceof Set ? window.bpHoldingSel : new Set();
+  const selSummary = holdingSelectionSummary([...rows, ...matured], sel);
   // The account measure covers a book with no priced row at all. The hero counts
   // cost-only lots per row, so each card adds its own lot to stay in step.
   const atCost = assetAtCost(account);
-  // A name, rating and face belong to a bond. Counting a share or a fund unit as
-  // "missing a face value" would invent work that does not exist. The counts
-  // come from the same rules the cards render: the name is the label the card
-  // prints, and coupon and maturity are counted apart so the line names only
-  // the term that is actually absent.
-  const gaps = bondHoldingGaps(rows);
-  const { bondRows, missingCost, missingName, missingRating, missingFace,
-    missingCoupon, missingMaturity } = gaps;
   // The two gap lists share one origin: the account's stored provenance and the
-  // shared bond rule. The banner counts lots; the disclosure prints the account
-  // sentences first and then the per-bond face, name and rating rows.
+  // shared bond rule. The disclosure prints the account sentences first and then
+  // the per-bond missing facts.
   const importGaps = importAccountGaps(account, rows, dateLabel,
     new Date().toISOString().slice(0, 10),
     { accounts: window.bpGapAccountRows || [],
       formatMoney: (paise) => money(paise) });
-  const banner = bondGapBanner(account, rows);
   const views = rows.map(bondRowView).sort((a, b) => {
     const va = bondSortValue(a, state.key);
     const vb = bondSortValue(b, state.key);
@@ -15108,19 +15169,6 @@ function holdingsCard(allRows, assetId, account) {
   const maturedViews = matured.map(bondRowView)
     .sort((a, b) => String(b.maturity || "").localeCompare(String(a.maturity || "")))
     .map((v) => ({ ...v, matured: true }));
-  // The hold bar is a market-value slot. A CAS statement figure is not a
-  // market value, so only rows bondRowView() priced count here; the statement
-  // value stays on the card under its own name.
-  const marketViews = views.filter((v) => v.value !== null);
-  const marketValue = marketViews.length
-    ? marketViews.reduce((total, v) => total + Number(v.value), 0) : null;
-  const marketDates = [...new Set(marketViews
-    .map((v) => String(v.valueAsOf || "").slice(0, 10)).filter(Boolean))];
-  const valueAsOf = marketDates.length === 1 ? marketDates[0] : "";
-  const costedCount = views.filter((v) =>
-    v.cost !== null && v.cost !== undefined).length;
-  const costedScope = bondCoverageText(costedCount, views.length, "costed");
-  const pricedScope = bondCoverageText(marketViews.length, views.length, "priced");
   const summary = bondBookSummary(views.map((v) => ({ ...v, matured: false })));
   const sortBtn = (key, label) => `<button class="sortbtn ${state.key === key ? "on" : ""}"
     onclick="bpBondSort('${key}')">${label}${state.key === key
@@ -15156,89 +15204,65 @@ function holdingsCard(allRows, assetId, account) {
   const cards = views.map((v) => bondCardHtml(v, assetId, {
     currency: currency(), importTarget, importVia,
     atCost: atCost || (v.value === null && v.cost !== null),
+    selecting, selected: sel.has(String(v.h.id || "")),
   })).join("");
   const maturedCards = maturedViews.map((v) => bondCardHtml(v, assetId, {
     matured: true, currency: currency(), importTarget, importVia, atCost,
+    selecting, selected: sel.has(String(v.h.id || "")),
   })).join("");
   const maturedDivider = matured.length ? `<div class="bond-matured-divider">
     <span>Matured · awaiting payment</span>
     <span>${matured.length} lot${matured.length === 1 ? "" : "s"}${
       maturedValue ? ` · ${money(maturedValue)}` : ""}</span></div>` : "";
-  const missingFaceMissing = bondRows.filter((h) =>
-    !(Number(h.face_paise) > 0) && bondInputsMissing(h).noCost).length;
-  const missingFaceInferred = missingFace - missingFaceMissing;
-  const missingDetails = [
-    missingFaceMissing
-      ? `${missingFaceMissing} face value${missingFaceMissing === 1 ? "" : "s"} missing` : "",
-    missingFaceInferred
-      ? `${missingFaceInferred} face value${missingFaceInferred === 1 ? "" : "s"} inferred` : "",
-    missingName ? `${missingName} name${missingName === 1 ? "" : "s"} missing` : "",
-    missingRating ? `${missingRating} rating${missingRating === 1 ? "" : "s"} missing` : "",
-    missingCoupon ? `${missingCoupon} coupon${missingCoupon === 1 ? "" : "s"} not stored` : "",
-    missingMaturity ? `${missingMaturity} ${missingMaturity === 1
-      ? "maturity" : "maturities"} not stored` : "",
-  ].filter(Boolean);
-  const needsFetch = missingDetails.length > 0;
-  const needsCount = missingFace + missingName + missingRating
-    + missingCoupon + missingMaturity;
-  const needsRows = bondRows.map((h) => {
-    const missing = [];
-    if (!(Number(h.face_paise) > 0)) {
-      missing.push(bondInputsMissing(h).noCost ? "face value missing" : "face value inferred");
-    }
-    if (!String(h.label || "").trim()) missing.push("name");
-    if (!bondRatingOf(h)) missing.push("rating");
-    const terms = bondTermGaps(h);
-    if (terms.noCoupon) missing.push("coupon not stored");
-    if (terms.noMaturity) missing.push("maturity not stored");
-    return missing.length ? { h, missing } : null;
-  }).filter(Boolean);
-  const costNote = missingCost && !banner
-    ? `${missingCost} invested amount${missingCost === 1 ? "" : "s"} missing — edit the lot`
-      + " to add it."
-    : "";
+  const need = bondNeedsDetails(rows);
+  const needRows = need.items;
+  const attention = importGaps.gaps;
+  const needsAttention = need.need > 0 || attention.length > 0;
   // The last fetch belongs to this portfolio only; opening another bond page
   // must not show progress or a result about a different set of lots.
   const fetchState = window.bpBondFetchStatus?.id === assetId
     ? window.bpBondFetchStatus : null;
   const fetching = !!fetchState && !fetchState.done && !fetchState.bad;
-  // Two unknown figures are not a status line. When both are null only the
-  // count (and the fetch line) speaks; a known half keeps both spans.
-  const showHoldFigures = s.cost !== null || marketValue !== null;
-  const figuresLine = `<span class="sep">·</span><span>invested ${moneyOrDash(s.cost)}</span>${
-    costedScope ? `<span class="sep">·</span><span>${costedScope}</span>` : ""}
-    <span class="sep">·</span><span>market value ${moneyOrDash(marketValue)}${
-      valueAsOf ? ` as of ${dateLabel(valueAsOf)}` : ""}</span>${
-    pricedScope ? `<span class="sep">·</span><span>${pricedScope}</span>` : ""}`;
-  const missingLine = `<span class="sep">·</span>
-    <span>${missingDetails.join(" · ")}</span>
-    ${fetching ? `<span>Fetching now…</span>`
-      : assetId ? `<button class="actlink" id="bond-fetch-link"
-        title="Get each bond's name, rating, coupon, maturity, face value and BSE price from SMEST and BSE"
-        onclick="bpBondFetchAll(${jsArg(assetId)})">Fetch online to fill ${
-          needsCount === 1 ? "it" : "them"} →</button>` : ""}`;
-  const statusLine = bondBook
-    ? `<div class="hold-bar">
-        <span><b>${s.count} holding${s.count === 1 ? "" : "s"}</b></span>
-        ${needsFetch ? missingLine : showHoldFigures ? figuresLine : ""}
-        ${costNote ? `<span class="sep">·</span><span>${costNote}</span>`
-          : needsFetch || importGaps.gaps.length ? ""
-            : `<span class="sep">·</span><span class="done">✓ details complete</span>`}
-      </div>`
-    : `<div class="hold-bar"><b>${s.count} holding${s.count === 1 ? "" : "s"}</b>
-        ${needsFetch ? missingLine : showHoldFigures ? figuresLine : ""}</div>`;
-  // The banner row is the one primary action while it exists: it is a button,
-  // not a .btn.primary, and Fetch online already drops its fill above.
+  const needCount = need.need;
+  const statusText = `${s.count} holding${s.count === 1 ? "" : "s"} · ${
+    needCount ? `${needCount} ${needCount === 1 ? "needs" : "need"} details`
+      : attention.length ? `${attention.length} thing${attention.length === 1 ? "" : "s"} to check`
+        : "details complete"}`;
+  const needWord = { cost: "cost missing", name: "name missing", rating: "rating missing",
+    face: "face value missing", "face-inferred": "face value inferred",
+    coupon: "coupon missing", maturity: "maturity missing" };
+  const importAction = importVia === "page" ? "go('import')"
+    : `bpBondDealerImport(${jsArg(importTarget)})`;
+  const disclosure = needsAttention
+    ? `<details class="hold-needs needs-details">
+        <summary><span>${statusText}</span><span aria-hidden="true">▸</span></summary>
+        <div class="needs-list">
+          <div class="need-actions">
+            ${assetId ? `<button class="btn" id="bond-fetch-disclosure"
+              title="Get each bond's name, rating, coupon, maturity, face value and BSE price from SMEST and BSE"
+              onclick="bpBondFetchAll(${jsArg(assetId)})">${fetching ? "Fetching…" : "Fetch online"}</button>` : ""}
+            ${importTarget ? `<button class="btn" onclick="${importAction}">Import</button>` : ""}
+          </div>
+          ${attention.map((gap) => `<div class="import-account-gap${importGaps.manual
+            ? " optional" : ""}">${esc(gap.text)}</div>`).join("")}
+          ${needRows.map(({ h, missing }) => `<div class="need-row">
+            <span><b>${esc(h.label || h.security_id || "Bond")}</b>${
+              h.security_id ? ` · ${esc(h.security_id)}` : ""}</span>
+            <span class="need-what">${missing.map((key) => needWord[key] || key).join(", ")}</span>
+          </div>`).join("")}
+        </div>
+      </details>`
+    : `<div class="hold-bar"><b>${statusText}</b></div>`;
   return `<div class="card pad" style="margin-bottom:14px">
     <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap">
       <h2 style="margin:0">Holdings</h2>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        ${assetId ? `<button class="btn" onclick="bpBondHoldingNew(${jsArg(assetId)})">Add holding</button>
-        <button class="btn" title="Type a value yourself. Use this when the online lookup has no price for a bond."
-          onclick="bpHoldingsEdit(${jsArg(assetId)})">Enter value</button>
-        <button class="btn ${needsFetch && !banner ? "primary" : ""}" id="bond-fetch-btn"
+        ${assetId && !selecting ? `<button class="btn" onclick="bpBondHoldingNew(${jsArg(assetId)})">Add holding</button>
+        <button class="btn" id="bond-fetch-btn"
           title="Get each bond's latest name, rating, coupon, maturity, face value and BSE price from SMEST. Nothing a report or you supplied is replaced."
           onclick="bpBondFetchAll(${jsArg(assetId)})">Fetch online</button>
+        <button class="btn" id="holding-select-toggle"
+          onclick="bpHoldingSelectToggle(${jsArg(assetId)})">Select holdings</button>
         <details class="more-menu" style="margin-left:0">
           <summary class="btn" aria-label="More holding actions">More</summary>
           <div class="menu-pop">
@@ -15247,17 +15271,14 @@ function holdingsCard(allRows, assetId, account) {
           </div>
         </details>` : ""}
       </div></div>
-    ${statusLine}
-    ${needsFetch || importGaps.gaps.length ? `<details class="needs-details">
-      <summary>${needsFetch ? "Which bonds need details?" : "What needs attention?"}</summary>
-      <div class="needs-list">${importGaps.gaps.map((gap) =>
-        `<div class="import-account-gap${importGaps.manual ? " optional" : ""}">${
-          esc(gap.text)}</div>`).join("")}${needsRows.map(({ h, missing }) =>
-        `<div><b>${esc(h.label || h.security_id || "Bond")}</b>${
-          h.security_id ? ` · ${esc(h.security_id)}` : ""} — ${missing.join(", ")}</div>`)
-        .join("")}</div>
-    </details>` : ""}
-    ${banner ? bondGapBannerHtml(banner, importTarget, importVia) : ""}
+    ${selecting ? `<div class="bulk-bar" id="holding-bulk-bar"
+      role="region" aria-label="Delete selected holdings">
+      <button class="btn danger" id="holding-bulk-delete"${selSummary.count ? "" : " disabled"}
+        onclick="bpHoldingBulkDelete()">${holdingDeleteBarText(selSummary.count)}</button>
+      <button class="btn ghost" onclick="bpHoldingSelectOff()">Cancel</button>
+      <span class="sr-only" id="holding-bulk-status" role="status" aria-live="polite">${
+        selSummary.count ? `${selSummary.count} selected` : "No holdings selected"}</span></div>` : ""}
+    ${disclosure}
     <div id="bond-fetch-panel" role="status" aria-live="polite"
       class="fetch-panel${fetchState?.done ? " done" : fetchState?.bad ? " bad" : ""}"
       style="${fetchState ? "" : "display:none"}">${
@@ -16008,8 +16029,12 @@ function classFocusCard(a, holdings, kind) {
     </div></div>`;
 }
 function assetForm(a, factCount, defaultCat, holdings, costTask) {
-  const cat = a ? categoryOf(a) : (defaultCat || "bank");
-  const kinds = typesFor(cat);
+  const cat = a ? categoryOf(a) : (defaultCat || "");
+  const isNew = !a;
+  const stage = isNew && !cat;
+  // A new demat is the container for bonds, equities and funds. A new folio is
+  // deferred, so the only new demat kind is a depository account.
+  const kinds = cat === "demat" && isNew ? NEW_DEMAT_KINDS : typesFor(cat);
   const sub = (a && (a.subtype || a.type)) || kinds[0];
   const meta = metaOf(a);
   const prefill = !a ? (window.bpNewPrefill || {}) : {};
@@ -16018,6 +16043,13 @@ function assetForm(a, factCount, defaultCat, holdings, costTask) {
   const bankAccounts = (window.bpAssetsForFocus || [])
     .filter((x) => categoryOf(x) === "bank")
     .sort((x, y) => String(x.label || x.bank || "").localeCompare(String(y.label || y.bank || "")));
+  // The New asset list offers containers and simple assets only. An existing
+  // standalone bond, FD or folio keeps its category as the selected option even
+  // though a new one is no longer created from this screen.
+  const catOptions = [...NEW_ASSET_CATEGORIES];
+  if (cat && !catOptions.some((option) => option.id === cat)) {
+    catOptions.push({ id: cat, label: categoryLabel(cat), legacy: true });
+  }
   const numberLabel = numberLabelFor(cat);
   // A demat's identity is the card above: name, number, broker, owner and notes
   // are edited there. The form keeps only what that card cannot edit, so the same
@@ -16032,16 +16064,11 @@ function assetForm(a, factCount, defaultCat, holdings, costTask) {
   const show = (cats) => cats.split(" ").includes(cat) ? "" : 'style="display:none"';
   const moneyIn = (v) => (v === null || v === undefined || v === "") ? "" : inr(v);
   const id = a ? a.id : "";
-  const heading = a ? (a.label || a.bank || a.id) : "Add an asset";
+  const heading = a ? (a.label || a.bank || a.id) : "New asset";
   return `<h1>${esc(heading)}</h1>
   ${a ? `<div class="muted" style="margin:-10px 0 14px;font-size:12px">Editing
     ${esc(isFundAccount(a) ? "mutual fund"
       : cat === "bonds" ? "bond portfolio" : categoryLabel(cat).toLowerCase())} · changes stay on this device</div>` : ""}
-  ${!a ? `<div id="s-bond-hint" class="card pad" style="margin-bottom:14px;background:var(--hair);font-size:13px;display:${cat === "bonds" ? "" : "none"}">
-    <b>A demat bond portfolio is part of a demat account.</b> Import the CDSL/NSDL CAS
-    to create the account with its bonds, equities and mutual funds; use this form only for
-    bonds held outside a demat.
-    <div style="margin-top:8px"><button class="btn" onclick="go('import')">Import a CAS</button></div></div>` : ""}
   ${a && (() => { try { return JSON.parse(a.meta || "{}").cost_only; } catch (e) { return false; } })()
     ? `<div class="card pad" style="margin-bottom:14px;background:var(--hair);font-size:13px">
         <b>A cost record, not an account.</b> It holds no securities and is not counted in net worth.
@@ -16068,9 +16095,8 @@ function assetForm(a, factCount, defaultCat, holdings, costTask) {
   ${a ? holdingsBlock(holdings, id) : ""}
   ${a && !lean ? `<details class="all-fields"><summary>All fields and category</summary>` : ""}
   <div class="card pad"${a ? ` style="margin-top:10px${lean ? ";display:none" : ""}"` : ""}>
-    ${lean ? "" : `<p class="muted" style="margin-top:0;font-size:13px">${a
-      ? "Changes stay on this device."
-      : "A bank account, fixed deposit, demat account, bond, gold, cash, property or insurance policy."}</p>`}
+    ${lean ? "" : a ? `<p class="muted form-note">Changes stay on this device.</p>`
+      : `<p class="muted form-note" id="s-stage-note">Fields appear after you pick a category.</p>`}
     ${!a && prefill.accountId ? `<div class="card pad" style="margin-bottom:14px;background:var(--hair);font-size:13px">
       This fixed deposit will be linked to
       <b>${esc(prefill.accountLabel || prefill.bank || "this account")}</b>${(() => {
@@ -16078,15 +16104,19 @@ function assetForm(a, factCount, defaultCat, holdings, costTask) {
         return no ? ` · ${esc(no)}` : "";
       })()}${prefill.accountLabel && prefill.bank && prefill.bank !== prefill.accountLabel
         ? ` <span class="muted">(${esc(prefill.bank)})</span>` : ""} when you save it.</div>` : ""}
-    <div class="form">
-      <label class="field" ${leanHide}><span id="s-name-label">${cat === "bank" ? "Your name for this account" : "Name"}</span>
+    <div class="form" data-new="${isNew ? "1" : "0"}">
+      <label class="field" ${leanHide}><span id="s-name-label">${cat === "bank" ? "Your name for this account" : cat === "bonds" ? "Bond name" : "Name"}</span>
         <input id="s-name" value="${esc(a ? a.label || "" : "")}" placeholder="Optional — e.g. BOB savings …0595" autocomplete="off"
           oninput="bpNameDirtyNow()">
         <span class="muted" id="s-name-hint" style="font-size:11px;font-weight:400"></span></label>
       <label class="field">Category
-        <select id="s-cat" onchange="bpAssetKinds()">${CATEGORIES.map((c) =>
-          `<option value="${esc(c.id)}" ${c.id === cat ? "selected" : ""}>${c.label}</option>`).join("")}</select></label>
-      <label class="field" id="s-kind-wrap" ${["demat", "gold", "insurance"].includes(cat) ? "" : 'style="display:none"'}>Kind
+        <select id="s-cat" data-current="${esc(cat)}" onchange="bpAssetKinds()">
+          <option value="" ${cat ? "" : "selected"}>Select an option</option>
+          ${catOptions.map((c) =>
+          `<option value="${esc(c.id)}" ${c.id === cat ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select></label>
+      <div id="s-cat-fields" style="display:${cat ? "contents" : "none"}">
+      <label class="field" id="s-kind-wrap" ${["demat", "gold", "insurance"].includes(cat)
+        && !(isNew && cat === "demat") ? "" : 'style="display:none"'}>Kind
         <select id="s-kind" onchange="bpNamePreview()">${kinds.map((t) =>
           `<option value="${t}" ${t === sub ? "selected" : ""}>${t[0].toUpperCase() + t.slice(1)}</option>`).join("")}</select></label>
       <label class="field" ${leanHide}><span id="s-number-label">${numberLabel}</span>
@@ -16216,10 +16246,12 @@ function assetForm(a, factCount, defaultCat, holdings, costTask) {
 
       <label class="field wide" ${leanHide}>Notes
         <textarea id="s-notes" placeholder="22k, two chains">${esc(a ? a.notes || "" : "")}</textarea></label>
+      </div>
     </div>
     <div id="aerr" style="color:var(--red);font-size:12.5px;margin-top:10px"></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
-      <button class="btn" onclick="bpAssetSave(${jsArg(id)})">Save</button>
+      <button class="btn primary" id="asset-save" onclick="bpAssetSave(${jsArg(id)})"
+        ${isNew && !cat ? "disabled" : ""}>${isNew ? "Continue" : "Save"}</button>
       <button class="btn" onclick="go('assets')">Cancel</button>
       ${factCount ? `<button class="btn" onclick="bpAccount(${jsArg(id)})">View ${factCount} transactions</button>` : ""}
       ${a && cat === "bank" ? `<button class="btn" onclick="go('logins')">Bank logins</button>` : ""}
@@ -16274,11 +16306,137 @@ window.bpBondHoldingEdit = (assetId, holdingId, focusValue = false) => {
     bondHoldingId: String(holdingId), bondHoldingFocus: !!focusValue };
   go("bondHolding");
 };
+// --- a pencil on one bond fact ---------------------------------------------
+// The binder's frequency list is friendlier than the stored spellings. A value
+// outside the list opens Other with the stored text, so nothing is lost.
+function bondInlineFrequency(value) {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  if (/month/i.test(text)) return "Monthly";
+  if (/quarter/i.test(text)) return "Quarterly";
+  if (/half|semi/i.test(text)) return "Half-yearly";
+  if (/annual|year/i.test(text)) return "Yearly";
+  if (/cumul|matur|bullet/i.test(text)) return "At maturity";
+  return "Other";
+}
+window.bpBondInlineFreq = (select, assetId, holdingId, factKey) => {
+  const other = document.getElementById("bond-inline-other");
+  if (!select || !other) return;
+  other.style.display = select.value === "Other" ? "" : "none";
+  if (select.value === "Other") {
+    other.focus();
+    return;
+  }
+  window.bpBondFactSave(assetId, holdingId, factKey);
+};
+function bondFactElement(holdingId, factKey) {
+  const card = [...document.querySelectorAll(".bond-card")]
+    .find((el) => el.dataset.bondCard === String(holdingId));
+  return card ? card.querySelector(`[data-fact="${factKey}"]`) : null;
+}
+window.bpBondFactEdit = (assetId, holdingId, factKey) => {
+  const fact = bondFactElement(holdingId, factKey);
+  if (!fact) return;
+  const field = fact.dataset.editField;
+  const kind = fact.dataset.editKind;
+  if (!field || !kind) return;
+  const raw = fact.dataset.editRaw || "";
+  const valueEl = fact.querySelector(":scope > .v");
+  if (!valueEl) return;
+  const keydown = `onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}`
+    + `else if(event.key==='Escape'){event.preventDefault();bpBondFactCancel(${jsArg(assetId)});}"`;
+  let control = "";
+  if (kind === "date") {
+    control = `<input id="bond-inline-value" class="inline-input" type="date"
+      value="${esc(raw)}" ${keydown} onblur="bpBondFactSave(${jsArg(assetId)},${jsArg(holdingId)},${jsArg(factKey)})">`;
+  } else if (kind === "frequency") {
+    const current = bondInlineFrequency(raw);
+    control = `<select id="bond-inline-value" class="inline-input"
+        onchange="bpBondInlineFreq(this,${jsArg(assetId)},${jsArg(holdingId)},${jsArg(factKey)})">
+        <option value="">Not set</option>
+        ${["Monthly", "Quarterly", "Half-yearly", "Yearly", "At maturity", "Other"]
+          .map((f) => `<option value="${f}"${f === current ? " selected" : ""}>${f}</option>`)
+          .join("")}
+      </select>
+      <input id="bond-inline-other" class="inline-input" placeholder="Frequency"
+        value="${current === "Other" ? esc(raw) : ""}"
+        style="display:${current === "Other" ? "" : "none"}" ${keydown}
+        onblur="bpBondFactSave(${jsArg(assetId)},${jsArg(holdingId)},${jsArg(factKey)})">`;
+  } else {
+    const value = kind === "money"
+      ? (raw === "" ? "" : inr(Number(raw)))
+      : raw;
+    const mode = kind === "money" || kind === "number" || kind === "percent"
+      ? 'inputmode="decimal"' : "";
+    control = `<input id="bond-inline-value" class="inline-input" value="${esc(value)}"
+      ${mode} ${field === "security_id" ? 'style="text-transform:uppercase"' : ""}
+      ${keydown} onblur="bpBondFactSave(${jsArg(assetId)},${jsArg(holdingId)},${jsArg(factKey)})">`;
+  }
+  valueEl.innerHTML = `<span class="bond-inline-form">${control}</span>
+    <span id="bond-inline-error" class="bond-inline-error" style="display:none"></span>
+    <span class="sub">Enter saves · Esc cancels</span>`;
+  const input = document.getElementById("bond-inline-value");
+  if (input) {
+    input.focus();
+    if (input.select) input.select();
+  }
+};
+window.bpBondFactCancel = (assetId) => {
+  const input = document.getElementById("bond-inline-value");
+  if (input) input.dataset.cancel = "1";
+  window.bpAssetRefresh(assetId);
+};
+window.bpBondFactSave = async (assetId, holdingId, factKey) => {
+  const fact = bondFactElement(holdingId, factKey);
+  if (!fact || fact.dataset.saving) return;
+  const control = document.getElementById("bond-inline-value");
+  if (!control) return;
+  if (control.dataset.cancel === "1") return;
+  const fail = (message) => {
+    const error = document.getElementById("bond-inline-error");
+    if (error) { error.textContent = message; error.style.display = "block"; }
+    control.focus();
+  };
+  const field = fact.dataset.editField;
+  const kind = fact.dataset.editKind;
+  let raw = String(control.value || "").trim();
+  let value = raw;
+  if (kind === "money") {
+    value = raw ? parseMoney(raw) : null;
+    if (raw && value === null) return fail("That is not an amount.");
+  } else if (kind === "number" || kind === "percent") {
+    value = raw ? Number(raw.replace(",", ".")) : null;
+    if (raw && !Number.isFinite(value)) return fail("That is not a number.");
+    if (kind === "number" && value !== null && value <= 0) {
+      return fail("Enter a number above zero.");
+    }
+    if (kind === "percent" && value !== null && (value <= 0 || value > 100)) {
+      return fail("Enter a rate between 0 and 100.");
+    }
+  } else if (kind === "frequency") {
+    if (control.value === "Other") {
+      raw = String(document.getElementById("bond-inline-other")?.value || "").trim();
+      value = raw;
+    }
+  }
+  if (field === "quantity" && value === null) return fail("Enter the units.");
+  const patch = bondFactPatch(field, value);
+  if (!patch) return fail("That field cannot be edited here.");
+  fact.dataset.saving = "1";
+  try {
+    const store = await import("./db.js");
+    await store.upsertHolding(assetId, { id: Number(holdingId) || holdingId, ...patch });
+  } catch (error) {
+    delete fact.dataset.saving;
+    return fail(String(error?.message || error));
+  }
+  window.bpAssetRefresh(assetId);
+};
 function renderBondHoldingForm() {
   const host = document.getElementById("view");
   const assetId = window.bpState?.bondHoldingAsset || "";
   const holdingId = window.bpState?.bondHoldingId || "";
-  host.innerHTML = `<h1>${holdingId ? "Edit" : "Add"} holding</h1>
+  host.innerHTML = `<h1>${holdingId ? "Edit" : "Add a"} bond</h1>
     <div class="card pad">loading…</div>`;
   (async () => {
     const store = await import("./db.js");
@@ -16293,75 +16451,108 @@ function renderBondHoldingForm() {
     window.bpHoldingRedemptions = h?.redemption_dates || "";
     window.bpHoldingFetchedTerms = null;
     const val = (n) => (h && h[n] !== null && h[n] !== undefined ? h[n] : "");
-    const freq = h && h.frequency ? bondFrequency(h.frequency) : "Quarterly";
+    const leanAdd = !holdingId;
+    const freq = bondInlineFrequency(h?.frequency || "");
     const moneyIn = (p) => (p === null || p === undefined || p === "") ? "" : inr(p);
     const kept = bondKeptLine(h, currency());
-    host.innerHTML = `<h1>${holdingId ? "Edit holding" : "Add holding"}</h1>
+    const freqSelect = `<select id="bh-freq" onchange="bpBondFormFreq()">
+        <option value="">Not set</option>
+        ${BOND_FORM_FREQUENCIES.map((f) =>
+          `<option value="${f}"${f === freq ? " selected" : ""}>${f}</option>`).join("")}
+      </select>`;
+    const freqOther = `<label class="field" id="bh-freq-other-wrap"
+        style="display:${freq === "Other" ? "" : "none"}">Other frequency
+        <input id="bh-freq-other" placeholder="e.g. every two years"
+          value="${freq === "Other" ? esc(h?.frequency || "") : ""}"></label>`;
+    const fullFields = `<label class="field">Interest rate (% a year)
+        <input id="bh-coupon" value="${esc(parts.coupon)}" inputmode="decimal"
+          oninput="bpBondLabelPreview()"></label>
+      <label class="field">Maturity date
+        <input id="bh-maturity" type="date" value="${esc(parts.maturity)}"
+          oninput="bpBondLabelPreview()"></label>
+      <label class="field">Units
+        <input id="bh-units" value="${esc(val("quantity"))}" inputmode="decimal"></label>
+      <label class="field">Face value per unit (${currency()})
+        <input id="bh-face" value="${h?.face_paise ? inr(h.face_paise) : ""}"
+          placeholder="${bondAnalytics(h)?.face
+            ? `inferred ${inr(bondAnalytics(h).face * 100)}` : "e.g. 10,000"}"
+          inputmode="decimal"></label>
+      <label class="field">Invested (${currency()})
+        <input id="bh-cost" value="${moneyIn(h?.cost_paise)}" inputmode="decimal"></label>
+      <label class="field">Purchase date
+        <input id="bh-bought" type="date" value="${esc(val("purchase_date"))}"></label>
+      <label class="field">Payment frequency
+        ${freqSelect}</label>
+      ${freqOther}
+      <label class="field">Rating
+        <input id="bh-rating" value="${esc(val("rating"))}" placeholder="AA" autocomplete="off"></label>
+      <label class="field">Current value (${currency()}) <span class="muted">optional</span>
+        <input id="bh-value" value="${moneyIn(h?.value_paise)}" inputmode="decimal"
+          data-prior="${esc(String(h?.value_paise ?? ""))}"></label>
+      <label class="field">Value as of
+        <input id="bh-value-date" type="date" value="${esc(String(h?.as_of || "").slice(0, 10))}"
+          data-prior="${esc(String(h?.as_of || "").slice(0, 10))}"></label>
+      <label class="field">Next interest (${currency()})
+        <input id="bh-payout" value="${moneyIn(h?.payout_paise)}" inputmode="decimal"></label>
+      <label class="field">Next interest date
+        <input id="bh-payout-date" type="date" value="${esc(val("interest_date"))}"></label>
+      ${kept ? `<div class="wide muted form-kept" id="bh-kept">${esc(kept)}</div>` : ""}`;
+    const leanFields = `<label class="field">Units
+        <input id="bh-units" inputmode="decimal" placeholder="1"></label>
+      <label class="field">What you paid (${currency()})
+        <input id="bh-cost" inputmode="decimal" placeholder="99,500.00"></label>
+      <label class="field">Buy date
+        <input id="bh-bought" type="date"></label>
+      <details class="bond-terms wide" id="bh-terms">
+        <summary>Add terms — coupon, maturity, frequency</summary>
+        <div class="subform">
+          <label class="field">Coupon (% a year)
+            <input id="bh-coupon" inputmode="decimal" placeholder="7.25"></label>
+          <label class="field">Maturity date
+            <input id="bh-maturity" type="date"></label>
+          <label class="field">Payment frequency
+            ${freqSelect}</label>
+          ${freqOther}
+        </div>
+      </details>
+      <p class="bond-form-note">Required: name, units and what you paid. Terms can wait.</p>`;
+    const fetchBlock = holdingId ? `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
+        <button class="btn" onclick="bpBondFetch(${jsArg(assetId)}, ${jsArg(holdingId)})">Fetch online</button>
+        <button class="btn" id="bh-apply" style="display:none"
+          onclick="bpBondFetch(${jsArg(assetId)}, ${jsArg(holdingId)}, true)">Use fetched values</button>
+        ${/^IN[A-Z0-9]{10}$/.test(String(val("security_id") || "").toUpperCase())
+          ? `<a class="mini-btn" target="_blank" rel="noopener"
+              href="https://smest.in/bond-details/x/${encodeURIComponent(val("security_id"))}"
+              title="Open this bond on SMEST">Open on SMEST ↗</a>` : ""}
+        <span id="bh-fetchmsg" class="muted"></span>
+      </div>` : "";
+    host.innerHTML = `<h1>${holdingId ? "Edit holding" : "Add a bond"}</h1>
       <p class="muted" style="margin:-6px 0 14px;font-size:13px">${h && h.source === "manual"
         ? "Added by hand, so a DigiFinn sync leaves it alone."
         : h ? "This lot came from a report. Name, units and invested last until the next sync; ratings and values are kept."
-        : "A holding you add here is marked manual and is never deleted by a DigiFinn sync. If a report later carries the same ISIN, the report replaces it."}</p>
+        : "This bond is added by hand. A name, its units and what you paid are enough; terms can come later."}</p>
       <div class="card pad"><div class="form">
         <label class="field wide">Bond name
           <input id="bh-name" value="${esc(parts.name)}" autocomplete="off"
-            placeholder="TEST ISSUER PRIVATE LIMITED" oninput="bpBondLabelPreview()"></label>
+            placeholder="TEST ISSUER PRIVATE LIMITED"${holdingId ? ' oninput="bpBondLabelPreview()"' : ""}></label>
         <div class="wide">
-          <label class="field">ISIN
+          <label class="field">ISIN <span class="muted">optional</span>
             <input id="bh-isin" value="${esc(val("security_id"))}" autocomplete="off"
               placeholder="INE000000001" style="text-transform:uppercase"></label>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
-            <button class="btn" onclick="bpBondFetch(${jsArg(assetId)}, ${jsArg(holdingId)})">Fetch online</button>
-            <button class="btn" id="bh-apply" style="display:none"
-              onclick="bpBondFetch(${jsArg(assetId)}, ${jsArg(holdingId)}, true)">Use fetched values</button>
-            ${/^IN[A-Z0-9]{10}$/.test(String(val("security_id") || "").toUpperCase())
-              ? `<a class="mini-btn" target="_blank" rel="noopener"
-                  href="https://smest.in/bond-details/x/${encodeURIComponent(val("security_id"))}"
-                  title="Open this bond on SMEST">Open on SMEST ↗</a>` : ""}
-            <span id="bh-fetchmsg" class="muted" style="font-size:12px"></span>
-          </div>
+          ${fetchBlock}
         </div>
-        <label class="field">Interest rate (% a year)
-          <input id="bh-coupon" value="${esc(parts.coupon)}" inputmode="decimal"
-            oninput="bpBondLabelPreview()"></label>
-        <label class="field">Maturity date
-          <input id="bh-maturity" type="date" value="${esc(parts.maturity)}"
-            oninput="bpBondLabelPreview()"></label>
-        <label class="field">Units
-          <input id="bh-units" value="${esc(val("quantity"))}" inputmode="decimal"></label>
-        <label class="field">Face value per unit (${currency()})
-          <input id="bh-face" value="${h?.face_paise ? inr(h.face_paise) : ""}"
-            placeholder="${bondAnalytics(h)?.face
-              ? `inferred ${inr(bondAnalytics(h).face * 100)}` : "e.g. 10,000"}"
-            inputmode="decimal"></label>
-        <label class="field">Invested (${currency()})
-          <input id="bh-cost" value="${moneyIn(h?.cost_paise)}" inputmode="decimal"></label>
-        <label class="field">Purchase date
-          <input id="bh-bought" type="date" value="${esc(val("purchase_date"))}"></label>
-        <label class="field">Payment frequency
-          <select id="bh-freq">${["Monthly", "Quarterly", "Half-yearly", "Annual", "Cumulative"]
-            .map((f) => `<option ${f === freq ? "selected" : ""}>${f}</option>`).join("")}</select></label>
-        <label class="field">Rating
-          <input id="bh-rating" value="${esc(val("rating"))}" placeholder="AA" autocomplete="off"></label>
-        <label class="field">Current value (${currency()}) <span class="muted"
-          style="font-weight:400">optional</span>
-          <input id="bh-value" value="${moneyIn(h?.value_paise)}" inputmode="decimal"
-            data-prior="${esc(String(h?.value_paise ?? ""))}"></label>
-        <label class="field">Value as of
-          <input id="bh-value-date" type="date" value="${esc(String(h?.as_of || "").slice(0, 10))}"
-            data-prior="${esc(String(h?.as_of || "").slice(0, 10))}"></label>
-        <label class="field">Next interest (${currency()})
-          <input id="bh-payout" value="${moneyIn(h?.payout_paise)}" inputmode="decimal"></label>
-        <label class="field">Next interest date
-          <input id="bh-payout-date" type="date" value="${esc(val("interest_date"))}"></label>
-        ${kept ? `<div class="wide muted form-kept" id="bh-kept">${esc(kept)}</div>` : ""}
+        ${leanAdd ? `<p class="bond-form-note">Already in a statement?
+          <button type="button" class="linkish" onclick="go('import')">Import a statement</button>
+          from a broker or the CAS fills the demat's holdings, costs and terms.</p>` : ""}
+        ${leanAdd ? leanFields : fullFields}
       </div>
-      <div class="muted" style="font-size:11.5px;margin-top:8px">Saved as
+      ${holdingId ? `<div class="muted bond-form-note">Saved as
         <b id="bh-preview"></b>. The rate and maturity in that name drive the maturity value and
-        the interest estimate.</div>
+        the interest estimate.</div>` : ""}
       <div id="bherr" style="color:var(--red);font-size:12.5px;margin-top:10px"></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
         <button class="btn" onclick="bpBondHoldingSave(${jsArg(assetId)}, ${jsArg(holdingId)})">Save holding</button>
-        <button class="btn" onclick="bpAsset(${jsArg(assetId)})">Cancel</button>
+        <button class="btn" onclick="bpAsset(${jsArg(assetId)}, 'bond')">Cancel</button>
         ${holdingId ? `<button class="btn" style="border-color:var(--red);color:var(--red);
           margin-left:auto" onclick="bpBondHoldingDelete(${jsArg(assetId)}, ${jsArg(holdingId)})">Delete holding</button>` : ""}
       </div></div>`;
@@ -16374,7 +16565,7 @@ function renderBondHoldingForm() {
       }
     }
   })();
-  return `<h1>Add holding</h1><div class="card pad">loading…</div>`;
+  return `<h1>Add a bond</h1><div class="card pad">loading…</div>`;
 }
 window.bpBondLabelPreview = () => {
   const el = document.getElementById("bh-preview");
@@ -16383,7 +16574,7 @@ window.bpBondLabelPreview = () => {
   const coupon = document.getElementById("bh-coupon")?.value || "";
   const maturity = document.getElementById("bh-maturity")?.value || "";
   el.textContent = name || coupon || maturity
-    ? bondLabelText(name, coupon || 0, maturity || "0000-01-01") : "—";
+    ? bondFormLabel({ name, coupon, maturity }) : "—";
 };
 // One click on the ISIN asks the local server for the bond's terms (SMEST) and
 // its last traded price (BSE). A new lot has nothing to lose, so it is filled;
@@ -16502,15 +16693,34 @@ window.bpBondHoldingSave = async (assetId, holdingId) => {
   const fail = (m) => { if (err) err.textContent = m; };
   if (err) err.textContent = "";
   const name = val("bh-name");
-  const coupon = Number(val("bh-coupon").replace(",", "."));
+  const couponText = val("bh-coupon");
+  const coupon = couponText ? Number(couponText.replace(",", ".")) : null;
   const maturity = val("bh-maturity");
-  const units = Number(val("bh-units"));
+  const buyDate = val("bh-bought");
+  const units = Number(val("bh-units").replace(/,/g, ""));
   const cost = val("bh-cost") ? parseMoney(val("bh-cost")) : null;
   if (!name) return fail("Give the bond a name.");
-  if (!Number.isFinite(coupon) || coupon <= 0) return fail("Enter the interest rate.");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(maturity)) return fail("Pick the maturity date.");
   if (!Number.isFinite(units) || units <= 0) return fail("Enter the units.");
   if (cost === null || cost <= 0) return fail("Enter what you invested.");
+  if (couponText && (!Number.isFinite(coupon) || coupon <= 0 || coupon > 100)) {
+    return fail("The interest rate should be between 0 and 100.");
+  }
+  if (maturity && !/^\d{4}-\d{2}-\d{2}$/.test(maturity)) {
+    return fail("Pick a real maturity date.");
+  }
+  if (maturity && buyDate && maturity <= buyDate) {
+    return fail("Maturity must be after the buy date.");
+  }
+  const frequency = bondFrequencyValue(val("bh-freq"), val("bh-freq-other"));
+  if (!holdingId) {
+    const plan = bondFormPlan({ name, isin: val("bh-isin"), units, cost, buyDate,
+      coupon: couponText, maturity, frequency, frequencyOther: val("bh-freq-other") });
+    if (plan.errors.length) return fail(plan.errors[0]);
+    const store = await import("./db.js");
+    await store.upsertHolding(assetId, plan.holding);
+    window.bpAsset(assetId, "bond");
+    return;
+  }
   const store = await import("./db.js");
   const raw = (id) => {
     const text = val(id);
@@ -16530,8 +16740,9 @@ window.bpBondHoldingSave = async (assetId, holdingId) => {
   const priorCoupon = Number(priorParts.coupon);
   const storedCoupon = !!prior && Number(prior.coupon_pct) > 0;
   const storedMaturity = !!prior && !!String(prior.maturity || "").trim();
-  const couponChanged = !prior || !Number.isFinite(priorCoupon)
-    || Math.abs(priorCoupon - coupon) > 1e-9;
+  const couponChanged = !prior || (Number.isFinite(priorCoupon)
+    ? coupon === null || Math.abs(priorCoupon - coupon) > 1e-9
+    : coupon !== null);
   const maturityChanged = !prior || String(priorParts.maturity || "") !== maturity;
   const face = raw("bh-face");
   const faceChanged = !prior || String(face ?? "") !== String(prior.face_paise ?? "");
@@ -16549,10 +16760,10 @@ window.bpBondHoldingSave = async (assetId, holdingId) => {
       ? fetched.asOf : today) : "";
   // A lookup that agrees with the name still upgrades the term: the card can
   // stop calling it a guess. It never lowers a report or a person.
-  const couponLookupWins = !!fetched
+  const couponLookupWins = !!fetched && coupon !== null
     && String(fetched.coupon ?? "") === String(coupon ?? "")
     && termSourceRank(prior?.coupon_source) <= 2;
-  const maturityLookupWins = !!fetched
+  const maturityLookupWins = !!fetched && !!maturity
     && String(fetched.maturity ?? "") === String(maturity ?? "")
     && termSourceRank(prior?.maturity_source) <= 2;
   const couponSource = termSource(couponChanged || couponLookupWins,
@@ -16561,9 +16772,9 @@ window.bpBondHoldingSave = async (assetId, holdingId) => {
     maturity, fetched?.maturity);
   try {
     await store.upsertHolding(assetId, {
-      id: holdingId ? Number(holdingId) : null,
+      id: Number(holdingId) || holdingId,
       ...bondHoldingPatch({
-        label: bondLabelText(name, coupon, maturity),
+        label: bondFormLabel({ name, coupon, maturity }),
         isin: val("bh-isin"),
         units, cost,
         face,
@@ -16571,9 +16782,9 @@ window.bpBondHoldingSave = async (assetId, holdingId) => {
         faceAsOf: face !== null && faceChanged ? today : "",
         value, valueTouched,
         asOf: val("bh-value-date"),
-        purchaseDate: val("bh-bought"),
+        purchaseDate: buyDate,
         rating: val("bh-rating"),
-        frequency: val("bh-freq"),
+        frequency,
         payout: raw("bh-payout"),
         interestDate: val("bh-payout-date"),
         issuer: window.bpHoldingIssuer || "",
@@ -16590,7 +16801,7 @@ window.bpBondHoldingSave = async (assetId, holdingId) => {
       }),
       ...adoptionReset(prior),
     });
-    window.bpAsset(assetId);
+    window.bpAsset(assetId, "bond");
   } catch (e) {
     fail("Could not save the holding: " + (e.message || e));
   }
@@ -16843,8 +17054,9 @@ function renderAsset() {
         window.bpAssetsForFocus = await store.listAccounts();
       } catch (e) {}
       document.getElementById("view").innerHTML =
-        assetForm(null, 0, window.bpState?.newCat || "bank");
-      window.bpIfscDerived?.(["bank", "fd"].includes(window.bpState?.newCat || "bank"));
+        assetForm(null, 0, window.bpState?.newCat || "");
+      window.bpAssetKinds?.();
+      window.bpIfscDerived?.(["bank", "fd"].includes(window.bpState?.newCat || ""));
       window.bpFdLinkView?.();
       window.bpNameDirty = false;
       window.bpNamePreview?.();
@@ -17052,6 +17264,17 @@ window.bpFillFromImport = async (assetId) => {
   window.bpAsset(assetId);
 };
 window.bpAssetNew = (category, prefill) => {
+  const allowed = NEW_ASSET_CATEGORIES.some((option) => option.id === category);
+  const fdFromBank = category === "fd" && prefill?.accountId;
+  if (category && !allowed && !fdFromBank) {
+    const why = category === "fd"
+      ? "A fixed deposit is added from its bank account's FDs section."
+      : category === "bonds"
+        ? "Bonds are added inside a Demat account."
+        : `${categoryLabel(category)} is not created from the New asset screen.`;
+    alert(why);
+    return;
+  }
   window.bpNewPrefill = prefill || null;
   window.bpState = { ...(window.bpState || {}), asset: null, newCat: category || null };
   go("asset");
@@ -17276,6 +17499,11 @@ window.bpAccountNewFd = () => {
     accountId: account.id, accountLabel: account.label, accountNumber: account.number });
 };
 window.bpAsset = (id, classPart = "all") => {
+  if (window.bpHoldingSelecting
+    && String(window.bpHoldingAsset || "") !== String(id)) {
+    window.bpHoldingSelecting = false;
+    window.bpHoldingSel = new Set();
+  }
   window.bpState = { ...(window.bpState || {}), asset: id, assetClass: classPart || "all" };
   go("asset");
 };
@@ -17307,6 +17535,8 @@ window.bpAssetRefresh = (id) => {
   settle();
 };
 window.bpAssetClass = (kind) => {
+  window.bpHoldingSelecting = false;
+  window.bpHoldingSel = new Set();
   window.bpState = { ...(window.bpState || {}), assetClass: kind || "all" };
   go("asset", { keepScroll: true });
 };
@@ -17389,15 +17619,15 @@ window.bpNameDirtyNow = () => {
 window.bpNamePreview = () => {
   const input = document.getElementById("s-name");
   if (!input) return;
-  const cat = document.getElementById("s-cat")?.value || "bank";
+  const cat = document.getElementById("s-cat")?.value || "";
   const kind = document.getElementById("s-kind")?.value || "";
   const bank = (document.getElementById("s-inst")?.value || "").trim();
   const num = (document.getElementById("s-number")?.value || "").trim();
-  const auto = (bank || num) ? autoAccountName(bank, kind, num, cat) : "";
+  const auto = cat && (bank || num) ? autoAccountName(bank, kind, num, cat) : "";
   if (!window.bpNameDirty) input.value = auto;
   const hint = document.getElementById("s-name-hint");
   if (hint) {
-    hint.textContent = window.bpNameDirty ? ""
+    hint.textContent = !cat || window.bpNameDirty ? ""
       : auto ? "Named for you from the bank and number — edit it if you like."
         : "Fill the bank and number and the name appears here.";
   }
@@ -17406,22 +17636,43 @@ window.bpAssetKinds = (keep) => {
   const catEl = document.getElementById("s-cat");
   if (!catEl) return;
   const cat = catEl.value;
-  const bondHint = document.getElementById("s-bond-hint");
-  if (bondHint) bondHint.style.display = cat === "bonds" ? "" : "none";
+  const previous = catEl.dataset.current || "";
+  if (previous && previous !== cat) {
+    // A category switch starts from a clean sheet: the fields the previous
+    // category showed are hidden, and their remembered answers go with them.
+    document.querySelectorAll("#s-cat-fields input, #s-cat-fields select, #s-cat-fields textarea")
+      .forEach((el) => {
+        if (el.type === "checkbox" || el.type === "radio") el.checked = false;
+        else el.value = "";
+      });
+  }
+  catEl.dataset.current = cat;
+  const catFields = document.getElementById("s-cat-fields");
+  if (catFields) catFields.style.display = cat ? "contents" : "none";
+  const stageNote = document.getElementById("s-stage-note");
+  if (stageNote) stageNote.style.display = cat ? "none" : "";
+  const save = document.getElementById("asset-save");
+  if (save) save.disabled = !cat;
   const sel = document.getElementById("s-kind");
   const kindWrap = document.getElementById("s-kind-wrap");
-  const types = typesFor(cat);
+  const newForm = document.querySelector('.form[data-new="1"]');
+  const types = cat === "demat" && newForm ? NEW_DEMAT_KINDS : typesFor(cat);
   const was = keep || sel.value;
   sel.innerHTML = types.map((t) =>
     `<option value="${t}">${t[0].toUpperCase() + t.slice(1)}</option>`).join("");
   if (types.includes(was)) sel.value = was;
-  if (kindWrap) kindWrap.style.display = ["demat", "gold", "insurance"].includes(cat) ? "" : "none";
+  if (kindWrap) {
+    const showKind = ["demat", "gold", "insurance"].includes(cat)
+      && !(cat === "demat" && newForm);
+    kindWrap.style.display = showKind ? "" : "none";
+  }
   const ifscWrap = document.getElementById("s-ifsc-wrap");
   if (ifscWrap) ifscWrap.style.display = ["bank", "fd"].includes(cat) ? "" : "none";
   const numLabel = document.getElementById("s-number-label");
   if (numLabel) numLabel.textContent = numberLabelFor(cat);
   const nameLabel = document.getElementById("s-name-label");
-  if (nameLabel) nameLabel.textContent = cat === "bank" ? "Your name for this account" : "Name";
+  if (nameLabel) nameLabel.textContent = cat === "bank" ? "Your name for this account"
+    : cat === "bonds" ? "Bond name" : "Name";
   const ownerLabel = document.getElementById("s-owner-label");
   if (ownerLabel) ownerLabel.textContent = ["bank", "fd"].includes(cat) ? "Account holder" : "Owner";
   document.querySelectorAll("#s-details .subform").forEach((el) => {
@@ -17439,12 +17690,42 @@ window.bpAssetKinds = (keep) => {
   window.bpFdLinkView?.();
   window.bpNamePreview?.();
 };
+window.bpBondFormFreq = () => {
+  const sel = document.getElementById("bh-freq");
+  const wrap = document.getElementById("bh-freq-other-wrap");
+  if (!sel || !wrap) return;
+  wrap.style.display = sel.value === "Other" ? "" : "none";
+};
 window.bpAssetSave = async (id) => {
   const val = (key) => (document.getElementById(key)?.value || "").trim();
   const err = document.getElementById("aerr");
   err.textContent = "";
   const category = val("s-cat");
+  if (!category) {
+    err.textContent = "Pick a category first.";
+    return;
+  }
+  if (!id && category === "bonds") {
+    // Standalone bond portfolios are an existing case only. A bond lives in a
+    // demat; creating portfolios held outside one is deferred until that model
+    // is settled, so the form must not quietly create a second home for a bond.
+    err.textContent = "Bonds are added inside a Demat account. "
+      + "New standalone bond portfolios are not created from this screen.";
+    return;
+  }
   const subtype = val("s-kind");
+  if (!id && category === "demat" && subtype === "mutual fund") {
+    // A folio is an existing RTA account, not a new depository container. Fund
+    // units are added inside a demat's Mutual funds tab; new folio creation is
+    // deferred with the standalone bond case.
+    err.textContent = "Add fund units inside a Demat's Mutual funds tab. "
+      + "New mutual fund folios are not created from this screen.";
+    return;
+  }
+  if (!id && category === "fd" && !val("s-fd-account")) {
+    err.textContent = "Add a fixed deposit from its bank account's FDs section.";
+    return;
+  }
   const number = val("s-number");
   if (!val("s-name") && !val("s-inst") && !number) {
     err.textContent = "Give the asset a name, or enter the bank and account number.";
@@ -17548,7 +17829,8 @@ window.bpAssetSave = async (id) => {
     window.bpState = { ...(window.bpState || {}), account: fromAccount, asset: null, newCat: null };
     go("account");
   } else {
-    go("assets");
+    window.bpState = { ...(window.bpState || {}), asset: assetId, newCat: null };
+    go("asset");
   }
 };
 window.bpFdLink = async (id) => {
@@ -17598,6 +17880,59 @@ window.bpAssetSelectOff = () => {
   window.bpAssetSelecting = false;
   window.bpAssetSel = new Set();
   go("assets", { keepScroll: true });
+};
+// --- selecting bond holdings on an account page ---------------------------
+window.bpHoldingAsset = "";
+window.bpHoldingSel = new Set();
+window.bpHoldingSelectToggle = (assetId) => {
+  const id = String(assetId || window.bpState?.asset || "");
+  if (window.bpHoldingSelecting && String(window.bpHoldingAsset) === id) {
+    window.bpHoldingSelectOff();
+    return;
+  }
+  window.bpHoldingSelecting = true;
+  window.bpHoldingAsset = id;
+  window.bpHoldingSel = new Set();
+  window.bpAssetRefresh(id);
+};
+window.bpHoldingSelectOff = () => {
+  if (!window.bpHoldingSelecting) return;
+  window.bpHoldingSelecting = false;
+  window.bpHoldingSel = new Set();
+  const id = window.bpState?.asset || window.bpHoldingAsset;
+  if (id) window.bpAssetRefresh(id);
+};
+window.bpHoldingPick = (id, on) => {
+  const next = new Set(window.bpHoldingSel || []);
+  if (on) next.add(String(id));
+  else next.delete(String(id));
+  window.bpHoldingSel = next;
+  const button = document.getElementById("holding-bulk-delete");
+  if (button) {
+    button.disabled = !next.size;
+    button.textContent = holdingDeleteBarText(next.size);
+  }
+  const status = document.getElementById("holding-bulk-status");
+  if (status) status.textContent = next.size
+    ? `${next.size} selected` : "No holdings selected";
+};
+window.bpHoldingBulkDelete = async () => {
+  const ids = [...(window.bpHoldingSel || [])];
+  const assetId = window.bpHoldingAsset || window.bpState?.asset || "";
+  if (!ids.length || !assetId) return;
+  if (!confirm(holdingDeleteConfirmText(ids.length))) return;
+  const store = await import("./db.js");
+  const result = await bulkDeleteHoldings({ store, assetId, ids });
+  window.bpHoldingSelecting = false;
+  window.bpHoldingSel = new Set();
+  if (result.failed) {
+    alert(`Could not delete one holding: ${result.error || result.failed}. `
+      + "The rows already deleted stay deleted.");
+  } else if (result.snapshotError) {
+    alert(`The holdings were deleted, but the snapshot could not be saved: `
+      + `${result.snapshotError}`);
+  }
+  window.bpAssetRefresh(assetId);
 };
 window.bpAssetPick = (id, on) => {
   const next = new Set(window.bpAssetSel || []);
@@ -18225,7 +18560,7 @@ async function renderRealUpcoming(host) {
       d.setUTCDate(d.getUTCDate() + n);
       return d.toISOString().slice(0, 10);
     };
-    const items = assets.filter((a) => a.maturity_date).map((a) => {
+    const accountItems = assets.filter((a) => a.maturity_date).map((a) => {
       const cat = categoryOf(a);
       const m = assetMetrics(a, cat);
       const value = cat === "insurance"
@@ -18233,7 +18568,25 @@ async function renderRealUpcoming(host) {
         : (m.expectedAtMaturity !== null ? m.expectedAtMaturity : m.value);
       const days = Math.ceil((Date.parse(a.maturity_date) - Date.parse(today)) / 86400000);
       return { a, cat, m, value, date: a.maturity_date, days };
-    }).sort((x, y) => String(x.date).localeCompare(String(y.date)));
+    });
+    const holdingsByAccount = {};
+    for (const a of assets) {
+      if (["demat", "bonds"].includes(categoryOf(a))) {
+        holdingsByAccount[a.id] = await store.listHoldings(a.id);
+      }
+    }
+    // A bond lot's date lives on the holding, not the account. Add every lot,
+    // matured ones included, so the Matured tab and the Home link agree.
+    const bondItems = bondMaturityItems(assets, holdingsByAccount, today).map((item) => ({
+      a: { id: item.account.id, label: item.name, category: "bonds", classPart: "bond" },
+      cat: "bonds",
+      value: item.value,
+      date: item.date,
+      days: item.days,
+      bond: true,
+    }));
+    const items = [...accountItems, ...bondItems]
+      .sort((x, y) => String(x.date).localeCompare(String(y.date)));
     if (!items.length) {
       host.innerHTML = `<h1>Upcoming</h1>
         <div class="card pad"><b>No dates recorded.</b>
@@ -18273,7 +18626,8 @@ async function renderRealUpcoming(host) {
       <div class="card tl-bleed"><div class="timeline">${g.items.map((x) => {
         const d = new Date(x.date + "T00:00:00Z");
         const mon = d.toLocaleString("en-IN", { month: "short", timeZone: "UTC" }).toUpperCase();
-        const label = x.cat === "insurance" ? "policy amount" : "at maturity";
+        const label = x.cat === "insurance" ? "policy amount"
+          : x.bond ? "face value" : "at maturity";
         return `<a class="tl-row" href="#" onclick="${assetOpen(x.a)};return false">
           <div class="tl-rail"><span class="tl-dot" style="background:${catDot(x.cat)}"></span></div>
           <div class="tl-date"><span class="m">${mon}</span>
@@ -18309,9 +18663,10 @@ async function renderRealUpcoming(host) {
         ${chip("matured", `Matured (${matured.length})`)}
       </div>
       ${body}
-      <div class="muted" style="font-size:11.5px;margin-top:14px;line-height:1.5">
-        FDs and bonds show the amount expected at maturity. Insurance shows the policy
-        amount; net worth counts premiums paid, not the policy amount.</div>`;
+      <div class="upcoming-note">
+        FDs show the amount expected at maturity. Bonds show face value; the coupon and
+        its dates stay on the account. Insurance shows the policy amount; net worth counts
+        premiums paid, not the policy amount.</div>`;
   } catch (e) {
     if (/locked/i.test(String(e.message || e))) {
       host.innerHTML = lockedCard("Upcoming");

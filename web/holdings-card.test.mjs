@@ -7,9 +7,10 @@ import { bondAnalytics, bondInputsMissing, bondTermGaps, splitMatured }
   from "./bonds.js";
 import { summarizeHoldings } from "./holdings.js";
 import { bondBookSummary, bondCardHtml, bondCoverageText, bondDateLabel,
-  bondGapBannerHtml, bondHoldingGaps, bondRatingOf, bondRowView, bondSortValue,
-  moneyText } from "./bond-book.js";
+  bondGapBannerHtml, bondHoldingGaps, bondNeedsDetails, bondRatingOf, bondRowView,
+  bondSortValue, moneyText } from "./bond-book.js";
 import { bondGapBanner, bondImportOf, importAccountGaps } from "./import-flow.js";
+import { holdingDeleteBarText, holdingSelectionSummary } from "./holding-selection.js";
 import { escapeHtml as esc, jsArg } from "./escape.js";
 
 // The page's own holdings card, run with the module imports it calls. The
@@ -22,15 +23,18 @@ assert.ok(from >= 0 && to > from, "holdingsCard is in index.html");
 const holdingsCard = new Function(
   "window", "splitMatured", "summarizeHoldings", "bondAnalytics", "assetAtCost",
   "bondInputsMissing", "bondTermGaps", "bondHoldingGaps", "bondRatingOf",
+  "bondNeedsDetails", "holdingSelectionSummary", "holdingDeleteBarText",
   "importAccountGaps", "dateLabel", "bondGapBanner", "bondRowView",
   "bondSortValue", "bondCoverageText", "bondBookSummary", "bondImportOf",
   "currency", "bondCardHtml", "bondGapBannerHtml", "money", "esc", "jsArg",
   "bondFetchPanelBody",
   `${html.slice(from, to)}
    return holdingsCard;`,
-)({ bpBondSortState: null, bpGapAccountRows: [], bpBondFetchStatus: null },
+)({ bpBondSortState: null, bpGapAccountRows: [], bpBondFetchStatus: null,
+  bpHoldingSelecting: false, bpHoldingSel: new Set(), bpHoldingAsset: "" },
   splitMatured, summarizeHoldings, bondAnalytics, assetAtCost,
   bondInputsMissing, bondTermGaps, bondHoldingGaps, bondRatingOf,
+  bondNeedsDetails, holdingSelectionSummary, holdingDeleteBarText,
   importAccountGaps, bondDateLabel, bondGapBanner, bondRowView, bondSortValue,
   bondCoverageText, bondBookSummary, bondImportOf, () => "₹", bondCardHtml,
   bondGapBannerHtml, moneyText, esc, jsArg, () => "");
@@ -89,7 +93,7 @@ test("a cost-only lot beside a priced lot is shown held at cost", () => {
 
   const pricedCard = cardNamed(rendered, "7.40% TEST BOND 3 10 Feb 2030");
   const pricedValue = pricedCard.slice(pricedCard.indexOf('data-fact="market-value"'));
-  assert.match(pricedValue, /<span class="k">Market value<\/span>/);
+  assert.match(pricedValue, /<span class="k">Market value<button/);
   assert.ok(pricedValue.includes(`<span class="v ">${moneyText(81440000)}`),
     "the priced lot keeps its market value");
   assert.match(pricedValue, /from BSE/);
