@@ -488,6 +488,38 @@ test("a named movement needs a target carrying that BO ID", () => {
     targets: [{ assetId: "demat-1", accounts: ["1200000012345678"], rows: [] }] }), []);
 });
 
+test("an older CAS does not overwrite the units and values of a newer row", () => {
+  const parsed = {
+    asOf: "2026-10-31",
+    holdings: [casHolding()],
+    counts: { rows: 1, quarantined: 0 },
+    printedTotalPaise: 400000,
+  };
+  // The preview and the writer read one plan, so neither may hand over the
+  // snapshot while the account's date is newer.
+  for (const confirmed of [false, true]) {
+    const plan = casReplacePlan({ parsed, existing: [existingBroker()],
+      holdings: parsed.holdings, asOf: parsed.asOf, existingAsOf: "2026-11-05",
+      confirmed });
+    assert.equal(plan.ok, true);
+    const row = plan.rows.find((entry) => entry.security_id === ISIN_A);
+    assert.equal(row.quantity, 100);
+    assert.equal(row.value_paise, 1000000);
+    assert.equal(row.as_of, "2026-11-05");
+    assert.equal(plan.wouldDrop.length, 0);
+    assert.match(plan.warnings.join(" "), /units, value and date stay/);
+  }
+  // An undated file is older than any dated account. It may add rows, but it
+  // must not overwrite this one or stamp today on it.
+  const undated = casReplacePlan({ parsed: { ...parsed, asOf: "" },
+    existing: [existingBroker()], holdings: parsed.holdings, asOf: "",
+    existingAsOf: "2026-11-05", confirmed: true });
+  const kept = undated.rows.find((entry) => entry.security_id === ISIN_A);
+  assert.equal(kept.quantity, 100);
+  assert.equal(kept.value_paise, 1000000);
+  assert.equal(kept.as_of, "2026-11-05");
+});
+
 test("a manual target takes an unnamed movement even with no row", () => {
   const event = { isin: ISIN_A, side: "debit", quantity: 2 };
   const targets = [{ assetId: "demat-1", accounts: [], rows: [] }];

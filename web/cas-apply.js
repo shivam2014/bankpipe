@@ -8,6 +8,7 @@ import { casTotals } from "./cas.js";
 import { bondHomeOf, bondMaturity, carryBrokerFields, isLiveBondRow } from "./bonds.js";
 import { boId } from "./bo-id.js";
 import { folioKey, normalizeFolio } from "./folio.js";
+import { compareAsOf } from "./import-flow.js";
 
 // The month words a bond label can already carry. `en-IN` prints September as
 // "Sept", four letters, so the old three-letter guard missed it and appended
@@ -1069,13 +1070,13 @@ export function casApplyRows({ existing = [], holdings = [], asOf = "",
  * argument, so no later import inherits it. Movements are applied to the rows
  * this plan will write, so the sale a person sees is the sale stored.
  * @param {{parsed?: object, existing?: Array<object>, holdings?: Array<object>,
- *   events?: Array<object>, assetId?: string, asOf?: string, confirmed?: boolean,
- *   merge?: boolean, safety?: object, accounts?: Array<string>,
+ *   events?: Array<object>, assetId?: string, asOf?: string, existingAsOf?: string,
+ *   confirmed?: boolean, merge?: boolean, safety?: object, accounts?: Array<string>,
  *   route?: boolean, manualTarget?: boolean, replaceWithoutTotal?: boolean}} input
  * @returns {object}
  */
 export function casReplacePlan({ parsed = {}, existing = [], holdings = [], events = null,
-  assetId = "", asOf = parsed?.asOf || "", confirmed = false, merge = false,
+  assetId = "", asOf = parsed?.asOf || "", existingAsOf = "", confirmed = false, merge = false,
   safety = null, accounts = [], route = false, manualTarget = false,
   replaceWithoutTotal = false } = {}) {
   const verdict = safety || casSafety(parsed);
@@ -1108,11 +1109,40 @@ export function casReplacePlan({ parsed = {}, existing = [], holdings = [], even
   const proof = verdict.totalPrinted === true
     || (replaceWithoutTotal === true && verdict.totalPrinted === false
       && (verdict.reasons || []).length === 0);
-  const preserveAbsent = merge || !(confirmed && proof && printedHoldings);
-  const applied = casApplyRows({ existing, holdings, asOf, preserveAbsent,
-    keepAbsent: eventIsins, saleIsins });
-  // A folio account merges by design, so it never offers to remove a row.
-  const wouldDrop = merge ? [] : (applied.wouldDrop || []);
+  // A statement owns the account snapshot only when its own date is strictly
+  // newer than the date the account is valued as on. An older or undated file
+  // may add rows the account does not hold and fill empty fields; it must never
+  // move the units, value or row date of a row already on file. The preview and
+  // the writer share this decision because both call this planner.
+  const newerSnapshot = !existingAsOf
+    || compareAsOf(asOf, existingAsOf).relation === "newer";
+  const heldByIsin = new Set();
+  if (!newerSnapshot) {
+    for (const row of existing || []) {
+      if (row.disposed_at) continue;
+      if (!((Number(row.quantity) || 0) > 0)) continue;
+      const isin = String(row.security_id || row.isin || "").toUpperCase();
+      if (isin) heldByIsin.add(isin);
+    }
+  }
+  // Filter by the same expression casApplyRows uses to name a parsed row, so a
+  // row it cannot match is still handed over instead of vanishing.
+  const snapshotHoldings = newerSnapshot ? holdings : (holdings || []).filter((holding) =>
+    !heldByIsin.has(String(holding?.isin || holding?.security_id || "").toUpperCase()));
+  // A stale statement cannot delete a row it does not name either: the gate
+  // keeps every row on file, whichever plan the caller asked for.
+  const preserveAbsent = !newerSnapshot || merge
+    || !(confirmed && proof && printedHoldings);
+  const applied = casApplyRows({ existing, holdings: snapshotHoldings, asOf,
+    preserveAbsent, keepAbsent: eventIsins, saleIsins });
+  // A folio account merges by design, and a gated plan never offers a removal.
+  const wouldDrop = newerSnapshot && !merge ? (applied.wouldDrop || []) : [];
+  const warnings = [...(applied.warnings || [])];
+  if (!newerSnapshot && heldByIsin.size) {
+    warnings.push(`The rows on file are valued as on ${existingAsOf}, and this statement `
+      + `is ${asOf ? `dated ${asOf}` : "undated"}. Their units, value and date stay; `
+      + "the file can only add rows the account does not hold.");
+  }
   const wouldDropPaise = wouldDrop.reduce((total, row) =>
     total + (Number(row.value_paise) || 0), 0);
   // An event already on file was applied by an earlier import. The holdings
@@ -1144,7 +1174,7 @@ export function casReplacePlan({ parsed = {}, existing = [], holdings = [], even
   if (!movements.length) {
     return { ok: true, blocked: false, safety: verdict, preserveAbsent, ...applied,
       wouldDrop, wouldDropPaise, events: [], sold: [], conflicts: [],
-      warnings: applied.warnings || [] };
+      warnings };
   }
   const result = applyCasEvents(baseRows, movements, { asOf, assetId, accounts, route,
     manualTarget, known: parsed?.holdings || [] });
@@ -1156,7 +1186,7 @@ export function casReplacePlan({ parsed = {}, existing = [], holdings = [], even
     sold: result.sold,
     skipped: result.skipped,
     conflicts: result.conflicts,
-    warnings: [...(applied.warnings || []), ...(result.warnings || [])],
+    warnings: [...warnings, ...(result.warnings || [])],
   };
 }
 

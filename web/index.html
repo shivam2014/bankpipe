@@ -13975,7 +13975,11 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
       // One rule for the writer and the rest of the app: a legacy `type: "mf"`
       // account is a folio even when its subtype is blank.
       const folioAccount = isFolioAccount(asset);
-      const preview = casReplacePlan({ parsed: cas, existing, holdings, asOf,
+      // The planner compares the file's own date, not the fallback to today:
+      // an undated file must never look newer than the account it would replace.
+      const existingAsOf = String(metaOf(asset).holdings_as_of || "").slice(0, 10);
+      const preview = casReplacePlan({ parsed: cas, existing, holdings,
+        asOf: cas.asOf || "", existingAsOf,
         events, assetId, merge: folioAccount,
         accounts: boIdsOf.get(assetId) || [], route: true, safety,
         manualTarget: !!manualTargetId && manualTargetId === assetId });
@@ -14077,7 +14081,10 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
       // One rule for the writer and the rest of the app: a legacy `type: "mf"`
       // account is a folio even when its subtype is blank.
       const folioAccount = isFolioAccount(asset);
-      const plan = casReplacePlan({ parsed: cas, existing, holdings, asOf,
+      // Same two values the preview read, so the row it showed is the row stored.
+      const existingAsOf = String(metaOf(asset).holdings_as_of || "").slice(0, 10);
+      const plan = casReplacePlan({ parsed: cas, existing, holdings,
+        asOf: cas.asOf || "", existingAsOf,
         events, assetId,
         confirmed: allowAbsentRemoval && confirmed && !movementsOnly, merge: folioAccount,
         accounts: boIdsOf.get(assetId) || [], route: true, safety,
