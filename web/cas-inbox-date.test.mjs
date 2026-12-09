@@ -158,6 +158,20 @@ test("a custody date moves the flow watermark back and the later buy lands", asy
   assert.equal(after[0].quantity, 11, "8 held on 31 October plus the 4 November buy");
 });
 
+test("an undated CAS over a provisional estimate leaves the account undated", async () => {
+  await freshStore({ holdings_source: "digifinn", holdings_as_of: "2026-11-04",
+    holdings_provisional: "1", flow_source: "digifinn",
+    flow_as_of: "2026-11-04" }, [row(ISIN_A, 3, "")]);
+  const out = await applyLikePage(parsedFor("", 8));
+  const live = out.rows.filter((item) => !item.disposed_at);
+  assert.equal(live[0].quantity, 8);
+  assert.equal(live[0].as_of, "", "the undated statement does not date its row");
+  assert.equal(out.meta.holdings_as_of, "",
+    "the undated statement does not claim the estimate date");
+  assert.equal(out.meta.flow_as_of, "");
+  assert.equal(out.meta.holdings_source, "cas");
+});
+
 test("an undated new row is stored without a date, not today", async () => {
   await freshStore({ holdings_source: "cas", holdings_as_of: "2026-11-05" },
     [row(ISIN_A, 10, "2026-11-05")]);

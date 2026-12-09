@@ -33,14 +33,14 @@ test("the confirm copy names a reflected sale and the disagreement", () => {
   const copy = casConfirmCopy({
     depository: "CDSL", statementAsOf: "2026-10-31", accountAsOf: "2026-11-05",
     incoming: 1, adding: 0, replacing: 0, keeping: 1, removing: 0, staying: 0,
-    stale: true, reflectedDebits: 1, conflicts: 1,
+    stale: true, reflectedKinds: { sale: 1 }, conflicts: 1,
   });
   assert.equal(copy.title, "Keep the account as it is and import the CDSL statement?");
   assert.equal(copy.detail, "The account is valued as on 2026-11-05, and the statement is "
     + "dated 2026-10-31. The holding it names that is already on file is not replaced by "
     + "this file's units, value or date. No new holding will be added. The statement's "
-    + "1 sale or transfer is already reflected in the row on file, so the units do not "
-    + "change. The report on file disagrees about the units.");
+    + "1 sale is already reflected in the row on file, so the units do not change. "
+    + "The report on file disagrees about the units.");
   assert.equal(copy.action, "Keep and import");
 });
 
@@ -48,13 +48,13 @@ test("the confirm copy says an applied sale will be recorded", () => {
   const copy = casConfirmCopy({
     depository: "CDSL", statementAsOf: "2026-11-05", accountAsOf: "2026-10-31",
     incoming: 1, adding: 0, replacing: 0, keeping: 1, removing: 0, staying: 0,
-    stale: true, appliedDebits: 1,
+    stale: true, appliedKinds: { sale: 1 },
   });
   assert.equal(copy.title, "Import the CDSL statement and apply 1 sale?");
   assert.equal(copy.detail, "The account is valued as on 2026-10-31, and the statement is "
     + "dated 2026-11-05. The holding it names that is already on file is not replaced by "
     + "this file's units, value or date. No new holding will be added. The statement's "
-    + "1 sale or transfer will be recorded.");
+    + "1 sale will be recorded.");
   assert.equal(copy.action, "Apply and import");
 });
 
@@ -62,7 +62,7 @@ test("the confirm copy calls a purchase a purchase", () => {
   const copy = casConfirmCopy({
     depository: "CDSL", statementAsOf: "2026-11-05", accountAsOf: "2026-10-31",
     incoming: 1, adding: 0, replacing: 0, keeping: 1, removing: 0, staying: 0,
-    stale: true, appliedCredits: 1,
+    stale: true, appliedKinds: { purchase: 1 },
   });
   assert.equal(copy.title, "Import the CDSL statement and apply 1 purchase?");
   assert.equal(copy.detail, "The account is valued as on 2026-10-31, and the statement is "
@@ -70,6 +70,30 @@ test("the confirm copy calls a purchase a purchase", () => {
     + "this file's units, value or date. No new holding will be added. The statement's "
     + "1 purchase will be recorded.");
   assert.equal(copy.action, "Apply and import");
+});
+
+test("the confirm copy labels a transfer in, a transfer out and an unknown movement", () => {
+  const base = { depository: "CDSL", statementAsOf: "2026-11-05",
+    accountAsOf: "2026-10-31", incoming: 1, keeping: 1, stale: true };
+  const inbound = casConfirmCopy({ ...base, appliedKinds: { "transfer-in": 1 } });
+  assert.equal(inbound.title, "Import the CDSL statement and apply 1 transfer in?");
+  assert.match(inbound.detail, /The statement's 1 transfer in will be recorded\./);
+  const outbound = casConfirmCopy({ ...base, appliedKinds: { "transfer-out": 1 } });
+  assert.equal(outbound.title, "Import the CDSL statement and apply 1 transfer out?");
+  assert.match(outbound.detail, /The statement's 1 transfer out will be recorded\./);
+  const neutral = casConfirmCopy({ ...base, appliedKinds: { movement: 1 } });
+  assert.equal(neutral.title, "Import the CDSL statement and apply 1 movement?");
+  assert.match(neutral.detail, /The statement's 1 movement will be recorded\./);
+});
+
+test("the confirm copy names the linked cost record and its units", () => {
+  const copy = casConfirmCopy({
+    depository: "CDSL", statementAsOf: "2026-11-05", accountAsOf: "2026-10-31",
+    incoming: 1, keeping: 1, stale: true, appliedKinds: { sale: 1 },
+    linked: [{ label: "Cost portfolio A", units: 20 }],
+  });
+  assert.match(copy.detail,
+    /The statement's 1 sale will be recorded\. This also reduces the linked cost record Cost portfolio A by 20 units\./);
 });
 
 test("the confirm copy still describes a replace for a newer statement", () => {

@@ -10,39 +10,55 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
  * The heading, detail and button the confirm dialog shows.
  * @param {{depository?: string, statementAsOf?: string, accountAsOf?: string,
  *   incoming?: number, adding?: number, replacing?: number, keeping?: number,
- *   removing?: number, staying?: number, stale?: boolean, appliedDebits?: number,
- *   appliedCredits?: number, reflectedDebits?: number, reflectedCredits?: number,
- *   conflicts?: number}} input
+ *   removing?: number, staying?: number, stale?: boolean,
+ *   appliedKinds?: object, reflectedKinds?: object,
+ *   linked?: Array<{label: string, units: number}>, conflicts?: number}} input
  * @returns {{title: string, detail: string, action: string}}
  */
 export function casConfirmCopy({ depository = "", statementAsOf = "", accountAsOf = "",
   incoming = 0, adding = 0, replacing = 0, keeping = 0, removing = 0, staying = 0,
-  stale = false, appliedDebits = 0, appliedCredits = 0, reflectedDebits = 0,
-  reflectedCredits = 0, conflicts = 0 } = {}) {
+  stale = false, appliedKinds = {}, reflectedKinds = {}, linked = [],
+  conflicts = 0 } = {}) {
   const source = depository ? `${depository} ` : "";
-  const debitText = (n) => `${n} sale${n === 1 ? "" : "s"} or `
-    + `transfer${n === 1 ? "" : "s"}`;
-  const creditText = (n) => `${n} purchase${n === 1 ? "" : "s"}`;
-  const combined = (...parts) => parts.filter(Boolean).join(" and ");
-  const appliedCount = appliedDebits + appliedCredits;
-  const reflectedCount = reflectedDebits + reflectedCredits;
+  const KIND_WORDS = {
+    purchase: ["purchase", "purchases"],
+    sale: ["sale", "sales"],
+    "transfer-in": ["transfer in", "transfers in"],
+    "transfer-out": ["transfer out", "transfers out"],
+    movement: ["movement", "movements"],
+  };
+  const kindList = (counts = {}) => {
+    const parts = [];
+    for (const kind of Object.keys(KIND_WORDS)) {
+      const n = Number(counts[kind]) || 0;
+      if (!n) continue;
+      const [one, many] = KIND_WORDS[kind];
+      parts.push(`${n} ${n === 1 ? one : many}`);
+    }
+    return parts.join(" and ");
+  };
+  const kindTotal = (counts = {}) => Object.values(counts)
+    .reduce((sum, n) => sum + (Number(n) || 0), 0);
+  const appliedText = kindList(appliedKinds);
+  const reflectedText = kindList(reflectedKinds);
+  const appliedCount = kindTotal(appliedKinds);
+  const reflectedCount = kindTotal(reflectedKinds);
+  const linkedText = linked.length
+    ? `This also reduces ${linked.map((item) =>
+      `the linked cost record ${item.label} by ${item.units} `
+      + `unit${item.units === 1 ? "" : "s"}`).join(" and ")}.`
+    : "";
   const movementText = [
-    appliedCount
-      ? `The statement's ${combined(appliedDebits ? debitText(appliedDebits) : "",
-        appliedCredits ? creditText(appliedCredits) : "")} will be recorded.` : "",
-    reflectedCount
-      ? `The statement's ${combined(reflectedDebits ? debitText(reflectedDebits) : "",
-        reflectedCredits ? creditText(reflectedCredits) : "")} ${
-        reflectedCount === 1 ? "is" : "are"} already reflected in the row on file, `
-        + "so the units do not change." : "",
+    appliedText ? `The statement's ${appliedText} will be recorded.` : "",
+    reflectedText ? `The statement's ${reflectedText} ${
+      reflectedCount === 1 ? "is" : "are"} already reflected in the row on file, so the `
+      + "units do not change." : "",
+    linkedText,
     conflicts ? "The report on file disagrees about the units." : "",
   ].filter(Boolean).join(" ");
   const movementSuffix = movementText ? ` ${movementText}` : "";
-  const appliedTitle = combined(
-    appliedDebits ? `${appliedDebits} sale${appliedDebits === 1 ? "" : "s"}` : "",
-    appliedCredits ? `${appliedCredits} purchase${appliedCredits === 1 ? "" : "s"}` : "");
-  const title = (base) => appliedTitle
-    ? `Import the ${source}statement and apply ${appliedTitle}?`
+  const title = (base) => appliedText
+    ? `Import the ${source}statement and apply ${appliedText}?`
     : base;
   if (!stale) {
     return {

@@ -13981,10 +13981,9 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
     let staying = 0;
     let stale = false;
     let staleAsOf = "";
-    let appliedDebits = 0;
-    let appliedCredits = 0;
-    let reflectedDebits = 0;
-    let reflectedCredits = 0;
+    const appliedKinds = {};
+    const reflectedKinds = {};
+    const linkedWrites = [];
     let conflictCount = 0;
     const wouldDrop = [];
     for (const [assetId, holdings] of byAsset) {
@@ -14024,17 +14023,25 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
       }
       for (const event of preview.events || []) {
         if (event.status === "already") continue;
-        const debit = event.side !== "credit";
-        if (event.status === "reflected") {
-          if (debit) reflectedDebits += 1;
-          else reflectedCredits += 1;
-        } else if (debit) {
-          appliedDebits += 1;
-        } else {
-          appliedCredits += 1;
-        }
+        const kind = ["purchase", "sale", "transfer-in", "transfer-out"]
+          .includes(event.kind) ? event.kind : "movement";
+        const bucket = event.status === "reflected" ? reflectedKinds : appliedKinds;
+        bucket[kind] = (bucket[kind] || 0) + 1;
       }
       conflictCount += (preview.conflicts || []).length;
+      const linkedPortfolios = linkedCostPortfolios(assetId, accounts, rowsOf)
+        .map((account) => ({ account, rows: rowsOf(account.id) }));
+      const linkedPlan = planLinkedSales({ dematPlan: preview, dematAssetId: assetId,
+        asOf: casRowStampDate(cas, today), portfolios: linkedPortfolios });
+      for (const entry of linkedPlan.portfolios) {
+        const units = (entry.plan.sold || []).reduce((sum, row) =>
+          sum + (Number(row.disposed_quantity) || 0), 0);
+        if (!units) continue;
+        const label = entry.account.label || entry.account.id;
+        const prior = linkedWrites.find((item) => item.label === label);
+        if (prior) prior.units += units;
+        else linkedWrites.push({ label, units });
+      }
     }
     const replaceGate = replacing && !confirmed && !movementsOnly;
     // A statement that printed no total cannot prove it lists the whole account.
@@ -14089,7 +14096,7 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
         statementAsOf: String(cas.asOf || "").slice(0, 10),
         accountAsOf: staleAsOf, incoming, adding, replacing: ownedReplacing,
         keeping, removing, staying, stale,
-        appliedDebits, appliedCredits, reflectedDebits, reflectedCredits,
+        appliedKinds, reflectedKinds, linked: linkedWrites,
         conflicts: conflictCount });
       ask.scrollIntoView({ block: "nearest", behavior: "smooth" });
       return;

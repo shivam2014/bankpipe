@@ -388,6 +388,11 @@ test("the printed-total dialog keeps its replace path", () => {
   assert.match(html, /ask\.innerHTML = casConfirmHtml\(\{/);
 });
 
+test("the confirm learns the linked cost writes from the same plan", () => {
+  assert.match(html, /const linkedPlan = planLinkedSales\(\{ dematPlan: preview,/);
+  assert.match(html, /linked: linkedWrites/);
+});
+
 test("the CAS writer dates the account from the statement, never from today", () => {
   assert.match(html, /const nextMeta = \{ \.\.\.casNextAccountMeta\(meta, \{/);
 });

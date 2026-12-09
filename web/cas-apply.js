@@ -1077,14 +1077,17 @@ export function casAccountAsOf(meta = {}) {
 }
 
 /**
- * The account meta after a CAS import. One rule per field:
+ * The account meta after a CAS statement import. One rule per field:
  * - holdings source and date: the statement owns them only when the plan owns
  *   the snapshot or the account is a buy-only estimate; a stale file leaves the
- *   newer owner's source and date.
+ *   newer owner's source and date. An undated statement blanks the date; it
+ *   never claims the estimate's date or today.
  * - flow date: follows the custody date when the statement owns it, so a buy
  *   after the custody date is re-imported. A stale file leaves it alone.
  * - identity date: never moves backwards; a CAS always owns the identity.
  * - provisional flag: cleared when a custody file owns the snapshot.
+ * This rule is for CAS statement imports only. The manual holdings path and the
+ * bond CSV path still stamp their own date on a CAS account.
  * @param {object} meta the pre-import account meta
  * @param {{asOf?: string, owns?: boolean, provisional?: boolean,
  *   depository?: string}} input
@@ -1093,7 +1096,6 @@ export function casAccountAsOf(meta = {}) {
 export function casNextAccountMeta(meta = {}, { asOf = "", owns = false,
   provisional = false, depository = "" } = {}) {
   const day = String(asOf || "").slice(0, 10);
-  const currentAsOf = String(meta.holdings_as_of || "").slice(0, 10);
   const writesSnapshot = owns || provisional;
   const next = { ...meta,
     identity_source: "cas",
@@ -1101,10 +1103,10 @@ export function casNextAccountMeta(meta = {}, { asOf = "", owns = false,
     broker_only: "0" };
   if (writesSnapshot) {
     next.holdings_source = "cas";
-    next.holdings_as_of = day || currentAsOf;
+    next.holdings_as_of = day;
     delete next.holdings_provisional;
-    if (next.holdings_as_of && (meta.flow_source || meta.flow_as_of)) {
-      next.flow_as_of = next.holdings_as_of;
+    if (meta.flow_source || meta.flow_as_of) {
+      next.flow_as_of = day;
     }
   }
   if (depository) next.depository = depository;
