@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { parsePortfolioMatrix } from "./digifinn-reports.js";
 import { parseZerodhaHoldings, parseZerodhaHoldingsSheets } from "./zerodha.js";
-import { unreadableMessage, isReportPhrase, isTotalLabel } from "./table-schema.js";
+import { unreadableMessage, isReportPhrase, isTotalLabel, isFooterPhrase }
+  from "./table-schema.js";
 import { ZERODHA_HEADER, ZERODHA_ROW, ZERODHA_MISSING_ISIN,
   ZERODHA_SECURITY_WITH_REPORT_WORD, ZERODHA_SECURITY_WITH_REPORT_WORD_VALID,
   ZERODHA_SECURITY_WITH_OLD_REPORT_WORD, ZERODHA_SECURITY_WITH_OLD_REPORT_WORD_VALID,
@@ -28,6 +29,14 @@ test("a report phrase is the whole label, not a word inside a name", () => {
   assert.equal(isReportPhrase("This is a computer generated report"), true);
   assert.equal(isReportPhrase("Invested Value:"), true);
   assert.equal(isReportPhrase("Invested Value."), true);
+  assert.equal(isReportPhrase("Invested Value;"), true);
+});
+
+test("a footer phrase names a report and carries a date", () => {
+  assert.equal(isFooterPhrase("Report generated on 26 Oct 2026"), true);
+  assert.equal(isFooterPhrase("Statement as on 26 Oct 2026"), true);
+  assert.equal(isFooterPhrase("HDFC Investment Trust"), false);
+  assert.equal(isFooterPhrase("9.50% TEST BOND 31 DEC 2030"), false);
 });
 
 test("any label that starts with a total prefix is a total", () => {

@@ -408,17 +408,28 @@ const REPORT_LABELS = new Set([
 
 /**
  * A report line names itself with the whole label, never a word inside one.
- * A printed colon or full stop is punctuation, not part of the name.
+ * A printed punctuation mark is punctuation, not part of the name.
  */
 export function isReportPhrase(value) {
-  const label = text(value).toLowerCase().replace(/[.:]+$/, "").trim();
+  const label = text(value).toLowerCase().replace(/[^\p{L}\p{N}]+$/u, "");
   return REPORT_LABELS.has(label);
 }
 
-/** A security name is not a total, a report phrase or a date. */
+// A footer names a report and carries its date. A security can carry a date as
+// its maturity, but it does not name itself a report.
+const FOOTER_WORD = /\b(?:report|statement|generated|as\s+on)\b/i;
+
+/** True for a footer phrase that names a report and carries a date. */
+export function isFooterPhrase(value) {
+  const s = text(value);
+  return !!s && FOOTER_WORD.test(s) && isDateLike(s);
+}
+
+/** A security name is not a total, a report phrase, a footer or a date. */
 export function isSecurityName(value) {
   const s = text(value);
-  return !!s && !isTotalLabel(s) && !isReportPhrase(s) && !isDateOnly(s);
+  return !!s && !isTotalLabel(s) && !isReportPhrase(s) && !isFooterPhrase(s)
+    && !isDateOnly(s);
 }
 
 /** A plain number in the ISIN column is a footer token, not an ISIN attempt. */
