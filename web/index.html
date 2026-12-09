@@ -1718,7 +1718,8 @@ import { hardReload, reloadMessage } from "./reload.js";
 import { reorderByChain } from "./ledger.js";
 import { reorderLine } from "./reorder-line.js";
 import { balanceRunsFromSheet } from "./balance-formula.js";
-import { choosePdfBlock, duplicateFile, accountLabel } from "./batch.js";
+import { choosePdfBlock, duplicateFile, accountLabel, batchPressOwner,
+  bankRowOwnsPress } from "./batch.js";
 import { buildReport, sheetReport, diagnosticsFileName, shape } from "./diagnostics.js";
 import { CATEGORIES, categoryOf, categoryLabel, typesFor, assetValue, totalAssets, groupAssets, assetSections, allocationGroups, allocationByClass, assetClassParts, classPage, holdingClass, holdingValue, assetAtCost, isFundAccount, isImportAccount, isDepositoryAccount, importFillPlan } from "./assets.js";
 import { isCostRecord, liveDemats, unattachedCostRecords, costRecordTasks,
@@ -9756,6 +9757,11 @@ function bpImportBankRowHtml(entry) {
   const state = bpBatchState();
   const accounts = state.accounts || [];
   const status = bpImportBankStatus(entry);
+  // The bar hides for a single ready file, so that file's row carries the one
+  // press. `bankRowOwnsPress` asks the same decision the bar uses, which keeps
+  // a second press off the row the moment another ready or waiting file joins.
+  const press = bankRowOwnsPress(entry, bpImportQueueCounts(),
+    !!(bpImportInboxState().batchBusy || state.busy));
   const label = accountLabel(entry, accounts);
   const creating = status.key === "ready" && entry.accountId === "__new__";
   const target = creating
@@ -9770,6 +9776,10 @@ function bpImportBankRowHtml(entry) {
   const locked = status.key === "password";
   const wrong = locked && entry.passwordWrong;
   const actions = [];
+  if (press) {
+    actions.push(`<button class="btn primary"
+      onclick="bpImportQueueImport()">Import this file</button>`);
+  }
   if (status.key === "account") {
     actions.push(`<button class="btn primary"
       onclick="bpBatchSetAccount(${entry.id}, '__new__')">Create ${
@@ -9959,10 +9969,10 @@ function bpImportBatchBarHtml() {
   const busy = !!(state.batchBusy || window.bpBatch?.busy);
   // The bar runs ready files. When nothing can run, the rows already say what
   // each one needs; an inert bar with a disabled primary only repeats them.
-  if (!counts.ready && !busy) return "";
-  // One ready file is not a batch. Its row carries the import press, so a
-  // second "1 ready" block would only restate it.
-  if (counts.ready === 1 && !counts.waiting && !busy) return "";
+  // One ready file with nothing waiting is not a batch either: its row owns the
+  // press. `batchPressOwner` is the one place that decides between the two, so
+  // the row and the bar never offer the same press at once.
+  if (batchPressOwner(counts, busy) !== "bar") return "";
   const waiting = waitingText(counts);
   return `<div class="import-batchbar" aria-busy="${busy ? "true" : "false"}">
     <div class="import-batchbar-copy"><b>${counts.ready} ready${
@@ -10072,8 +10082,9 @@ window.bpImportQueueImport = async () => {
   if (!plans.length && !banks.length) return;
   const receiptsBefore = (state.receipts || []).length;
   state.batchBusy = true;
-  const importing = `Importing ${plans.reduce((total, plan) => total + plan.files.length, 0)
-    + banks.length} files…`;
+  const total = plans.reduce((sum, plan) => sum + plan.files.length, 0)
+    + banks.length;
+  const importing = `Importing ${total} file${total === 1 ? "" : "s"}…`;
   bpImportInboxStatus(importing);
   bpImportInboxRender();
   // A failed plan or a no-work plan leaves its own sentence in the status. The

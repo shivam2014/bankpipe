@@ -36,6 +36,27 @@ export function duplicateFile(entries) {
   return entries;
 }
 
+// Where the single import press lives. One ready file with nothing waiting is
+// not a batch: its row carries the press and the bar stays hidden, because a
+// "1 ready" bar would only restate the row. Two or more ready files, or a
+// ready file with others still waiting, need the bar. One answer for both
+// places means the row and the bar can never offer the same press at once.
+export function batchPressOwner(counts, busy = false) {
+  if (busy) return "bar";
+  const ready = Number(counts?.ready) || 0;
+  const waiting = Number(counts?.waiting) || 0;
+  if (ready === 1 && !waiting) return "row";
+  return ready ? "bar" : "";
+}
+
+// A bank row owns the press only when it is the one file the bar would run on
+// its own. A row that is still reading, waiting on a password or account, or a
+// duplicate of an earlier file never presses.
+export function bankRowOwnsPress(entry, counts, busy = false) {
+  return batchPressOwner(counts, busy) === "row"
+    && entry?.status === "ready" && !entry?.duplicateOf;
+}
+
 // "PNB savings · …7585". The account is the destination the row will use; a
 // row waiting on "Create …" has no account yet, so the label is empty.
 export function accountLabel(entry, accounts) {

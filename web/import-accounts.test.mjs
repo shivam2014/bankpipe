@@ -1124,7 +1124,7 @@ test("the history summary counts finished files, not only writes", () => {
 
 test("the bar renders only when a ready file can run", () => {
   const bar = between("function bpImportBatchBarHtml", "function bpImportInboxRender");
-  assert.match(bar, /if \(!counts\.ready && !busy\) return ""/,
+  assert.match(bar, /if \(batchPressOwner\(counts, busy\) !== "bar"\) return ""/,
     "a bar with nothing to run is not drawn");
   assert.match(bar, /importButtonLabel\(counts\.ready\)/);
   assert.match(bar, /counts\.ready && !busy \? "" : " disabled"/);
@@ -1487,13 +1487,19 @@ test("a weak overlap is recommended and every candidate opens its holdings", () 
 
 test("one ready file is not a batch", () => {
   const bar = between("function bpImportBatchBarHtml", "function bpImportInboxRender");
-  assert.match(bar, /if \(counts\.ready === 1 && !counts\.waiting && !busy\) return ""/,
+  assert.match(bar, /if \(batchPressOwner\(counts, busy\) !== "bar"\) return ""/,
     "a single ready file hides the one-file batch bar");
   const actions = between("function bpImportPlanActions", "function bpImportPlanRowHtml");
   assert.match(actions, /status\.key === "ready"/);
   assert.match(actions, /bpImportApplyPlan/);
   assert.match(actions, /Import this file/,
     "the row carries the press the bar used to hold");
+  const bank = between("function bpImportBankRowHtml", "function bpImportBankRows");
+  assert.match(bank, /bankRowOwnsPress\(entry, bpImportQueueCounts\(\)/,
+    "the bank row asks the same owner for the single press");
+  assert.match(bank,
+    /if \(press\) \{\s*actions\.push\(`<button class="btn primary"\s*onclick="bpImportQueueImport\(\)">Import this file<\/button>`\);/,
+    "a ready bank statement no longer waits on a hidden bar");
 });
 
 test("a finished import opens the account it wrote into", () => {

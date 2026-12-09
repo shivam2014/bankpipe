@@ -4,7 +4,8 @@ import { readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { choosePdfBlock, duplicateFile, accountLabel } from "./batch.js";
+import { choosePdfBlock, duplicateFile, accountLabel, batchPressOwner,
+  bankRowOwnsPress } from "./batch.js";
 
 const block = (number, count) => ({
   number,
@@ -59,6 +60,65 @@ test("accountLabel names the destination with its last four digits", () => {
   assert.equal(accountLabel({ guessId: "pnb-savings" }, accounts), "PNB savings · …7585");
   assert.equal(accountLabel({ accountId: "__new__" }, accounts), "");
   assert.equal(accountLabel({ accountId: "missing" }, accounts), "");
+});
+
+// --- where the one import press lives ---------------------------------------
+
+const bankEntry = (over = {}) => ({ id: 1, name: "statement.csv",
+  status: "ready", duplicateOf: 0, ...over });
+const countsFor = (entries) => ({
+  ready: entries.filter((entry) => entry.status === "ready" && !entry.duplicateOf).length,
+  waiting: entries.filter((entry) =>
+    ["locked", "needs-account", "error"].includes(entry.status)).length,
+});
+
+test("one ready bank statement carries the press and hides the batch bar", () => {
+  const entries = [bankEntry()];
+  const counts = countsFor(entries);
+  assert.equal(batchPressOwner(counts), "row");
+  assert.equal(bankRowOwnsPress(entries[0], counts), true);
+});
+
+test("two ready statements bring the bar back and leave the rows unarmed", () => {
+  const entries = [bankEntry({ id: 1 }),
+    bankEntry({ id: 2, name: "second.csv" })];
+  const counts = countsFor(entries);
+  assert.equal(batchPressOwner(counts), "bar");
+  assert.equal(bankRowOwnsPress(entries[0], counts), false);
+  assert.equal(bankRowOwnsPress(entries[1], counts), false);
+});
+
+test("a waiting file keeps the press in the bar, not on the ready row", () => {
+  const entries = [bankEntry(), bankEntry({ id: 2, status: "locked" })];
+  const counts = countsFor(entries);
+  assert.equal(batchPressOwner(counts), "bar");
+  assert.equal(bankRowOwnsPress(entries[0], counts), false);
+});
+
+test("an empty, busy or duplicate queue never arms a row", () => {
+  assert.equal(batchPressOwner({ ready: 0, waiting: 0 }), "");
+  assert.equal(batchPressOwner({ ready: 1, waiting: 0 }, true), "bar");
+  assert.equal(bankRowOwnsPress(bankEntry({ duplicateOf: 1 }),
+    { ready: 1, waiting: 0 }), false);
+});
+
+test("the bar and the bank row ask one press owner", () => {
+  const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+  const between = (start, end) => {
+    const from = html.indexOf(start);
+    const to = html.indexOf(end, from + start.length);
+    assert.ok(from >= 0 && to > from, `could not read ${start} … ${end}`);
+    return html.slice(from, to);
+  };
+  const bar = between("function bpImportBatchBarHtml", "function bpImportInboxRender");
+  assert.match(bar, /if \(batchPressOwner\(counts, busy\) !== "bar"\) return ""/,
+    "the bar draws only when the press belongs to it");
+  const row = between("function bpImportBankRowHtml", "function bpImportBankRows");
+  assert.match(row, /const press = bankRowOwnsPress\(entry, bpImportQueueCounts\(\)/,
+    "the bank row asks the same decision as the bar");
+  assert.match(row,
+    /if \(press\) \{\s*actions\.push\(`<button class="btn primary"\s*onclick="bpImportQueueImport\(\)">Import this file<\/button>`\);\s*\}/,
+    "the press sits in the row only behind that decision");
 });
 
 test("the inline module still parses as JavaScript", () => {
