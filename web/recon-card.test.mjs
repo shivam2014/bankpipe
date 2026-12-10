@@ -1,9 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { reconHeadline, reconRows, reconCardHtml } from "./recon-card.js";
+import { reconPositions, reconSummary } from "./recon.js";
 
 const line = (state, extra = {}) =>
   ({ isin: "INE999900272", label: "9.75% TESTC 27 NOV 2028", state, ...extra });
+
+const AS_OF = "2026-10-31";
+const BOND = "INE999900272";
+const heldRow = (isin, quantity, extra = {}) =>
+  ({ security_id: isin, label: "TEST BOND", quantity, ...extra });
 
 test("an asset with no BO ID says so instead of showing an empty report", () => {
   assert.match(reconHeadline({ reason: "empty" }), /No demat number/);
@@ -84,6 +90,42 @@ test("a bond label cannot inject markup", () => {
   });
   assert.equal(html.includes("<script>"), false);
   assert.match(html, /&lt;script&gt;/);
+});
+
+test("a matured bond with no cost is a note, not a break", () => {
+  const [line] = reconPositions({
+    lots: [],
+    positions: [heldRow(BOND, 10, { maturity: "2026-08-16" })],
+    today: "2026-10-31", asOf: AS_OF,
+  });
+  assert.equal(line.state, "closed");
+  assert.equal(reconSummary([line]).breaks, 0, "a matured missing cost is not a break");
+  const [row] = reconRows({ asOf: AS_OF, lines: [line] });
+  assert.equal(row.note, "Cost needed when the payment is recorded");
+  assert.equal(row.actionable, false);
+  const html = reconCardHtml({ reason: "ok", asOf: AS_OF, total: 1, breaks: 0,
+    counts: { closed: 1 }, asset: { id: "d1", category: "demat" }, lines: [line] },
+  { dismissId: "d1" });
+  assert.match(html, /Cost needed when the payment is recorded/);
+  assert.doesNotMatch(html, /Add purchase price/);
+});
+
+test("a live bond with no cost still offers Add purchase price", () => {
+  const [line] = reconPositions({
+    lots: [],
+    positions: [heldRow(BOND, 7)],
+    today: "2026-10-31", asOf: AS_OF,
+  });
+  assert.equal(line.state, "cost_missing");
+  assert.equal(reconSummary([line]).breaks, 1);
+  const [row] = reconRows({ asOf: AS_OF, lines: [line] });
+  assert.equal(row.note, "");
+  assert.equal(row.actionable, true);
+  const html = reconCardHtml({ reason: "ok", asOf: AS_OF, total: 1, breaks: 1,
+    counts: { cost_missing: 1 }, asset: { id: "d1", category: "demat" }, lines: [line] },
+  { dismissId: "d1" });
+  assert.match(html, /Add purchase price/);
+  assert.doesNotMatch(html, /Cost needed when the payment is recorded/);
 });
 
 test("no result renders no card", () => {

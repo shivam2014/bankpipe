@@ -8,6 +8,8 @@
 import { jsArg } from "./escape.js";
 import { categoryOf } from "./assets.js";
 import { dayLabel, isoDay } from "./dates.js";
+import { acceptanceFor, useDematLabel, keepLabel, MOVE_COST_LABEL,
+  INCOMPLETE_LABEL, PRICE_LABEL } from "./recon-verbs.js";
 
 const escape = (value) => String(value ?? "")
   .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -106,6 +108,11 @@ export function reconHeadline(result) {
   if (result.reason === "not-applicable") {
     return "Reconciliation compares bond lots with a demat. This account is neither.";
   }
+  if (result.reason === "foreign-holder") {
+    return categoryOf(result.asset) === "bonds"
+      ? "This cost portfolio names another holder. It was not used to cost a demat."
+      : "A cost portfolio for another holder overlaps this account. It was not used.";
+  }
   const total = Number(result.total) || 0;
   const breaks = Number(result.breaks) || 0;
   const matched = Number(result.counts?.matched) || 0;
@@ -125,33 +132,127 @@ export function reconHeadline(result) {
     + `${breaks} break${breaks === 1 ? "" : "s"}${transit}${statement}`;
 }
 
-/** One row per break, in the order recon.js sorted them. */
-export function reconRows(result) {
+/** "cost from this account's own lots, 8 Dec" or "cost from the portfolio
+ * attached 25 Nov". The short day keeps the one line readable. */
+export function reconSourceLine(result) {
+  if (!result || categoryOf(result.asset) !== "demat") return "";
+  const short = (value) => dayLabel(value).replace(/ \d{4}$/, "");
+  if (result.sourceKind === "own") {
+    return `cost from this account's own lots${result.sourceDate
+      ? `, ${short(result.sourceDate)}` : ""}`;
+  }
+  if (result.sourceKind === "portfolio") {
+    return `cost from the portfolio attached${result.sourceDate
+      ? ` ${short(result.sourceDate)}` : ""}`;
+  }
+  return "";
+}
+
+/** The refused cost file, named so the reader knows why it was not used. */
+export function reconForeignLine(result) {
+  const one = (result?.foreign || [])[0];
+  if (!one) return "";
+  const name = one.seller?.label || "A cost portfolio";
+  const holder = String(one.seller?.holder || one.holder || "").trim();
+  const basis = (one.basis || []).join(" and ") || "identity";
+  const verb = (one.basis || []).length > 1 ? "belong" : "belongs";
+  return holder
+    ? `${name} was not used: its ${basis} ${verb} to ${holder}, another holder.`
+    : `${name} was not used: its ${basis} ${verb} to another holder.`;
+}
+
+/** One row per break, in the order recon.js sorted them. An accepted row keeps
+ * its place and its label, so the card still shows the fact it accepted. */
+export function reconRows(result, { acceptances = {} } = {}) {
   if (!result || !result.lines) return [];
   return result.lines
     .filter((line) => line.state !== "matched")
-    .map((line) => ({
-      isin: line.isin,
-      label: line.label || line.isin,
-      state: line.state,
-      stateLabel: STATE_LABEL[line.state] || line.state,
-      detail: (STATE_TEXT[line.state] || (() => ""))(line),
-    }));
+    .map((line) => {
+      const accepted = acceptanceFor(acceptances, line.isin, result.asOf);
+      const matured = line.state === "closed";
+      const noCost = Number(line.costKnown) === 0;
+      const note = matured && noCost ? "Cost needed when the payment is recorded" : "";
+      return {
+        isin: line.isin,
+        label: line.label || line.isin,
+        state: line.state,
+        stateLabel: STATE_LABEL[line.state] || line.state,
+        detail: (STATE_TEXT[line.state] || (() => ""))(line),
+        lotQty: line.lotQty,
+        custodianQty: line.custodianQty,
+        sources: line.sources || [],
+        accepted: !!accepted,
+        acceptance: accepted || null,
+        note,
+        actionable: !accepted && !note,
+      };
+    });
+}
+
+const moveId = (isin) => `recon-move-${String(isin || "").replace(/[^A-Za-z0-9]/g, "")}`;
+
+function rowVerbs(row, accountId, demats) {
+  if (!accountId || !row.actionable) return "";
+  const id = jsArg(accountId);
+  const isin = jsArg(row.isin);
+  if (row.state === "quantity_differs") {
+    return `<div class="recon-verbs">
+      <button class="mini-btn" title="Write the depository's quantity on the cost lots"
+        onclick="bpReconUseDemat(${id},${isin})">${useDematLabel(row.custodianQty)}</button>
+      <button class="mini-btn" title="Accept the portfolio's quantity for this statement"
+        onclick="bpReconKeep(${id},${isin})">${keepLabel(row.lotQty)}</button></div>`;
+  }
+  if (row.state === "not_settled") {
+    const choices = (demats || []).filter((demat) => demat && demat.id);
+    const picker = choices.length
+      ? `<select class="recon-move-pick" id="${moveId(row.isin)}"
+          aria-label="Choose a demat for this cost">
+          <option value="">Choose a demat</option>
+          ${choices.map((demat) => `<option value="${escape(demat.id)}">${
+            escape(demat.label || demat.id)}</option>`).join("")}
+        </select>`
+      : `<span class="muted recon-none">No other demat account to move it to.</span>`;
+    return `<div class="recon-verbs">${picker}
+      ${choices.length ? `<button class="mini-btn"
+        onclick="bpReconMoveCost(${id},${isin})">${MOVE_COST_LABEL}</button>` : ""}
+      <button class="mini-btn" title="Accept this gap for this statement only"
+        onclick="bpReconIncomplete(${id},${isin})">${INCOMPLETE_LABEL}</button></div>`;
+  }
+  if (row.state === "cost_missing") {
+    return `<div class="recon-verbs">
+      <button class="mini-btn" title="Open this bond's purchase price"
+        onclick="bpReconPrice(${id},${isin})">${PRICE_LABEL}</button></div>`;
+  }
+  return "";
 }
 
 /** The whole card. `money` formats paise so this module stays free of the UI. */
 export function reconCardHtml(result, { money = (p) => String(p), shapeText = "",
-  dismissId = "" } = {}) {
+  dismissId = "", acceptances = {}, demats = [], receipt = "" } = {}) {
   if (!result) return "";
-  const rows = reconRows(result);
+  const rows = reconRows(result, { acceptances });
   const cost = Number(result.costPaise) || 0;
   const head = reconHeadline(result);
-  const body = rows.length
-    ? rows.map((r) => `<div class="kv-row">
+  const sourceLine = reconSourceLine(result);
+  const foreignLine = reconForeignLine(result);
+  const accountId = String(result.asset?.id || dismissId || "");
+  const notes = rows.filter((row) => row.note);
+  const breaks = rows.filter((row) => !row.note);
+  const body = breaks.length
+    ? breaks.map((r) => `<div class="kv-row${r.accepted ? " recon-accepted-row" : ""}">
         <div class="k">${r.stateLabel}</div>
         <div class="v">${escape(r.label)}<br>
-          <span class="muted" style="font-size:11px">${escape(r.detail)}</span></div>
+          <span class="muted recon-detail">${escape(r.detail)}</span>
+          ${r.accepted ? `<span class="pill ok recon-accepted">Accepted</span>`
+            : rowVerbs(r, accountId, demats)}
+        </div>
       </div>`).join("")
+    : "";
+  const noteBlock = notes.length
+    ? `<div class="recon-notes">${notes.map((r) => `<div class="recon-note">
+        <span class="recon-note-name">${escape(r.label)}</span>
+        <span class="recon-detail">${escape(r.detail)} · ${escape(r.note)}</span>
+      </div>`).join("")}</div>`
     : "";
   // The shape report is safe to paste: counts and formats, never a value. It is
   // the only way a report can be debugged without the statements themselves.
@@ -172,7 +273,11 @@ export function reconCardHtml(result, { money = (p) => String(p), shapeText = ""
       </div>
     </div>
     <div class="muted recon-headline">${escape(head)}</div>
+    ${sourceLine ? `<div class="recon-source">${escape(sourceLine)}</div>` : ""}
+    ${foreignLine ? `<div class="recon-foreign">${escape(foreignLine)}</div>` : ""}
+    ${receipt ? `<div class="recon-receipt" role="status">${escape(receipt)}</div>` : ""}
     ${body ? `<div class="kv recon-rows">${body}</div>` : ""}
+    ${noteBlock}
     ${shapeBlock}
   </div>`;
 }

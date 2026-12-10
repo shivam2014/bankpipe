@@ -10,12 +10,17 @@ import { isoDay, todayIso } from "./dates.js";
 import { assetShortIdentity } from "./asset-identity.js";
 import { boId } from "./bo-id.js";
 import { categoryOf, legacyCategory, canonicalCategory } from "./assets.js";
-import { reconPositions, reconSummary } from "./recon.js";
+import { reconPositions, reconSummary, costSideForDemat, costIdentity } from "./recon.js";
 import { reconInputs } from "./recon-diagnostics.js";
 import { KEEP_KEY, KEEP_DEFAULT, clampKeep, keysToPrune, keysToPruneAfterWrite,
   deletableKeys } from "./snapshots.js";
 import { RestorePointError } from "./restore-point.js";
 import { bondHomeResult, isLiveBondRow } from "./bonds.js";
+import { linkedCostPortfolios } from "./cas-apply.js";
+import { moveCostPlan, moveReceipt } from "./cost-move.js";
+import { planQuantityLots, quantityReceipt } from "./recon-verbs.js";
+import { costSourcesKey, parseCostSources, mergeCostSource, backfillSource,
+  dealerMovePlan, dealerMoveReceipt } from "./cost-sources.js";
 
 const DB_KEY = "bankpipe.db.v1";
 
@@ -1881,31 +1886,229 @@ export async function reconFor(assetId, today = todayIso()) {
       return hidden(reason);
     }
     const custodian = demats.find((d) => d.id === home.id);
+    // A printed identity that names another holder is a refusal, not a link.
+    const verdict = costIdentity(me, custodian);
+    if (verdict.state === "foreign") {
+      return { asset: me, seller: null, custodian, reason: "foreign-holder",
+        foreign: [{ seller: me, ...verdict }], sourceKind: "none", sourceDate: "",
+        lines: [], inputs: reconInputs([], []), ...reconSummary([]) };
+    }
     const positions = positionsOf.get(home.id) || [];
     if (!positions.length) return hidden("no-second-statement");
     const asOf = latestDay(reconMeta(custodian).holdings_as_of, custodian?.value_date,
       ...positions.map((row) => row.as_of));
-    const lines = reconPositions({ lots: myBonds, positions, today, asOf });
+    const lines = reconPositions({ lots: myBonds.map((lot) =>
+      ({ ...lot, source: me.id })), positions, today, asOf });
     return { asset: me, seller: me, custodian, reason: "ok", lines, asOf,
+      sourceKind: "portfolio", sourceDate: String(reconMeta(me).cost_as_of || ""),
+      foreign: [],
       inputs: reconInputs(myBonds, positions), ...reconSummary(lines) };
   }
 
-  const linked = [];
+  // A demat's own cost comes first. Only when its rows carry none may a
+  // separate portfolio stand in, and only an explicit attachment or an agreeing
+  // printed identity makes that portfolio this account's.
+  const portfolios = [];
   for (const seller of assets.filter((a) => categoryOf(a) === "bonds")) {
     const lots = (await listHoldings(seller.id)).filter(isLiveBondRow);
-    if (!lots.length) continue;
-    if (bondHomeResult(lots, seller, demats, positionsOf).id === me.id) {
-      linked.push({ seller, lots });
-    }
+    if (lots.length) portfolios.push({ account: seller, lots });
   }
-  const lots = linked.flatMap((entry) => entry.lots);
-  if (!lots.length) return hidden("no-cost-source");
+  const side = costSideForDemat({ demat: me, ownRows: myBonds, portfolios,
+    date: latestDay(reconMeta(me).cost_as_of, reconMeta(me).broker_as_of) });
+  if (side.kind === "none") {
+    if (side.foreign.length) {
+      return { asset: me, seller: null, custodian: me, reason: "foreign-holder",
+        foreign: side.foreign, sourceKind: "none", sourceDate: "",
+        lines: [], inputs: reconInputs([], []), ...reconSummary([]) };
+    }
+    return hidden("no-cost-source");
+  }
   const asOf = latestDay(reconMeta(me).holdings_as_of, me.value_date,
     ...myBonds.map((row) => row.as_of));
-  const lines = reconPositions({ lots, positions: myBonds, today, asOf });
-  return { asset: me, seller: linked.length === 1 ? linked[0].seller : null,
+  const lines = reconPositions({ lots: side.lots, positions: myBonds, today, asOf });
+  return { asset: me, seller: side.sellers.length === 1 ? side.sellers[0] : null,
+    sellers: side.sellers, sourceKind: side.kind, sourceDate: side.date,
+    foreign: side.foreign,
     custodian: me, reason: "ok", lines, asOf,
-    inputs: reconInputs(lots, myBonds), ...reconSummary(lines) };
+    inputs: reconInputs(side.lots, myBonds), ...reconSummary(lines) };
+}
+
+// --- the card's verbs -------------------------------------------------------
+//
+// A move changes which demat a cost file belongs to, never a holding row. The
+// file's lots stay where they are; the link is what reconciles. Moving back is
+// the same action with the accounts swapped.
+
+export async function moveCostSource(sourceId, targetId) {
+  if (!browserStore) await openDb();
+  const assets = await listAccounts();
+  const source = assets.find((asset) => asset.id === sourceId) || null;
+  const target = assets.find((asset) => asset.id === targetId) || null;
+  if (!source) return moveCostPlan({});
+  const sourceLots = await listHoldings(source.id);
+  const cache = new Map();
+  for (const account of assets) {
+    const cat = categoryOf(account);
+    if (cat !== "bonds" && cat !== "demat") continue;
+    cache.set(account.id, await listHoldings(account.id));
+  }
+  const targetCosts = target
+    ? linkedCostPortfolios(target.id, assets, (id) => cache.get(id) || [])
+      .map((account) => ({ account, lots: cache.get(account.id) || [] }))
+    : [];
+  const plan = moveCostPlan({ source, sourceLots, target, targetCosts,
+    fromAccount: assets.find((asset) =>
+      asset.id === String(reconMeta(source).linked_asset || "")) || null });
+  if (!plan.ok) return plan;
+  await updateAccount(source.id, { meta: JSON.stringify({ ...reconMeta(source),
+    linked_asset: target.id, linked_label: target.label || target.id }) });
+  return { ...plan, receipt: moveReceipt(plan) };
+}
+
+// The depository's quantity wins because the statement is the custody record.
+// Only the cost lot's `quantity` is written: its cost, purchase date and every
+// other lot stay as they were.
+export async function setQuantityFromStatement({ assetId, isin, quantity }) {
+  if (!browserStore) await openDb();
+  const rows = await listHoldings(assetId);
+  const plan = planQuantityLots(rows, isin, quantity);
+  if (!plan.ok) return { ...plan, receipt: "" };
+  const label = rows.find((row) =>
+    String(row.security_id || "").toUpperCase() === String(isin || "").toUpperCase())?.label
+    || String(isin || "");
+  for (const patch of plan.changed) {
+    await upsertHolding(assetId, { id: patch.id, quantity: patch.to });
+  }
+  return { ...plan, receipt: quantityReceipt(plan, isin, label) };
+}
+
+const acceptanceSetting = (assetId) => `bp.recon.accepted.${String(assetId || "")}`;
+
+export async function reconAcceptances(assetId) {
+  const raw = await getSetting(acceptanceSetting(assetId));
+  try { return JSON.parse(raw || "{}") || {}; } catch (e) { return {}; }
+}
+
+export async function reconAccept(assetId, isin, { asOf = "", reason = "",
+  quantity = undefined, label = "" } = {}) {
+  const key = String(isin || "").trim().toUpperCase();
+  if (!assetId || !key || !reason) return null;
+  const all = await reconAcceptances(assetId);
+  const entry = { isin: key, asOf: String(asOf || ""), reason, at: todayIso() };
+  if (quantity !== undefined) entry.quantity = Number(quantity);
+  if (label) entry.label = String(label);
+  all[key] = entry;
+  await setSetting(acceptanceSetting(assetId), JSON.stringify(all));
+  return entry;
+}
+
+// --- dealer reports written into a demat's own rows -------------------------
+//
+// A report that filled cost into existing statement rows is still a file. The
+// setting names it and the bonds it priced. Moving it copies those lots into a
+// cost file, clears the cost from the rows (never the row, units or value), and
+// links the new file to the target. The existing cost-file move then owns it.
+
+export async function costSources(assetId) {
+  if (!browserStore) await openDb();
+  const stored = parseCostSources(await getSetting(costSourcesKey(assetId)));
+  if (stored.length) return stored;
+  const account = (await listAccounts()).find((item) => item.id === assetId) || null;
+  if (!account || categoryOf(account) !== "demat") return [];
+  const entry = backfillSource(account, await listHoldings(assetId));
+  if (!entry) return [];
+  await setSetting(costSourcesKey(assetId), JSON.stringify([entry]));
+  return [entry];
+}
+
+export async function recordCostSource(assetId, entry) {
+  if (!browserStore) await openDb();
+  const stored = parseCostSources(await getSetting(costSourcesKey(assetId)));
+  const next = mergeCostSource(stored, entry);
+  await setSetting(costSourcesKey(assetId), JSON.stringify(next));
+  return next;
+}
+
+export async function moveDealerCost(sourceAccountId, sourceId, targetId) {
+  if (!browserStore) await openDb();
+  const assets = await listAccounts();
+  const sourceAccount = assets.find((asset) => asset.id === sourceAccountId) || null;
+  const target = assets.find((asset) => asset.id === targetId) || null;
+  if (!sourceAccount) return dealerMovePlan({});
+  const sources = await costSources(sourceAccountId);
+  const entry = sources.find((source) => source.id === sourceId) || null;
+  const sourceRows = entry ? await listHoldings(sourceAccountId) : [];
+  const targetRows = target ? await listHoldings(target.id) : [];
+  const cache = new Map([[sourceAccountId, sourceRows], [targetId, targetRows]]);
+  for (const account of assets) {
+    const cat = categoryOf(account);
+    if (cache.has(account.id) || (cat !== "bonds" && cat !== "demat")) continue;
+    cache.set(account.id, await listHoldings(account.id));
+  }
+  const linked = target
+    ? linkedCostPortfolios(target.id, assets, (id) => cache.get(id) || []) : [];
+  const targetMarkers = target ? await costSources(target.id) : [];
+  const targetSources = [
+    ...linked.map((account) => ({ id: account.id, label: account.label,
+      isins: (cache.get(account.id) || []).filter((row) => isLiveBondRow(row)
+        && row.cost_paise !== null && row.cost_paise !== undefined)
+        .map((row) => String(row.security_id || "").toUpperCase()) })),
+    ...targetMarkers.map((source) => ({ id: source.id, label: source.label,
+      isins: source.isins })),
+  ];
+  const plan = dealerMovePlan({ entry, sourceAccount, sourceRows, target,
+    targetRows, targetSources });
+  if (!plan.ok) return plan;
+  const wanted = new Set(entry.isins);
+  const originals = sourceRows.filter((row) => !row.disposed_at
+    && (row.quantity === null || row.quantity === undefined || Number(row.quantity) > 0)
+    && row.cost_paise !== null && row.cost_paise !== undefined
+    && wanted.has(String(row.security_id || "").trim().toUpperCase()));
+  // A copied lot gets its own row and key. Reusing either would replace the
+  // source row through the unique columns instead of copying it.
+  const lots = originals.map(({ id, txn_key, supersedes_id, ...row }) =>
+    ({ ...row, value_paise: null }));
+  let id = `dealer-${sourceAccountId}`;
+  let n = 2;
+  while (assets.some((asset) => asset.id === id)) id = `dealer-${sourceAccountId}-${n++}`;
+  const sourceMeta = reconMeta(sourceAccount);
+  await createAccount({
+    id, label: entry.label, bank: sourceMeta.broker_source || "",
+    category: "bonds", subtype: "bond", holder: entry.holder || sourceAccount.holder || "",
+    meta: JSON.stringify({
+      cost_only: "1", linked_asset: target.id, linked_label: target.label || target.id,
+      cost_source: entry.label, cost_file: entry.file || "",
+      cost_as_of: entry.asOf || "", depository: sourceMeta.depository || "",
+      holder: entry.holder || sourceAccount.holder || "",
+      ucid: entry.ucid || sourceMeta.ucid || "", moved_from: sourceAccount.id,
+    }),
+  });
+  await replaceHoldings(id, lots, entry.asOf || todayIso(),
+    { caller: "dealer report move" });
+  for (const row of originals) {
+    await upsertHolding(sourceAccountId, { id: row.id, cost_paise: null });
+  }
+  // The source account no longer owns the report or the identity the report
+  // printed. Leaving its UCID or holder behind would make the moved file match
+  // the old account again.
+  const nextMeta = { ...sourceMeta };
+  if (String(nextMeta.cost_source || "") === entry.label) delete nextMeta.cost_source;
+  if (String(nextMeta.cost_file || "") === entry.file) delete nextMeta.cost_file;
+  if (String(nextMeta.cost_as_of || "") === entry.asOf) delete nextMeta.cost_as_of;
+  // A UCID printed by another holder's report was never this account's. Removing
+  // it is the repair; a report for the same holder keeps the shared identity.
+  const holderKey = (value) => String(value || "").toUpperCase().replace(/\s+/g, " ").trim();
+  if (entry.ucid && String(nextMeta.ucid || "") === entry.ucid
+    && holderKey(entry.holder) !== holderKey(sourceAccount.holder)) {
+    delete nextMeta.ucid;
+  }
+  if (entry.holder && String(nextMeta.report_holder || "") === entry.holder) {
+    delete nextMeta.report_holder;
+  }
+  await updateAccount(sourceAccount.id, { meta: JSON.stringify(nextMeta) });
+  await setSetting(costSourcesKey(sourceAccountId),
+    JSON.stringify(sources.filter((source) => source.id !== entry.id)));
+  return { ...plan, receipt: dealerMoveReceipt(plan), costFileId: id };
 }
 
 export async function upsertHolding(assetId, holding) {

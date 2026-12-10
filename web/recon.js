@@ -8,6 +8,7 @@
 // exactly the error this exists to find. Pure: no storage, no network.
 
 import { parseBondLabel } from "./bonds.js";
+import { boId } from "./bo-id.js";
 
 // What the verdict means, in the order a receipt should list them.
 export const RECON_STATES = [
@@ -29,6 +30,7 @@ function rowFor(map, isin) {
     map.set(isin, {
       isin, label: "", lotQty: 0, custodianQty: 0, lotCount: 0,
       costPaise: 0, costKnown: 0, maturity: "", firstPurchase: "",
+      sources: [],
     });
   }
   return map.get(isin);
@@ -56,6 +58,7 @@ export function reconPositions({ lots = [], positions = [], today = "", asOf = "
     if (!n) continue;
     row.lotQty += n;
     row.lotCount += 1;
+    if (lot.source && !row.sources.includes(lot.source)) row.sources.push(lot.source);
     if (lot.cost_paise !== null && lot.cost_paise !== undefined) {
       row.costPaise += Number(lot.cost_paise) || 0;
       row.costKnown += 1;
@@ -134,4 +137,103 @@ export function reconSummary(lines = []) {
   const breaks = (lines || []).filter((l) =>
     l.state !== "matched" && l.state !== "closed" && l.state !== "in_transit").length;
   return { total: (lines || []).length, breaks, counts, costPaise, latestPurchase };
+}
+
+// --- which cost side a demat may use ---------------------------------------
+//
+// A demat's own rows already say what was paid when a broker file filled them.
+// Only a cost file that was explicitly attached, or whose printed identity
+// agrees with this account, may stand in when they do not. Overlap alone is a
+// coincidence: the same ISIN in a family can belong to another holder.
+
+const metaOf = (asset) => {
+  if (asset?.meta && typeof asset.meta === "object") return asset.meta;
+  try { return JSON.parse(asset?.meta || "{}") || {}; } catch (e) { return {}; }
+};
+
+const normName = (value) => String(value ?? "").toUpperCase()
+  .replace(/\s+/g, " ").trim();
+
+const identityOf = (asset) => {
+  const meta = metaOf(asset);
+  return {
+    ucid: String(meta.ucid || "").trim(),
+    demat: boId(meta.demat || asset?.number || "").boId,
+    holder: normName(asset?.holder || meta.holder),
+  };
+};
+
+/**
+ * How a cost portfolio's printed identity relates to one demat.
+ * A match on any one of UCID, demat number or holder is enough. A printed
+ * value that disagrees with a value the demat carries is a refusal: the
+ * portfolio belongs to someone else.
+ * @returns {{state: "match"|"foreign"|"unknown", basis: string[], holder?: string}}
+ */
+export function costIdentity(portfolio, demat) {
+  const mine = identityOf(portfolio);
+  const theirs = identityOf(demat);
+  const hits = [];
+  if (mine.ucid && theirs.ucid && mine.ucid === theirs.ucid) hits.push("UCID");
+  if (mine.demat && theirs.demat && mine.demat === theirs.demat) hits.push("demat");
+  if (mine.holder && theirs.holder && mine.holder === theirs.holder) hits.push("holder");
+  if (hits.length) return { state: "match", basis: hits };
+  const foreign = [];
+  if (mine.ucid && theirs.ucid && mine.ucid !== theirs.ucid) foreign.push("UCID");
+  if (mine.holder && theirs.holder && mine.holder !== theirs.holder) foreign.push("holder");
+  // A different demat number is not a holder claim: the same person can hold
+  // two demats. It only fails to be a match.
+  if (foreign.length) {
+    return { state: "foreign", basis: foreign,
+      holder: String(portfolio?.holder || metaOf(portfolio).holder || "") };
+  }
+  return { state: "unknown", basis: [] };
+}
+
+const isLiveLot = (row) => !row?.disposed_at
+  && (row?.quantity === null || row?.quantity === undefined
+    || Number(row.quantity) > 0);
+
+/**
+ * The cost side for one demat.
+ * @param {{demat: object, ownRows?: Array<object>,
+ *   portfolios?: Array<{account: object, lots: Array<object>}>, date?: string}} input
+ * @returns {{kind: "own"|"portfolio"|"none", lots: Array<object>,
+ *   sellers: Array<object>, date: string, foreign: Array<object>}}
+ */
+export function costSideForDemat({ demat = null, ownRows = [], portfolios = [],
+  date = "" } = {}) {
+  const ownCost = (ownRows || []).filter((row) => isLiveLot(row)
+    && row.cost_paise !== null && row.cost_paise !== undefined);
+  const foreign = [];
+  const included = [];
+  for (const entry of portfolios || []) {
+    const account = entry?.account;
+    if (!account) continue;
+    const lots = (entry.lots || []).filter(isLiveLot);
+    if (!lots.length) continue;
+    // A file explicitly attached to another account is that account's, even
+    // when a shared UCID or holder makes it look like this one's too.
+    const linked = String(metaOf(account).linked_asset || "");
+    if (linked && linked !== String(demat?.id || "")) continue;
+    const verdict = costIdentity(account, demat);
+    if (verdict.state === "foreign") {
+      foreign.push({ seller: account, ...verdict });
+      continue;
+    }
+    const explicit = linked === String(demat?.id || "");
+    if (explicit || verdict.state === "match") included.push({ account, lots });
+  }
+  if (ownCost.length) {
+    return { kind: "own", lots: ownCost, sellers: [], date: date || "", foreign };
+  }
+  if (included.length) {
+    const lots = included.flatMap((entry) => entry.lots.map((lot) =>
+      ({ ...lot, source: entry.account.id })));
+    const first = metaOf(included[0].account);
+    const when = String(first.cost_as_of || first.broker_as_of || "");
+    return { kind: "portfolio", lots, sellers: included.map((entry) => entry.account),
+      date: when, foreign };
+  }
+  return { kind: "none", lots: [], sellers: [], date: "", foreign };
 }

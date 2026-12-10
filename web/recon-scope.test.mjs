@@ -6,7 +6,7 @@ import { makeStore, useDemoStore, listAccounts, reconFor } from "./db.js";
 import { assetClassParts, assetSections, assetValue, classPage,
   holdingClass } from "./assets.js";
 import { reconCardHtml, reconDismissKey, reconEligible, reconHasCard,
-  reconHeadline, reconHiddenHtml } from "./recon-card.js";
+  reconHeadline, reconHiddenHtml, reconSourceLine } from "./recon-card.js";
 
 const require = createRequire(import.meta.url);
 const initSqlJs = require("./vendor/sql-wasm.js");
@@ -18,10 +18,10 @@ const BOND_A = "INE999900272";
 const BOND_B = "INE000000012";
 const AS_OF = "2026-10-31";
 
-const bond = (isin, quantity) => ({
+const bond = (isin, quantity, extra = {}) => ({
   security_id: isin, label: `Bond ${isin}`, category: "bond",
   quantity, cost_paise: 100000, value_paise: 100000,
-  purchase_date: "2026-01-05",
+  purchase_date: "2026-01-05", ...extra,
 });
 
 async function seed(accounts, holdings = {}) {
@@ -103,13 +103,13 @@ test("a bond portfolio cannot use a fund folio as its demat", async () => {
 });
 
 test("one shared bond does not link a larger portfolio to a demat", async () => {
-  const b = (n) => bond(`INE99990000${n}`, 10);
+  const b = (n, extra = {}) => bond(`INE99990000${n}`, 10, extra);
   await seed([
     { id: "d1", label: "Demat one", category: "demat", subtype: "equity",
       number: "IN99990000003122", meta: JSON.stringify({ holdings_as_of: AS_OF }) },
     { id: "p1", label: "Portfolio one", category: "bonds" },
   ], {
-    d1: [b(1)],
+    d1: [b(1, { cost_paise: null })],
     p1: [b(1), b(2), b(3), b(4), b(5)],
   });
   const portfolio = await reconFor("p1", "2026-11-14");
@@ -139,14 +139,15 @@ test("a portfolio naming a demat not on file says which statement is missing", a
 test("a demat holding most of a named-missing portfolio shows no card", async () => {
   // The portfolio names 0907, which is not on file. 3122 holds three of its
   // five bonds; a majority is not an ownership claim, so 3122 renders nothing.
-  const b = (n) => bond(`INE99990000${n}`, 10);
+  const b = (n, extra = {}) => bond(`INE99990000${n}`, 10, extra);
   await seed([
     { id: "d1", label: "ICICI demat", category: "demat", subtype: "equity",
       number: "IN99990000003122", meta: JSON.stringify({ holdings_as_of: AS_OF }) },
     { id: "p1", label: "Motilal portfolio", category: "bonds",
       number: "9999000000000907" },
   ], {
-    d1: [b(1), b(2), b(3)],
+    d1: [b(1, { cost_paise: null }), b(2, { cost_paise: null }),
+      b(3, { cost_paise: null })],
     p1: [b(1), b(2), b(3), b(4), b(5)],
   });
   const stranger = await reconFor("d1", "2026-11-14");
@@ -162,7 +163,7 @@ test("a demat holding most of a named-missing portfolio shows no card", async ()
 test("the owner's demat shows the card even when another holds most", async () => {
   // 0907 is on file, so the portfolio's own number resolves there. 3122 holds
   // three of the five bonds and must not audit the portfolio.
-  const b = (n) => bond(`INE99990000${n}`, 10);
+  const b = (n, extra = {}) => bond(`INE99990000${n}`, 10, extra);
   await seed([
     { id: "d1", label: "ICICI demat", category: "demat", subtype: "equity",
       number: "IN99990000003122", meta: JSON.stringify({ holdings_as_of: AS_OF }) },
@@ -171,7 +172,8 @@ test("the owner's demat shows the card even when another holds most", async () =
     { id: "p1", label: "Motilal portfolio", category: "bonds",
       number: "9999000000000907" },
   ], {
-    d1: [b(1), b(2), b(3)],
+    d1: [b(1, { cost_paise: null }), b(2, { cost_paise: null }),
+      b(3, { cost_paise: null })],
     d2: [b(1), b(2)],
     p1: [b(1), b(2), b(3), b(4), b(5)],
   });
@@ -313,6 +315,105 @@ test("a demat that carries cost but no price lands in its class at cost", async 
   assert.equal(page.accountValues, 0, "no invented value-not-in-a-row");
   assert.equal(page.rows[0].value_paise, 5000000);
   assert.equal(page.rows[0].atCost, true);
+});
+
+// --- scoping the cost side -------------------------------------------------
+
+test("a demat's own cost wins over an overlapping foreign portfolio", async () => {
+  const b = (n, extra = {}) => bond(`INE99990000${n}`, 10, extra);
+  await seed([
+    { id: "icici", label: "ICICI demat", category: "demat", subtype: "equity",
+      number: "IN99990001344321", holder: "BABITA BHALLA",
+      meta: JSON.stringify({ holdings_as_of: AS_OF, ucid: "9999001",
+        cost_as_of: "2026-12-08" }) },
+    { id: "foreign", label: "MINENDER portfolio", category: "bonds",
+      subtype: "bond", holder: "MINENDER BHALLA",
+      meta: JSON.stringify({ ucid: "9999002", cost_as_of: "2026-11-25" }) },
+  ], {
+    icici: [b(1, { cost_paise: 100000 }), b(2, { cost_paise: 200000 })],
+    foreign: [b(1), b(2), b(3)],
+  });
+  const result = await reconFor("icici", "2026-12-15");
+  assert.equal(result.sourceKind, "own", "the demat's own cost is the cost side");
+  assert.equal(result.lines.length, 2, "the foreign portfolio adds no lines");
+  assert.equal(result.lines.some((line) => line.isin === "INE999900003"), false);
+  assert.equal(result.foreign.length, 1, "the foreign portfolio is refused, not used");
+  assert.equal(reconSourceLine(result),
+    "cost from this account's own lots, 8 Dec");
+  const html = reconCardHtml(result, { dismissId: "icici" });
+  assert.match(html, /cost from this account's own lots, 8 Dec/);
+  assert.match(html, /another holder/, "the refused portfolio is said out loud");
+});
+
+test("a demat with no cost uses an explicitly linked portfolio and names it", async () => {
+  const b = (n, extra = {}) => bond(`INE99990000${n}`, 10, extra);
+  await seed([
+    { id: "icici", label: "ICICI demat", category: "demat", subtype: "equity",
+      number: "IN99990001344321", holder: "BABITA BHALLA",
+      meta: JSON.stringify({ holdings_as_of: AS_OF, ucid: "9999001" }) },
+    { id: "linked", label: "Motilal portfolio", category: "bonds", subtype: "bond",
+      holder: "BABITA BHALLA",
+      meta: JSON.stringify({ linked_asset: "icici", ucid: "9999001",
+        cost_as_of: "2026-11-25" }) },
+  ], {
+    icici: [b(1, { cost_paise: null }), b(2, { cost_paise: null })],
+    linked: [b(1), b(2)],
+  });
+  const result = await reconFor("icici", "2026-12-15");
+  assert.equal(result.sourceKind, "portfolio");
+  assert.equal(result.seller.id, "linked");
+  assert.equal(reconSourceLine(result),
+    "cost from the portfolio attached 25 Nov");
+  const html = reconCardHtml(result, { dismissId: "icici" });
+  assert.match(html, /cost from the portfolio attached 25 Nov/);
+});
+
+test("a cost file linked to another demat is not borrowed by a shared UCID", async () => {
+  const b = (n, extra = {}) => bond(`INE99990000${n}`, 10, extra);
+  await seed([
+    { id: "d1", label: "Demat one", category: "demat", subtype: "equity",
+      number: "IN99990001344321", holder: "TEST HOLDER",
+      meta: JSON.stringify({ holdings_as_of: AS_OF, ucid: "9999001" }) },
+    { id: "d2", label: "Demat two", category: "demat", subtype: "equity",
+      number: "IN99990000987654", holder: "TEST HOLDER",
+      meta: JSON.stringify({ holdings_as_of: AS_OF, ucid: "9999001" }) },
+    { id: "p1", label: "Linked elsewhere", category: "bonds", subtype: "bond",
+      holder: "TEST HOLDER",
+      meta: JSON.stringify({ linked_asset: "d2", ucid: "9999001" }) },
+  ], {
+    d1: [b(1, { cost_paise: null })],
+    d2: [b(1)],
+    p1: [b(1)],
+  });
+  const d1 = await reconFor("d1", "2026-12-15");
+  assert.equal(d1.reason, "no-cost-source",
+    "the explicit link to d2 outranks the shared UCID");
+  const d2 = await reconFor("d2", "2026-12-15");
+  assert.equal(d2.sourceKind, "own", "d2 already has cost on its own rows");
+});
+
+test("a portfolio whose printed UCID belongs to another holder is refused", async () => {  const b = (n, extra = {}) => bond(`INE99990000${n}`, 10, extra);
+  await seed([
+    { id: "icici", label: "ICICI demat", category: "demat", subtype: "equity",
+      number: "IN99990001344321", holder: "BABITA BHALLA",
+      meta: JSON.stringify({ holdings_as_of: AS_OF, ucid: "9999001" }) },
+    { id: "motilal", label: "MINENDER portfolio", category: "bonds", subtype: "bond",
+      holder: "MINENDER BHALLA",
+      meta: JSON.stringify({ ucid: "9999002", cost_as_of: "2026-11-25" }) },
+  ], {
+    icici: [b(1, { cost_paise: null }), b(2, { cost_paise: null })],
+    motilal: [b(1), b(2), b(3)],
+  });
+  const portfolio = await reconFor("motilal", "2026-12-15");
+  assert.equal(portfolio.reason, "foreign-holder");
+  assert.match(reconHeadline(portfolio), /another holder/);
+  assert.equal(reconHasCard(portfolio), true);
+  const html = reconCardHtml(portfolio, { dismissId: "motilal" });
+  assert.match(html, /another holder/);
+  const demat = await reconFor("icici", "2026-12-15");
+  assert.equal(demat.reason, "foreign-holder",
+    "the demat does not borrow a cost file for another holder");
+  assert.match(reconCardHtml(demat, { dismissId: "icici" }), /another holder/);
 });
 
 test("an unpriced row keeps its cost inside the account value and its class", async () => {

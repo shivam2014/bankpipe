@@ -466,6 +466,17 @@ tr.bond-sub td{background:var(--hair);font-size:11.5px;color:var(--muted);
 .cost-task-none{font-size:12px}
 .cost-task .btn{white-space:normal;text-align:left;overflow-wrap:anywhere}
 @media (pointer:coarse){.cost-task .btn{min-height:44px}}
+.cost-files{margin-top:12px;border-top:1px solid var(--hair);padding-top:10px;
+ display:grid;gap:8px}
+.cost-file-row{display:flex;justify-content:space-between;align-items:flex-start;
+ gap:8px 14px;flex-wrap:wrap;border:1px solid var(--line);border-radius:9px;
+ padding:9px 10px}
+.cost-file-main{min-width:0;flex:1 1 220px}
+.cost-file-sub{font-size:11px;margin-top:2px}
+.cost-file-move{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.cost-file-note{font-size:12px;flex-basis:100%;line-height:1.5}
+.cost-move-receipt{margin-top:10px;padding:8px 10px;border:1px solid var(--line);
+ border-radius:8px;background:var(--hair);font-size:12px;line-height:1.5}
 .fd-maturity-tag{font-size:11px}
 .fd-note{font-size:12px}
 .cas-sales{margin-top:10px;border-top:1px solid var(--hair);padding-top:8px}
@@ -518,6 +529,20 @@ tr.bond-sub td{background:var(--hair);font-size:11.5px;color:var(--muted);
 .recon-cost{font-size:12px}
 .recon-headline{margin-top:5px;font-size:12px;line-height:1.5}
 .recon-rows{margin-top:8px}
+.recon-detail{font-size:11px}
+.recon-verbs{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:7px}
+.recon-verbs .mini-btn{white-space:normal;text-align:left}
+.recon-move-pick{max-width:240px}
+.recon-accepted{margin-top:7px}
+.recon-accepted-row .recon-detail{color:var(--muted)}
+.recon-receipt{margin-top:8px;padding:8px 10px;border:1px solid var(--line);
+ border-radius:8px;background:var(--hair);font-size:12px;line-height:1.5}
+.recon-source{font-size:12px;color:var(--muted);margin-top:6px}
+.recon-foreign{font-size:12px;color:var(--amber);margin-top:6px;line-height:1.5}
+.recon-none{font-size:12px}
+.recon-notes{margin-top:8px;display:grid;gap:4px}
+.recon-note{font-size:12px;line-height:1.5}
+.recon-note-name{color:var(--ink);font-weight:620;margin-right:6px}
 .recon-hidden{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
 .manual-holding-note{margin:-6px 0 14px;font-size:13.5px}
 .manual-holding-actions{margin-top:14px}
@@ -1812,6 +1837,11 @@ import { buildReport, sheetReport, diagnosticsFileName, shape } from "./diagnost
 import { NEW_ASSET_CATEGORIES, NEW_DEMAT_KINDS, categoryOf, categoryLabel, typesFor, assetValue, totalAssets, groupAssets, assetSections, allocationGroups, allocationByClass, assetClassParts, classPage, holdingClass, holdingValue, assetAtCost, isFundAccount, isImportAccount, isDepositoryAccount, importFillPlan, holdingsDateLabel } from "./assets.js";
 import { isCostRecord, liveDemats, unattachedCostRecords, costRecordTasks,
   costRecordSentence, attachActionLabel, NO_DEMAT_SENTENCE } from "./cost-records.js";
+import { costSourceDate, moveCostPlan, moveSentence } from "./cost-move.js";
+import { pricedIsins, dealerMoveSentence } from "./cost-sources.js";
+import { costIdentity } from "./recon.js";
+import { ACCEPT_KEPT_QUANTITY, ACCEPT_INCOMPLETE_STATEMENT,
+  acceptanceReceipt, currentAcceptances } from "./recon-verbs.js";
 import { buildFdGroups, fdMatured, fdGroupsTotal,
   orderAccountsByFdTotal } from "./fd-view.js";
 import { assetMetrics } from "./finance.js";
@@ -11161,6 +11191,21 @@ async function bpImportApplyBroker(bundle, opts = {}) {
   await store.replaceHoldings(targetId, rows, stampAsOf,
     { caller: "import inbox broker" });
   await bpImportUpdateAccountMeta(targetId, bundle, plan, account);
+  // The report is a file with a name and a date even when it filled cost into
+  // rows that were already here. Record it, so the dealer files list can show it
+  // and move it later. A newly created account needs no marker: the rows are its
+  // own cost, with no earlier statement to separate them from.
+  const priced = createdAccount ? [] : pricedIsins(plan);
+  if (priced.length) {
+    await store.recordCostSource(targetId, {
+      label: bpImportBundleLabel(bundle),
+      file: String(bundle.base?.name || ""),
+      asOf: bundle.asOf || "",
+      holder: bundle.holder || account?.holder || "",
+      ucid: bundle.family === "motilal" ? bundle.accountKey || "" : "",
+      isins: priced,
+    });
+  }
   // Say on the receipt that a DigiFinn-only position is an estimate. The
   // account row and the portfolio page carry the same words.
   const custody = meta.holdings_source && meta.holdings_source !== "digifinn";
@@ -12445,11 +12490,11 @@ window.bpCostFill = async () => {
     const meta = metaOf(me);
     const positions = (await store.listHoldings(id))
       .filter((h) => String(h.category || "") === "bond");
-    if (!positions.length) { host.innerHTML = ""; return; }
     // A matured lot is history at zero units; it has no purchase price to find.
     const live = positions.filter((h) => h.quantity === null || h.quantity === undefined
       || Number(h.quantity) > 0);
-    if (!live.length) { host.innerHTML = ""; return; }
+    const files = await costFilesOnDemat(store, assets, me);
+    if (!live.length && !files.length) { host.innerHTML = ""; return; }
     const missing = live.filter((h) => h.cost_paise === null || h.cost_paise === undefined);
     const payoutsFile = meta.payout_file || meta.cashflow_file || "";
     const hasPayouts = !!payoutsFile;
@@ -12462,22 +12507,162 @@ window.bpCostFill = async () => {
     const filled = source?.parser === "motilal" ? "cost and dates on file"
       : hasPayouts ? "cost and payouts on file"
         : "prices on file · payouts not imported";
-    const status = missing.length
-      ? `${missing.length} of ${live.length} bond${live.length === 1 ? "" : "s"} need a purchase price`
-      : `${source ? `${source.label} · ` : ""}${filled}`;
+    const status = !live.length
+      ? "cost files on this account"
+      : missing.length
+        ? `${missing.length} of ${live.length} bond${live.length === 1 ? "" : "s"} need a purchase price`
+        : `${source ? `${source.label} · ` : ""}${filled}`;
+    const receipt = window.bpCostMoveReceipt || "";
+    window.bpCostMoveReceipt = "";
+    const otherDemats = liveDemats(assets).filter((demat) => demat.id !== id);
+    const filesHtml = costFileRowsHtml(files, otherDemats, id);
     host.innerHTML = `<div class="card pad asset-import-card">
       <div class="asset-import-head"><b>Demat and dealer files</b>
         <span class="muted">${status}</span></div>
-      <div class="muted asset-import-copy">A demat statement gives this account its
+      ${live.length ? `<div class="muted asset-import-copy">A demat statement gives this account its
         holdings and value. A dealer report adds the cost and terms. Both are imported on
         the Import page: a new account starts with the demat statement, an existing one
         adds the dealer report there.</div>
-      <button class="btn primary" onclick="bpBondDealerImport(${jsArg(id)})">Open Import</button>
+      <button class="btn primary" onclick="bpBondDealerImport(${jsArg(id)})">Open Import</button>` : ""}
+      ${receipt ? `<div class="cost-move-receipt" role="status">${esc(receipt)}</div>` : ""}
+      ${filesHtml ? `<div class="cost-files">${filesHtml}</div>` : ""}
     </div>`;
     window.bpCostPlan = null;
   } catch (e) {
     host.innerHTML = "";
   }
+};
+// The cost files this demat could reconcile with: an explicit attachment or a
+// printed identity that agrees. An overlap alone no longer counts. A report
+// written into the demat's own rows is listed from its stored source, so it can
+// be moved like a separate file.
+async function costFilesOnDemat(store, assets, demat) {
+  const files = [];
+  for (const account of assets.filter((a) => categoryOf(a) === "bonds")) {
+    const lots = (await store.listHoldings(account.id)).filter((row) => !row.disposed_at
+      && (row.quantity === null || row.quantity === undefined || Number(row.quantity) > 0));
+    if (!lots.length) continue;
+    const verdict = costIdentity(account, demat);
+    if (verdict.state === "foreign") continue;
+    if (metaOf(account).linked_asset !== demat.id && verdict.state !== "match") continue;
+    files.push({ kind: "file", account, lots });
+  }
+  for (const source of await store.costSources(demat.id)) {
+    files.push({ kind: "dealer", account: demat, source });
+  }
+  return files;
+}
+const safeDomId = (id) => String(id || "").replace(/[^A-Za-z0-9_-]/g, "_");
+const costPickId = (kind, id) => `cost-move-${safeDomId(`${kind}-${id}`)}`;
+const costNoteId = (kind, id) => `cost-move-note-${safeDomId(`${kind}-${id}`)}`;
+function costFileRowsHtml(files, otherDemats, dematId) {
+  const options = otherDemats.map((demat) =>
+    `<option value="${esc(demat.id)}">${esc(demat.label || demat.id)}</option>`).join("");
+  const picker = (kind, id, accountId) => otherDemats.length
+    ? `<div class="cost-file-move">
+        <select class="mini-select cost-move-pick" id="${costPickId(kind, id)}"
+          aria-label="Choose a demat for this cost file"
+          onchange="bpCostMoveNote('${kind}',${jsArg(accountId)},${jsArg(id)})">
+          <option value="">Move to…</option>${options}
+        </select>
+        <button class="mini-btn" onclick="${kind === "dealer"
+          ? `bpCostMoveDealer(${jsArg(accountId)},${jsArg(id)})`
+          : `bpCostMove(${jsArg(id)})`}">Move</button>
+      </div>`
+    : `<span class="muted cost-file-sub">No other demat account.</span>`;
+  return files.map((entry) => {
+    if (entry.kind === "dealer") {
+      const source = entry.source;
+      return `<div class="cost-file-row">
+        <div class="cost-file-main"><b>${esc(source.label)}</b>
+          <div class="muted cost-file-sub">${esc(source.file || "Dealer report")}${
+            source.asOf ? ` · as of ${dateLabel(source.asOf)}` : ""}
+            · written into this account's rows</div></div>
+        ${picker("dealer", source.id, dematId)}
+        <div class="muted cost-file-note" id="${costNoteId("dealer", source.id)}"></div>
+      </div>`;
+    }
+    const account = entry.account;
+    const sub = metaOf(account).cost_source || metaOf(account).broker_source || "Dealer file";
+    const when = costSourceDate(account);
+    return `<div class="cost-file-row">
+      <div class="cost-file-main"><b>${esc(account.label || account.id)}</b>
+        <div class="muted cost-file-sub">${esc(sub)}${when
+          ? ` · as of ${dateLabel(when)}` : ""}</div></div>
+      ${picker("file", account.id, account.id)}
+      <div class="muted cost-file-note" id="${costNoteId("file", account.id)}"></div>
+    </div>`;
+  }).join("");
+}
+// Before pressing Move, the note names both accounts and says what stays.
+window.bpCostMoveNote = async (kind, accountId, sourceId) => {
+  const id = kind === "dealer" ? sourceId : accountId;
+  const pick = document.getElementById(costPickId(kind, id));
+  const note = document.getElementById(costNoteId(kind, id));
+  if (!pick || !note) return;
+  if (!pick.value) { note.textContent = ""; return; }
+  const store = await import("./db.js");
+  const assets = await store.listAccounts();
+  const target = assets.find((account) => account.id === pick.value);
+  if (kind === "dealer") {
+    const account = assets.find((item) => item.id === accountId);
+    const source = (await store.costSources(accountId))
+      .find((item) => item.id === sourceId);
+    if (!account || !source || !target) return;
+    const wanted = new Set(source.isins);
+    const count = (await store.listHoldings(accountId)).filter((row) =>
+      !row.disposed_at && row.cost_paise !== null && row.cost_paise !== undefined
+      && wanted.has(String(row.security_id || "").toUpperCase())).length;
+    note.textContent = dealerMoveSentence({ ok: true, count, date: source.asOf,
+      sourceLabel: source.label, sourceAccountLabel: account.label || account.id,
+      targetLabel: target.label || target.id });
+    return;
+  }
+  const source = assets.find((account) => account.id === sourceId);
+  const lots = await store.listHoldings(sourceId);
+  const home = assets.find((account) =>
+    account.id === String(metaOf(source || {}).linked_asset || "")) || null;
+  const plan = moveCostPlan({ source, sourceLots: lots, target, fromAccount: home });
+  note.textContent = plan.ok ? moveSentence(plan) : plan.message;
+};
+window.bpCostMoveDealer = async (accountId, sourceId) => {
+  const pick = document.getElementById(costPickId("dealer", sourceId));
+  const note = document.getElementById(costNoteId("dealer", sourceId));
+  if (!pick?.value) {
+    if (note) note.textContent = "Choose the demat account this cost belongs to.";
+    return;
+  }
+  const store = await import("./db.js");
+  try {
+    await requireSnapshot(store, "Before moving a dealer file", "changed");
+  } catch (e) {
+    if (!isRestorePointError(e)) throw e;
+    if (note) note.textContent = restorePointMessage(e, "changed");
+    return;
+  }
+  const out = await store.moveDealerCost(accountId, sourceId, pick.value);
+  if (!out.ok) {
+    if (note) note.textContent = out.message;
+    return;
+  }
+  window.bpCostMoveReceipt = out.receipt;
+  await window.bpCostFill();
+};
+window.bpCostMove = async (sourceId) => {
+  const pick = document.getElementById(costPickId("file", sourceId));
+  const note = document.getElementById(costNoteId("file", sourceId));
+  if (!pick?.value) {
+    if (note) note.textContent = "Choose the demat account this cost belongs to.";
+    return;
+  }
+  const store = await import("./db.js");
+  const out = await store.moveCostSource(sourceId, pick.value);
+  if (!out.ok) {
+    if (note) note.textContent = out.message;
+    return;
+  }
+  window.bpCostMoveReceipt = out.receipt;
+  await window.bpCostFill();
 };
 // The source is a property of the account, not a global: a second demat could
 // arrive from a different platform.
@@ -12639,6 +12824,15 @@ window.bpCostApply = async () => {
         cost_source: `${bondBroker(plan.brokerId).label} Portfolio Report`,
         cost_as_of: plan.parsed.asOf || "",
         cost_file: plan.parsed.fileName || "" }) });
+    }
+    if (pass.matched.length) {
+      await store.recordCostSource(plan.id, {
+        label: `${bondBroker(plan.brokerId).label} Portfolio Report`,
+        file: plan.parsed.fileName || "",
+        asOf: plan.parsed.asOf || "",
+        holder: asset?.holder || "",
+        isins: pass.matched,
+      });
     }
     const priced = pass.updates.length;
     window.bpCostPlan = null;
@@ -13216,6 +13410,20 @@ window.bpMotilalApply = async () => {
       cost_as_of: plan.parsed.asOf || "",
       cost_file: plan.fileName || "",
       cost_at: today }) });
+  }
+  const priced = plan.plan
+    .filter((item) => item.patch.cost_paise !== undefined
+      || item.patch.purchase_date !== undefined)
+    .map((item) => String(item.row.isin || "").toUpperCase()).filter(Boolean);
+  if (priced.length) {
+    await store.recordCostSource(plan.account.id, {
+      label: "Motilal Oswal Portfolio Holding Summary",
+      file: plan.fileName || "",
+      asOf: plan.parsed.asOf || "",
+      holder: account?.holder || "",
+      ucid: plan.parsed.clientUcid || "",
+      isins: priced,
+    });
   }
   const host = document.getElementById(plan.hostId);
   if (host) host.innerHTML = `<div class="card pad">
@@ -17009,7 +17217,14 @@ function renderBondHoldingForm() {
           margin-left:auto" onclick="bpBondHoldingDelete(${jsArg(assetId)}, ${jsArg(holdingId)})">Delete holding</button>` : ""}
       </div></div>`;
     window.bpBondLabelPreview();
-    if (window.bpState?.bondHoldingFocus) {
+    if (window.bpState?.bondHoldingFocusCost) {
+      window.bpState.bondHoldingFocusCost = false;
+      const cost = document.getElementById("bh-cost");
+      if (cost) {
+        cost.focus();
+        cost.scrollIntoView({ block: "center", behavior: "smooth" });
+      }
+    } else if (window.bpState?.bondHoldingFocus) {
       const el = document.getElementById("bh-value");
       if (el) {
         el.focus();
@@ -18068,14 +18283,98 @@ window.bpReconFill = async () => {
     const store = await import("./db.js");
     const result = await store.reconFor(id);
     if (!reconHasCard(result)) { host.innerHTML = ""; return; }
+    const [acceptances, assets] = await Promise.all([
+      store.reconAcceptances(id), store.listAccounts(),
+    ]);
+    const demats = liveDemats(assets).filter((demat) =>
+      categoryOf(result.asset) === "bonds" || demat.id !== id);
     host.innerHTML = reconCardHtml(result, {
       money,
       dismissId: id,
+      acceptances: currentAcceptances(acceptances, result.asOf),
+      demats,
+      receipt: window.bpReconReceipt || "",
       shapeText: result ? reconShapeText(reconShape(result)) : "",
     });
+    window.bpReconReceipt = "";
   } catch (e) {
     host.innerHTML = "";
   }
+};
+// The card's verbs all read the current audit, write one thing, then repaint
+// with a receipt. None of them deletes a holding or merges an account.
+async function reconLineFor(accountId, isin) {
+  const store = await import("./db.js");
+  const result = await store.reconFor(accountId);
+  const line = (result?.lines || []).find((entry) =>
+    String(entry.isin || "").toUpperCase() === String(isin || "").toUpperCase());
+  return { store, result, line };
+}
+function reconSay(message) {
+  window.bpReconReceipt = message;
+  window.bpReconFill();
+}
+window.bpReconUseDemat = async (accountId, isin) => {
+  const { store, result, line } = await reconLineFor(accountId, isin);
+  if (!line) return reconSay("That line is no longer on the card.");
+  const sources = (line.sources || []).filter(Boolean);
+  const assetId = categoryOf(result.asset) === "bonds"
+    ? result.asset.id
+    : sources.length === 1 ? sources[0] : "";
+  if (!assetId) {
+    return reconSay("These cost lots come from more than one file. Move them one at a time.");
+  }
+  const out = await store.setQuantityFromStatement({
+    assetId, isin, quantity: line.custodianQty,
+  });
+  return reconSay(out.ok ? out.receipt : "The quantity could not be written.");
+};
+window.bpReconKeep = async (accountId, isin) => {
+  const { store, result, line } = await reconLineFor(accountId, isin);
+  if (!line) return reconSay("That line is no longer on the card.");
+  const entry = await store.reconAccept(accountId, isin, {
+    asOf: result.asOf, reason: ACCEPT_KEPT_QUANTITY, quantity: line.lotQty,
+    label: line.label,
+  });
+  return reconSay(acceptanceReceipt(entry));
+};
+window.bpReconIncomplete = async (accountId, isin) => {
+  const { store, result, line } = await reconLineFor(accountId, isin);
+  if (!line) return reconSay("That line is no longer on the card.");
+  const entry = await store.reconAccept(accountId, isin, {
+    asOf: result.asOf, reason: ACCEPT_INCOMPLETE_STATEMENT, label: line.label,
+  });
+  return reconSay(acceptanceReceipt(entry));
+};
+window.bpReconMoveCost = async (accountId, isin) => {
+  const pick = document.getElementById(`recon-move-${String(isin || "")
+    .replace(/[^A-Za-z0-9]/g, "")}`);
+  if (!pick?.value) return reconSay("Choose the demat account this cost belongs to.");
+  const { store, result, line } = await reconLineFor(accountId, isin);
+  if (!line) return reconSay("That line is no longer on the card.");
+  const sources = (line.sources || []).filter(Boolean);
+  const sourceId = categoryOf(result.asset) === "bonds"
+    ? result.asset.id
+    : sources.length === 1 ? sources[0] : "";
+  if (!sourceId) {
+    return reconSay("These cost lots come from more than one file. Move them one at a time.");
+  }
+  const out = await store.moveCostSource(sourceId, pick.value);
+  return reconSay(out.ok ? out.receipt : out.message);
+};
+window.bpReconPrice = async (accountId, isin) => {
+  const { store, result } = await reconLineFor(accountId, isin);
+  if (!result) return;
+  const assetId = categoryOf(result.asset) === "bonds"
+    ? (result.custodian?.id || "") : accountId;
+  if (!assetId) return reconSay("The demat that holds this bond is not on file.");
+  const key = String(isin || "").toUpperCase();
+  const row = (await store.listHoldings(assetId)).find((holding) =>
+    String(holding.security_id || "").toUpperCase() === key && !holding.disposed_at);
+  if (!row?.id) return reconSay("No holding row for this bond is on file.");
+  window.bpState = { ...(window.bpState || {}), bondHoldingAsset: assetId,
+    bondHoldingId: String(row.id), bondHoldingFocus: false, bondHoldingFocusCost: true };
+  go("bondHolding");
 };
 // An FD usually belongs to an account already on file. Picking it fills the
 // branch details and files the deposit under that account, instead of asking
