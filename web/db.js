@@ -136,13 +136,13 @@ function migrate(conn) {
   conn.run("UPDATE account SET type = TRIM(type)"
     + " WHERE type IS NOT NULL AND type <> TRIM(type)");
   conn.run(`UPDATE account SET category = CASE
-      WHEN type IN ('savings','current') OR type IS NULL OR type = '' THEN 'bank'
-      WHEN type = 'fd' THEN 'fd'
-      WHEN type = 'demat' THEN 'demat'
-      WHEN type = 'cash' THEN 'cash'
-      WHEN type IN ('bond','bonds') THEN 'bonds'
-      WHEN type = 'gold' THEN 'gold'
-      WHEN type = 'property' THEN 'property'
+      WHEN LOWER(type) IN ('savings','current') OR type IS NULL OR type = '' THEN 'bank'
+      WHEN LOWER(type) = 'fd' THEN 'fd'
+      WHEN LOWER(type) = 'demat' THEN 'demat'
+      WHEN LOWER(type) = 'cash' THEN 'cash'
+      WHEN LOWER(type) IN ('bond','bonds') THEN 'bonds'
+      WHEN LOWER(type) = 'gold' THEN 'gold'
+      WHEN LOWER(type) = 'property' THEN 'property'
       ELSE 'other' END
     WHERE category IS NULL OR category = ''`);
   conn.run(`UPDATE account SET subtype = type

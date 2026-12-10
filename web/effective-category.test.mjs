@@ -108,6 +108,22 @@ test("a padded row's Assets total matches its class total", () => {
     fd.total);
 });
 
+test("the category fill reads type without case", async () => {
+  const old = new SQL.Database();
+  old.run("CREATE TABLE account(id TEXT PRIMARY KEY, label TEXT, bank TEXT,"
+    + " number TEXT, holder TEXT, city TEXT, type TEXT)");
+  old.run("INSERT INTO account(id,label,type) VALUES('upper-fd','Upper FD','FD')");
+  old.run("INSERT INTO account(id,label,type)"
+    + " VALUES('mixed-bank','Mixed bank','Savings')");
+
+  const store = makeStore(SQL, null);
+  await store.open(old.export());
+  const byId = Object.fromEntries(store.query("SELECT id, category FROM account")
+    .map((row) => [row.id, row.category]));
+  assert.equal(byId["upper-fd"], "fd", "a type of FD is a fixed deposit");
+  assert.equal(byId["mixed-bank"], "bank", "a type of Savings is a bank account");
+});
+
 test("the reconcile card and the audit use the effective category", async () => {
   assert.equal(reconEligible({ category: " bonds " }, []), true,
     "a padded bond portfolio gets a reconcile card");
