@@ -1836,7 +1836,8 @@ import { choosePdfBlock, duplicateFile, accountLabel, batchPressOwner,
 import { buildReport, sheetReport, diagnosticsFileName, shape } from "./diagnostics.js";
 import { NEW_ASSET_CATEGORIES, NEW_DEMAT_KINDS, categoryOf, categoryLabel, typesFor, assetValue, totalAssets, groupAssets, assetSections, allocationGroups, allocationByClass, assetClassParts, classPage, holdingClass, holdingValue, assetAtCost, isFundAccount, isImportAccount, isDepositoryAccount, importFillPlan, holdingsDateLabel } from "./assets.js";
 import { isCostRecord, liveDemats, unattachedCostRecords, costRecordTasks,
-  costRecordSentence, attachActionLabel, NO_DEMAT_SENTENCE } from "./cost-records.js";
+  costRecordSentence, attachActionLabel, costTaskChoiceLine,
+  NO_DEMAT_SENTENCE } from "./cost-records.js";
 import { costSourceDate, moveCostPlan, moveSentence } from "./cost-move.js";
 import { dealerMoveSentence, dealerMovePlan, importSourceEntry,
   noWorkSourceBundles, quietSourceEntries, BACKFILL_REFUSAL } from "./cost-sources.js";
@@ -15287,12 +15288,13 @@ async function costTaskFor(store, assets, id) {
 // and none is pressed for the person.
 function costTaskNoticeHtml(task) {
   const choices = task.target ? [task.target] : (task.targets || []);
+  const empty = task.target ? [] : (task.empty || []);
+  const choiceLine = costTaskChoiceLine(choices, empty);
   return `<section class="cost-task" aria-label="Cost record without an account">
     <div class="cost-task-line">${esc(costRecordSentence(1))}</div>
     <div class="cost-task-item">
       ${choices.length
-        ? `${choices.length > 1
-          ? `<span class="cost-task-none">More than one demat holds some of its bonds. Choose one:</span>` : ""}
+        ? `${choiceLine ? `<span class="cost-task-none">${esc(choiceLine)}</span>` : ""}
           ${choices.map((demat) => `<button class="btn"
             onclick="bpAttachCostRecord(${jsArg(task.record.id)},${jsArg(demat.id)})">${esc(attachActionLabel(demat))}</button>`).join("")}`
         : `<span class="cost-task-none">${esc(NO_DEMAT_SENTENCE)}</span>

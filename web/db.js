@@ -217,6 +217,35 @@ function migrate(conn) {
       }
     }
   } catch {}
+  // The old broker account creation wrote a UCID or client key into meta.demat.
+  // A key is not a demat, so the identity ladder could not read it back. Move
+  // it once to the field its kind names and leave the demat empty. A real BO ID
+  // is left untouched.
+  try {
+    const rows = conn.exec("SELECT id, number, meta FROM account"
+      + " WHERE meta IS NOT NULL AND meta <> ''");
+    for (const [id, number, metaText] of (rows[0]?.values || [])) {
+      let meta;
+      try { meta = JSON.parse(metaText) || {}; } catch (e) { continue; }
+      const raw = String(meta.demat || "").trim();
+      if (!raw || boId(raw).kind === "bo") continue;
+      // The family that wrote the key knows which kind it is. A row with no
+      // source falls back to the value's shape.
+      const source = String(meta.identity_source || "").toLowerCase();
+      const field = source === "motilal" ? "ucid"
+        : source === "zerodha" ? "clientKey"
+          : /^\d{6,10}$/.test(raw) ? "ucid"
+            : /^[A-Za-z][A-Za-z0-9]{2,14}$/.test(raw) ? "clientKey" : "";
+      if (!field) continue;
+      if (!meta[field]) meta[field] = raw;
+      delete meta.demat;
+      conn.run("UPDATE account SET meta=? WHERE id=?", [JSON.stringify(meta), id]);
+      const num = String(number || "").trim();
+      if (num && num === raw && boId(num).kind !== "bo") {
+        conn.run("UPDATE account SET number='' WHERE id=?", [id]);
+      }
+    }
+  } catch {}
 
   // Holdings gained rating, payout frequency and purchase yield so the bond
   // table can sort and explain the cashflow without a second lookup.

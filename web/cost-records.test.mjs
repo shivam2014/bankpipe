@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { isCostRecord, liveDemats, unattachedCostRecords, costRecordTasks,
-  costRecordSentence, attachActionLabel, NO_DEMAT_SENTENCE } from "./cost-records.js";
+  costRecordSentence, attachActionLabel, costTaskChoiceLine,
+  NO_DEMAT_SENTENCE } from "./cost-records.js";
 
 const meta = (value) => JSON.stringify(value);
 
@@ -184,6 +185,8 @@ test("a UCID with no shared bond asks instead of attaching", () => {
     "the client key alone does not attach a demat that holds none of the bonds");
   assert.deepEqual(tasks[0].targets.map((demat) => demat.id),
     ["demat-one", "demat-two"], "the person can still choose either account");
+  assert.deepEqual(tasks[0].empty.map((demat) => demat.id), ["demat-one"],
+    "the key-carrying demat is named as holding none of the bonds");
 });
 
 test("two demats carrying one UCID are a choice, not a chosen home", () => {
@@ -254,6 +257,19 @@ test("the task sentence is singular for one record and plural for more", () => {
   assert.equal(costRecordSentence(2),
     "2 cost records have no account. They hold what you paid, so the gain can be shown.");
   assert.equal(costRecordSentence(3).startsWith("3 cost records have no account."), true);
+});
+
+test("the chooser does not claim a key-carrying demat holds bonds", () => {
+  assert.equal(costTaskChoiceLine([dematOne, dematTwo], [dematOne]),
+    "More than one demat can take it. One of these demats carries its key but "
+      + "holds none of its bonds. Choose one:");
+  assert.equal(costTaskChoiceLine([dematOne, dematTwo], [dematOne, dematTwo]),
+    "More than one demat can take it. Every demat here carries its key but holds "
+      + "none of its bonds. Choose one:");
+  assert.equal(costTaskChoiceLine([dematOne, dematTwo], []),
+    "More than one demat holds some of its bonds. Choose one:");
+  assert.equal(costTaskChoiceLine([dematOne], [dematOne]), "",
+    "one choice needs no sentence");
 });
 
 test("the action names the account, and its tail appears once", () => {

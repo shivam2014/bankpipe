@@ -13,6 +13,7 @@ import { seedDemoDb } from "./demo-store.js";
 import { parseMoney } from "./parse.js";
 import { typesFor } from "./assets.js";
 import { boId } from "./bo-id.js";
+import { accountMatches } from "./import-flow.js";
 
 const require = createRequire(import.meta.url);
 const initSqlJs = require("./vendor/sql-wasm.js");
@@ -493,6 +494,49 @@ test("a reopen repairs depository ids on every depository spelling", async () =>
   const store = makeStore(SQL, null);
   await store.open(await backfilledBytes());
   assertRepaired(store);
+});
+
+test("a reopen moves a UCID out of the demat field", async () => {
+  const store = makeStore(SQL, null);
+  await store.open();
+  store.createAccount({ id: "motilal-legacy", label: "Demat · Motilal Oswal",
+    category: "demat", subtype: "equity", number: "",
+    meta: JSON.stringify({ broker_only: "1", identity_source: "motilal",
+      demat: "9990001" }) });
+  const old = store.query("SELECT * FROM account WHERE id='motilal-legacy'")[0];
+  assert.equal(accountMatches({ accountKey: "9990001", accountKind: "ucid",
+    family: "motilal", rows: [] }, [old]).matches.length, 0,
+    "a UCID in the demat field is not readable as a UCID before the repair");
+
+  const reopened = makeStore(SQL, null);
+  await reopened.open(store.exportBytes());
+  const row = reopened.query("SELECT * FROM account WHERE id='motilal-legacy'")[0];
+  const meta = JSON.parse(row.meta);
+  assert.equal(meta.ucid, "9990001", "the key moves to the field its kind names");
+  assert.equal(meta.demat, undefined, "the demat field is left empty");
+  assert.equal(row.number, "", "the UCID does not stay in the account number");
+  const result = accountMatches({ accountKey: "9990001", accountKind: "ucid",
+    family: "motilal", rows: [] }, [row]);
+  assert.equal(result.attachId, "motilal-legacy",
+    "the repaired account is found by the UCID the report prints");
+});
+
+test("a reopen reads an alphanumeric UCID by the family that wrote it", async () => {
+  const store = makeStore(SQL, null);
+  await store.open();
+  store.createAccount({ id: "motilal-word", label: "Demat · Motilal Oswal",
+    category: "demat", subtype: "equity", number: "",
+    meta: JSON.stringify({ broker_only: "1", identity_source: "motilal",
+      demat: "TEST0001" }) });
+  const reopened = makeStore(SQL, null);
+  await reopened.open(store.exportBytes());
+  const row = reopened.query("SELECT * FROM account WHERE id='motilal-word'")[0];
+  const meta = JSON.parse(row.meta);
+  assert.equal(meta.ucid, "TEST0001",
+    "the family names the key kind when its shape could be either");
+  assert.equal(meta.demat, undefined);
+  assert.equal(accountMatches({ accountKey: "TEST0001", accountKind: "ucid",
+    family: "motilal", rows: [] }, [row]).attachId, "motilal-word");
 });
 
 test("a restore repairs depository ids on every depository spelling", async () => {

@@ -48,6 +48,8 @@ test("the notice keeps the sentence and the Import a CAS action above the cards"
   assert.match(notice, /attachActionLabel\(demat\)/);
   assert.match(notice, /task\.targets/,
     "a weak link offers the demats that hold a lot instead of choosing one");
+  assert.match(notice, /costTaskChoiceLine\(choices, empty\)/,
+    "the sentence says when the key-carrying demat holds none of the bonds");
   const form = between("function assetForm", "function bondLabelParts");
   const taskAt = form.indexOf("costTaskNoticeHtml(costTask)");
   const cardsAt = form.indexOf("holdingsBlock(holdings, id)");
