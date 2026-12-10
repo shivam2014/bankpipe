@@ -797,7 +797,7 @@ a.mini-btn{text-decoration:none;display:inline-flex;align-items:center;gap:4px}
 .import-row-account-menu{max-height:360px;overflow-y:auto}
 .import-row-account-menu .import-account-list{margin-top:4px}
 .import-row-account-menu select{min-height:44px;width:100%}
-.import-row-account-menu input{width:100%;min-height:44px;margin-top:6px}
+.import-row-account-menu input:not([type="radio"]){width:100%;min-height:44px;margin-top:6px}
 .import-row-note{grid-column:1/-1;font-size:12px;color:var(--muted);
  line-height:1.45;overflow-wrap:anywhere}
 .import-row-note.prompt{font-size:13.5px;font-weight:620;color:var(--ink);margin-top:8px}
@@ -10808,7 +10808,10 @@ window.bpImportRadioPick = (input) => {
     row.classList.toggle("on", row.contains(input));
   }
   const row = input.closest(".import-account-radio-row");
-  const press = input.closest(".import-row")?.querySelector(".import-radio-press");
+  const question = input.closest(".import-cas-choice");
+  const press = question
+    ? question.querySelector(".import-radio-press")
+    : input.closest(".import-row")?.querySelector(".import-radio-press");
   if (press && row?.dataset.pressLabel) press.textContent = row.dataset.pressLabel;
 };
 
@@ -10846,22 +10849,26 @@ window.bpImportRadioImport = async (planKey, bundleKey) => {
 window.bpImportCasRadioImport = async (bundleKey, choiceKey) => {
   const state = bpImportInboxState();
   if (state.applying || state.batchBusy) return;
-  const bundle = (state.bundles || []).find((item) => item.key === bundleKey);
-  if (!bundle) return;
-  const chosen = String(state.pendingTargets?.[choiceKey] || "");
-  if (!chosen) return;
-  state.choices[choiceKey] = chosen;
-  delete state.acceptAsk[bundleKey];
-  delete state.acceptAsk[choiceKey];
-  for (const plan of state.plans || []) {
-    if ((plan.bundles || []).includes(bundle)) delete state.acceptAsk[plan.key];
+  try {
+    const bundle = (state.bundles || []).find((item) => item.key === bundleKey);
+    if (!bundle) return;
+    const chosen = String(state.pendingTargets?.[choiceKey] || "");
+    if (!chosen) return;
+    state.choices[choiceKey] = chosen;
+    delete state.acceptAsk[bundleKey];
+    delete state.acceptAsk[choiceKey];
+    for (const plan of state.plans || []) {
+      if ((plan.bundles || []).includes(bundle)) delete state.acceptAsk[plan.key];
+    }
+    await bpImportInboxPrepare();
+    // Prepare rebuilds every bundle, so the stable link is the bundle key.
+    const after = (state.plans || []).find((item) => (item.bundles || [])
+      .some((entry) => entry.key === bundleKey));
+    if (after?.ready) await window.bpImportApplyPlan(after.key);
+    else bpImportInboxSettleStatus();
+  } catch (error) {
+    bpImportInboxStatus(`Could not place this account: ${error?.message || error}`, "bad");
   }
-  await bpImportInboxPrepare();
-  // Prepare rebuilds every bundle, so the stable link is the bundle key.
-  const after = (state.plans || []).find((item) => (item.bundles || [])
-    .some((entry) => entry.key === bundleKey));
-  if (after?.ready) await window.bpImportApplyPlan(after.key);
-  else bpImportInboxSettleStatus();
 };
 
 // The row's Create is the consent for this file. Creating the account and

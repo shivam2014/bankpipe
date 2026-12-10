@@ -112,13 +112,44 @@ const NEAR = {
     holdings_source: "cas", holdings_as_of: "2026-10-31" }),
   rows: NEAR_ROWS,
 };
+const NEAR_TWO_ROWS = TWO_ROWS.slice(0, 1).map((holding) => ({
+  security_id: holding.isin, label: holding.label, category: holding.kind,
+  quantity: 1, cost_paise: null, value_paise: 100000, purchase_date: "",
+  as_of: "2026-10-31", value_source: "cas", source: "report",
+}));
+const NEAR_TWO = {
+  id: "demat-near-two", label: "Demat · Test DP Near Two · …2222", bank: "Test DP Near Two",
+  category: "demat", subtype: "equity", type: "equity", number: "9999000022222222",
+  holder: "TEST HOLDER",
+  meta: JSON.stringify({ depository: "CDSL", dp: "Test DP Near Two",
+    holdings_source: "cas", holdings_as_of: "2026-10-31" }),
+  rows: NEAR_TWO_ROWS,
+};
+const NEAR_TWO_ALT_ROWS = TWO_ROWS.slice(1, 2).map((holding) => ({
+  security_id: holding.isin, label: holding.label, category: holding.kind,
+  quantity: 1, cost_paise: null, value_paise: 100000, purchase_date: "",
+  as_of: "2026-10-31", value_source: "cas", source: "report",
+}));
+const NEAR_TWO_ALT = {
+  id: "demat-near-two-alt", label: "Demat · Test DP Near Two Alt · …3333",
+  bank: "Test DP Near Two Alt", category: "demat", subtype: "equity",
+  type: "equity", number: "9999000033333333", holder: "TEST HOLDER",
+  meta: JSON.stringify({ depository: "CDSL", dp: "Test DP Near Two Alt",
+    holdings_source: "cas", holdings_as_of: "2026-10-31" }),
+  rows: NEAR_TWO_ALT_ROWS,
+};
 
-function pageScript({ seed = null, press = false } = {}) {
+function pageScript({ seed = null, press = false, twoQuestions = false } = {}) {
   return `(async () => {
+  window.__importRejections = [];
+  window.addEventListener("unhandledrejection", (event) => {
+    window.__importRejections.push(String(event.reason?.stack || event.reason));
+    event.preventDefault();
+  });
   const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
   const store = await import("./db.js");
   await store.clearAll();
-  const seeds = ${JSON.stringify(seed ? [seed] : [])};
+  const seeds = ${JSON.stringify(Array.isArray(seed) ? seed : (seed ? [seed] : []))};
   for (const item of seeds) {
     const { rows: seedRows, ...fields } = item;
     await store.createAccount(fields);
@@ -145,16 +176,18 @@ function pageScript({ seed = null, press = false } = {}) {
   const row = host.querySelector(".import-row");
   if (!row) throw new Error("the CAS row is missing");
   const chooser = row.querySelector(".import-row-account-picker");
-  const choiceLines = [...row.querySelectorAll(".import-account-choice")].map(text);
+  const choiceLines = [...(chooser || row).querySelectorAll(".import-account-radio-row")].map(text);
   const primary = row.querySelector(".import-row-actions .btn.primary");
   const summary = {
     width: innerWidth,
     pill: text(row.querySelector(".import-row-pill")),
     facts: text(row.querySelector(".import-row-facts")),
     note: text(row.querySelector(".import-row-note")),
+    accountLine: text(row.querySelector(".import-row-account")),
     chooser: !!chooser,
     chooserPrompt: text(row.querySelector(".import-row-note.prompt")),
     choiceLines,
+    radioPress: text(row.querySelector(".import-cas-press")),
     primary: text(primary),
     primaryDisabled: !!primary?.disabled,
     accountControl: !!row.querySelector(".import-row-account-control"),
@@ -162,6 +195,46 @@ function pageScript({ seed = null, press = false } = {}) {
   };
   row.scrollIntoView({ block: "start" });
   window.scrollBy(0, -70);
+
+  if (${twoQuestions ? "true" : "false"}) {
+    const picker = row.querySelector(".import-row-account-picker") || row;
+    const questions = () => [...picker.querySelectorAll(".import-cas-choice")];
+    const beforeCount = questions().length;
+    if (beforeCount !== 2) {
+      throw new Error("the two CAS questions are missing: " + JSON.stringify(questions().map(text)));
+    }
+    const first = questions()[0];
+    const second = questions()[1];
+    const firstPress = first.querySelector(".import-cas-press");
+    const firstChoice = [...first.querySelectorAll(".import-account-radio-row")]
+      .find((item) => /…1111/.test(text(item)));
+    if (!firstChoice) throw new Error("the first question has no …1111 choice");
+    firstChoice.querySelector(".import-radio-input").click();
+    await sleep(150);
+    const firstLabel = text(firstPress);
+    const alt = [...second.querySelectorAll(".import-account-radio-row")]
+      .find((item) => /…3333/.test(text(item)));
+    if (!alt) throw new Error("the second question has no …3333 choice");
+    alt.querySelector(".import-radio-input").click();
+    await sleep(200);
+    const firstAfter = text(first.querySelector(".import-cas-press"));
+    const secondLabel = text(second.querySelector(".import-cas-press"));
+    const groups = [...picker.querySelectorAll(".import-account-radios")]
+      .map((group) => group.dataset.choiceKey || "");
+    const secondOnclick = second.querySelector(".import-cas-press")
+      .getAttribute("onclick");
+    second.querySelector(".import-cas-press").click();
+    await sleep(800);
+    if (window.__importRejections.length) {
+      throw new Error(window.__importRejections.join("\\n"));
+    }
+    summary.twoQuestions = {
+      beforeCount, firstLabel, firstAfter, secondLabel, groups, secondOnclick,
+      status: text(document.getElementById("import-inbox-status")),
+      pending: { ...(window.bpImportInbox.pendingTargets || {}) },
+      choices: { ...(window.bpImportInbox.choices || {}) },
+    };
+  }
 
   if (${press ? "true" : "false"}) {
     if (!primary || primary.disabled) throw new Error("the create button is not available");
@@ -199,7 +272,9 @@ function pageScript({ seed = null, press = false } = {}) {
     summary.rowCount = host.querySelectorAll(".import-row").length;
   }
   return JSON.stringify(summary);
-})()`;
+})().catch((error) => JSON.stringify({
+    renderError: String(error?.stack || error),
+  }))`;
 }
 
 function verifyEmpty(state) {
@@ -264,18 +339,20 @@ function verifyNear(state) {
   if (!state.chooser) {
     wrong.push("the near match lost its chooser");
   }
-  if (!/^Choose an account for this file\./.test(state.chooserPrompt || "")) {
+  if (!/^Which account holds this file\?$/.test(state.chooserPrompt || "")) {
     wrong.push(`the near match has no prompt: ${JSON.stringify(state.chooserPrompt)}`);
   }
   if (!state.choiceLines.some((line) => /…1111/.test(line))) {
     wrong.push(`the existing candidate is not offered: ${JSON.stringify(state.choiceLines)}`);
   }
-  if (!state.choiceLines.some((line) => /New demat account/.test(line))) {
-    wrong.push(`the statement's new demat is not named: ${JSON.stringify(state.choiceLines)}`);
+  if (!state.choiceLines.some((line) => /New account/.test(line))) {
+    wrong.push(`the statement's new demat is not offered: ${JSON.stringify(state.choiceLines)}`);
   }
-  if (!state.choiceLines.some((line) => /New mutual fund folio account/.test(line))) {
-    wrong.push(`the statement's new folios are not named: `
-      + JSON.stringify(state.choiceLines));
+  if (!/Create 3 accounts/.test(state.accountLine || "")) {
+    wrong.push(`the new accounts are not summarized: ${JSON.stringify(state.accountLine)}`);
+  }
+  if (!/^(Import to .*…1111|Create a new account and import)$/.test(state.radioPress || "")) {
+    wrong.push(`the press does not name the chosen account: ${JSON.stringify(state.radioPress)}`);
   }
   if (state.primary) {
     wrong.push(`the near match offered a one-press create: ${JSON.stringify(state.primary)}`);
@@ -285,6 +362,35 @@ function verifyNear(state) {
   }
   if (state.docWidth > state.width) {
     wrong.push(`the page scrolls sideways: ${state.docWidth}px at ${state.width}px`);
+  }
+  return wrong;
+}
+
+function verifyTwoQuestions(state) {
+  if (state.renderError) return [state.renderError];
+  const wrong = [];
+  const two = state.twoQuestions;
+  if (!two) return ["the two-question flow did not run"];
+  if (two.beforeCount !== 2) {
+    wrong.push(`two questions before: ${two.beforeCount}`);
+  }
+  if (two.firstAfter !== two.firstLabel) {
+    wrong.push(`selecting the second question renamed the first press: `
+      + `${two.firstLabel} -> ${two.firstAfter}`);
+  }
+  if (!/…3333/.test(two.secondLabel || "")) {
+    wrong.push(`the second press does not name the chosen account: ${two.secondLabel}`);
+  }
+  const secondKey = (two.groups || [])[1] || "";
+  if (!secondKey) wrong.push(`the second question has no choice key: ${JSON.stringify(two.groups)}`);
+  if (two.choices?.[secondKey] !== "demat-near-two-alt") {
+    wrong.push(`the second press wrote the wrong choice: ${JSON.stringify(two.choices)}`);
+  }
+  if (two.pending?.[secondKey] !== "demat-near-two-alt") {
+    wrong.push(`the second question lost its own pick: ${JSON.stringify(two.pending)}`);
+  }
+  if (!String(two.secondOnclick || "").includes(secondKey)) {
+    wrong.push(`the second press does not carry the second key: ${two.secondOnclick}`);
   }
   return wrong;
 }
@@ -366,6 +472,25 @@ try {
       }
     }
   }
+  // The two-question proof: picking the second question's account must rename
+  // only that question's press, and the press must write that account.
+  const twoScript = join(dir, "cas-two-questions.js");
+  writeFileSync(twoScript, pageScript({
+    seed: [NEAR, NEAR_TWO, NEAR_TWO_ALT], twoQuestions: true,
+  }));
+  const twoOut = join(args.outDir, "cas-two-questions-390-light.png");
+  const twoResult = await capture({
+    page, out: twoOut, script: twoScript, wait: 2400,
+    width: 390, height: 1400, theme: "light",
+  });
+  const twoState = JSON.parse(twoResult.value);
+  const twoWrong = verifyTwoQuestions(twoState);
+  if (twoWrong.length) {
+    throw new Error("render-import-cas-all-new: the second question did not write the "
+      + "account it names.\n  " + twoWrong.join("\n  ")
+      + "\n  full state: " + JSON.stringify(twoState));
+  }
+  console.log(twoOut);
   // The real proof: the empty-database row's one press creates every account
   // and writes the rows, then the queue is empty.
   const writeScript = join(dir, "cas-all-new-write.js");

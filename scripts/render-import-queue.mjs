@@ -346,6 +346,14 @@ function importLayoutWrong(state) {
       wrong.push(`View holdings is not beside the select button at ${state.width}: ${card.name}`);
     }
   }
+  // Every radio is the small box inside its label. A broad menu-input rule
+  // once stretched it to the row width and 44px high, collapsing the name.
+  for (const row of state.radios || []) {
+    if (row.inputWidth > 24 || row.inputHeight > 24
+      || row.inputWidth >= row.rowWidth) {
+      wrong.push(`a radio box is stretched at ${state.width}: ${JSON.stringify(row)}`);
+    }
+  }
   return wrong;
 }
 
@@ -845,7 +853,7 @@ function pageScript(scenario) {
   const bubbles = [...document.querySelectorAll(".import-type")];
   const drop = document.getElementById("import-inbox-drop");
   const empty = host.querySelector(".import-empty");
-  const controls = [...document.querySelectorAll(".import-type, .import-batchbar .btn, .import-row .btn, .import-row-pw input, .import-row-account-control summary, .import-row-account select, .import-row-account-menu select, .import-row-account-menu input, .import-drop")]
+  const controls = [...document.querySelectorAll(".import-type, .import-batchbar .btn, .import-row .btn, .import-row-pw input, .import-row-account-control summary, .import-row-account select, .import-row-account-menu select, .import-row-account-menu input:not([type='radio']), .import-drop")]
     .filter((node) => !node.closest("details:not([open])"))
     .filter((node) => {
       const style = getComputedStyle(node);
@@ -889,6 +897,9 @@ function pageScript(scenario) {
         checked: !!input?.checked,
         inputName: input?.name || "",
         inputType: input?.type || "",
+        inputWidth: input ? Math.round(input.getBoundingClientRect().width) : 0,
+        inputHeight: input ? Math.round(input.getBoundingClientRect().height) : 0,
+        rowWidth: Math.round(row.getBoundingClientRect().width),
         label: !!row.querySelector("label.import-account-radio"),
         recommended: !!row.querySelector(".import-pill.good"),
         holdings: details ? text(details.querySelector("summary")) : "",
