@@ -1839,7 +1839,7 @@ import { isCostRecord, liveDemats, unattachedCostRecords, costRecordTasks,
   costRecordSentence, attachActionLabel, NO_DEMAT_SENTENCE } from "./cost-records.js";
 import { costSourceDate, moveCostPlan, moveSentence } from "./cost-move.js";
 import { dealerMoveSentence, dealerMovePlan, importSourceEntry,
-  BACKFILL_REFUSAL } from "./cost-sources.js";
+  noWorkSourceBundles, BACKFILL_REFUSAL } from "./cost-sources.js";
 import { costIdentity } from "./recon.js";
 import { ACCEPT_KEPT_QUANTITY, ACCEPT_INCOMPLETE_STATEMENT,
   acceptanceReceipt, currentAcceptances } from "./recon-verbs.js";
@@ -11116,10 +11116,10 @@ async function bpImportCreateBrokerAccount(bundle) {
 // The queue still records the source, which is what makes the locked row's
 // "re-import the file" promise true. This is deliberately here, in the queue
 // step, because the row writer is only reached when something changes.
-async function bpImportRecordNoChangeSources(plan) {
+async function bpImportRecordNoChangeSources(bundles = []) {
   const store = await import("./db.js");
   let recorded = 0;
-  for (const bundle of plan?.bundles || []) {
+  for (const bundle of bundles || []) {
     if (!bundle || bundle.family === "cas" || !bundle.targetId) continue;
     const account = (await store.listAccounts())
       .find((item) => item.id === bundle.targetId);
@@ -11647,16 +11647,18 @@ window.bpImportApplyPlan = async (key, opts = {}) => {
       && !planHasWork(plan.head.plan) && !plan.head.plan?.identityChange;
     const allNoop = headNoop && plan.extras.every((extra) =>
       !planHasWork(extra.plan) && !extra.plan?.identityChange);
+    // A re-import can change no row and still be the act that unlocks a dealer
+    // file. Record each quiet source per bundle, even when another file in the
+    // same plan writes.
+    const quietSources = await bpImportRecordNoChangeSources(
+      noWorkSourceBundles(plan.bundles, planHasWork));
     if (allNoop) {
-      // A re-import can change no row and still be the act that unlocks a
-      // dealer file. Record the source before saying there is nothing to do.
-      const recorded = await bpImportRecordNoChangeSources(plan);
-      if (recorded) {
+      if (quietSources) {
         const ids = new Set(plan.files.map((file) => file.entryId));
         state.entries = state.entries.filter((entry) => !ids.has(entry.id));
         await bpImportInboxPrepare(true);
-        bpImportInboxStatus(`Cost source recorded for ${recorded} file${
-          recorded === 1 ? "" : "s"}. Every holding row already matched.`);
+        bpImportInboxStatus(`Cost source recorded for ${quietSources} file${
+          quietSources === 1 ? "" : "s"}. Every holding row already matched.`);
         return;
       }
       bpImportInboxStatus("Nothing to change: every fact in these files is already on the account.");
@@ -11716,6 +11718,10 @@ window.bpImportApplyPlan = async (key, opts = {}) => {
     }, { added: 0, updated: 0, filled: 0, history: 0, sold: 0,
       linkedSold: 0, soldCost: 0, created: 0, facts: [], conflicts: [] });
     const extraFacts = [];
+    if (quietSources) {
+      extraFacts.push(`${quietSources} unchanged dealer file${
+        quietSources === 1 ? "" : "s"} recorded`);
+    }
     if (combined.filled) extraFacts.push(`${combined.filled} empty value${combined.filled === 1 ? "" : "s"} filled`);
     if (combined.history) extraFacts.push(`${combined.history} matured bond${combined.history === 1 ? "" : "s"} moved to history`);
     if (combined.soldCost) extraFacts.push(`${combined.soldCost} sold cost basis${combined.soldCost === 1 ? "" : "es"} recorded`);

@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { makeStore, useDemoStore, listAccounts, listHoldings, moveDealerCost,
   costSources, recordCostSource, reconFor } from "./db.js";
 import { pricedIsins, mergeCostSource, dealerMoveSentence, importSourceEntry,
-  costSourcesKey } from "./cost-sources.js";
+  costSourcesKey, noWorkSourceBundles, brokerCreatedAccount } from "./cost-sources.js";
 
 const require = createRequire(import.meta.url);
 const initSqlJs = require("./vendor/sql-wasm.js");
@@ -39,6 +39,7 @@ const base = () => [
   { id: "icici", label: "ICICI demat", category: "demat", subtype: "equity",
     number: "IN99990001344321", holder: "BABITA BHALLA",
     meta: meta({ holdings_as_of: AS_OF, ucid: "9999002",
+      identity_source: "cas", holdings_source: "cas",
       report_holder: "MINENDER BHALLA",
       cost_source: "Motilal Oswal Portfolio Holding Summary",
       cost_file: "motilal-portfolio.pdf", cost_as_of: "2026-11-25",
@@ -239,6 +240,50 @@ test("a marker without an origin is import only when its file and date match the
   assert.equal(blank.origin, "backfill", "no file and date is not evidence");
 });
 
+test("a no-change dealer beside a writing file is still recordable", () => {
+  const bundles = [
+    { key: "dealer", family: "motilal", targetId: "d1",
+      plan: { summary: { added: 0, updated: 0 } } },
+    { key: "cashflow", family: "digifinn", targetId: "d1",
+      plan: { summary: { added: 2, updated: 0 } } },
+    { key: "cas", family: "cas", targetId: "d2",
+      plan: { summary: { added: 0, updated: 0 } } },
+  ];
+  const hasWork = (plan) => (plan?.summary?.added || 0) + (plan?.summary?.updated || 0) > 0;
+  assert.deepEqual(noWorkSourceBundles(bundles, hasWork).map((bundle) => bundle.key),
+    ["dealer"], "the writing cashflow file and the CAS are not sources");
+});
+
+test("a legacy broker account without the flag shows no dealer row", async () => {
+  await seed([
+    { id: "legacy", label: "Motilal holdings", category: "demat", subtype: "equity",
+      number: "", holder: "MINENDER BHALLA",
+      meta: meta({ identity_source: "motilal", holdings_source: "motilal",
+        broker_source: "motilal", cost_source: "Motilal holdings report",
+        cost_file: "motilal.pdf", cost_as_of: "2026-11-25" }) },
+    { id: "older", label: "Old broker account", category: "demat", subtype: "equity",
+      number: "", holder: "MINENDER BHALLA",
+      meta: meta({ holdings_source: "motilal", broker_source: "motilal",
+        cost_source: "Motilal holdings report", cost_file: "motilal.pdf",
+        cost_as_of: "2026-11-25" }) },
+    { id: "statement", label: "Demat from a CAS", category: "demat", subtype: "equity",
+      number: "IN99990001344321", holder: "BABITA BHALLA",
+      meta: meta({ identity_source: "cas", holdings_source: "cas",
+        cost_source: "Motilal report", cost_file: "motilal.pdf",
+        cost_as_of: "2026-11-25" }) },
+  ], {
+    legacy: [bond(BOND, 10, { cost_paise: 90000 })],
+    older: [bond(BOND, 10, { cost_paise: 90000 })],
+    statement: [bond(BOND, 10, { cost_paise: 90000 })],
+  });
+  assert.equal(brokerCreatedAccount((await listAccounts())
+    .find((account) => account.id === "legacy")), true);
+  assert.deepEqual(await costSources("legacy"), [], "the broker's own rows");
+  assert.deepEqual(await costSources("older"), [], "a legacy broker-only holding");
+  assert.equal((await costSources("statement")).length, 1,
+    "a depositary statement can receive a dealer file");
+});
+
 test("the dealer files card lists the spliced source and wires its move", () => {
   const ui = readFileSync(new URL("./index.html", import.meta.url), "utf8");
   assert.match(ui, /kind: "dealer"/, "the card has a spliced-source row");
@@ -248,4 +293,5 @@ test("the dealer files card lists the spliced source and wires its move", () => 
   assert.match(ui, /Priced:/, "a backfilled row lists what it priced");
   assert.match(ui, /bpImportRecordNoChangeSources/,
     "a no-change re-import records its source before the queue stops");
+  assert.match(ui, /noWorkSourceBundles/, "the record is per bundle, not only all-noop");
 });

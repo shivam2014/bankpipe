@@ -53,6 +53,43 @@ const cleanEntry = (entry) => {
   };
 };
 
+/** Bundles in a plan that change no row and still supply cost. A dealer file
+ * beside a writing cashflow file keeps its source. */
+export function noWorkSourceBundles(bundles = [], hasWork = () => false) {
+  return (bundles || []).filter((bundle) => bundle && bundle.family
+    && bundle.family !== "cas" && bundle.targetId
+    && !hasWork(bundle.plan) && !bundle.plan?.identityChange);
+}
+
+/**
+ * True for an account a broker file created, not a depositary statement. The
+ * flag is the strongest evidence; the source pair covers accounts written
+ * before the flag existed.
+ */
+export function brokerCreatedAccount(account) {
+  const meta = metaOf(account);
+  if (String(meta.broker_only || "") === "1") return true;
+  const identity = String(meta.identity_source || "").trim().toLowerCase();
+  const holdings = String(meta.holdings_source || "").trim().toLowerCase();
+  if (identity === "cas" || holdings === "cas") return false;
+  if (identity) return true;
+  return !!holdings;
+}
+
+/**
+ * True when a broker source exists but neither identity nor holdings names a
+ * depositary statement. The safe answer is no locked row: ask for the file
+ * again rather than claim the rows can be split.
+ */
+export function brokerCreatedUncertain(account) {
+  const meta = metaOf(account);
+  if (brokerCreatedAccount(account)) return false;
+  const identity = String(meta.identity_source || "").trim().toLowerCase();
+  const holdings = String(meta.holdings_source || "").trim().toLowerCase();
+  if (identity === "cas" || holdings === "cas") return false;
+  return !!(meta.cost_source || meta.cost_file || meta.broker_source);
+}
+
 /** The stored list, or [] for an empty or damaged setting. */
 export function parseCostSources(raw) {
   try {
@@ -146,7 +183,7 @@ export function backfillSource(account, rows) {
   const meta = metaOf(account);
   // A broker-created account holds the broker's own rows. There is no separate
   // dealer file written into a statement, so there is nothing to move.
-  if (String(meta.broker_only || "") === "1") return null;
+  if (brokerCreatedAccount(account) || brokerCreatedUncertain(account)) return null;
   // Only a named dealer source can be backfilled. Costed rows with no source
   // are a hand-entered price, not a file that can be moved.
   if (!meta.cost_source && !meta.cost_file && !meta.broker_source) return null;
