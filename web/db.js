@@ -554,12 +554,14 @@ export function makeStore(SQLlib, save) {
       "start_date", "maturity_date", "interest_paid_paise", "meta", "ifsc", "branch",
       "address", "state", "currency", "bo_id", "dp_id", "client_id"];
     // The number is what a person edits; the BO ID is what the depository says.
-    // Recompute it on every change so an account can never keep a stale identity.
+    // A client code is only a label, so it must not erase the depository parts.
+    // Re-derive them only when the new number actually reads as a BO ID.
     if (fields && fields.number !== undefined) {
       const idn = boId(fields.number);
-      const known = idn.kind === "bo";
-      fields = { ...fields, bo_id: known ? idn.boId : "",
-        dp_id: known ? idn.dpId : "", client_id: known ? idn.clientId : "" };
+      if (idn.kind === "bo") {
+        fields = { ...fields, bo_id: idn.boId, dp_id: idn.dpId,
+          client_id: idn.clientId };
+      }
     }
     const keys = Object.keys(fields || {}).filter((k) => allowed.includes(k));
     if (!keys.length) return false;

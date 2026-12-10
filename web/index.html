@@ -18339,7 +18339,7 @@ window.bpAssetSave = async (id) => {
       + "New standalone bond portfolios are not created from this screen.";
     return;
   }
-  const subtype = val("s-kind");
+  let subtype = val("s-kind");
   if (!id && category === "demat" && subtype === "mutual fund") {
     // A folio is an existing RTA account, not a new depository container. Fund
     // units are added inside a demat's Mutual funds tab; new folio creation is
@@ -18359,6 +18359,20 @@ window.bpAssetSave = async (id) => {
   }
   const name = val("s-name")
     || autoAccountName(val("s-inst"), subtype, number, category);
+  const prior = id
+    ? ((window.bpAssetsForFocus || []).find((x) => x.id === id) || {})
+    : {};
+  // The kind select only offers the current category's kinds. When it cannot
+  // show the stored kind it falls back to the first option, so only that
+  // fallback is replaced by the stored kind. A kind the person actually chose
+  // from the list is kept.
+  const offeredKinds = typesFor(category);
+  const storedKind = String(prior.subtype || prior.type || "");
+  if (id && prior.category === category && storedKind
+      && !offeredKinds.includes(storedKind)
+      && subtype === offeredKinds[0]) {
+    subtype = storedKind;
+  }
   let bad = "";
   const moneyField = (key) => {
     const raw = val(key);
@@ -18418,8 +18432,7 @@ window.bpAssetSave = async (id) => {
   if (bad) { err.textContent = bad; return; }
   // The form only edits some of an asset's meta block; keep the rest, so saving
   // an FD does not quietly drop the account it was linked to.
-  const priorMeta = id
-    ? metaOf((window.bpAssetsForFocus || []).find((x) => x.id === id)) : {};
+  const priorMeta = id ? metaOf(prior) : {};
   meta = { ...priorMeta, ...meta };
   if (category === "fd") {
     const fdSel = document.getElementById("s-fd-account");
@@ -18441,11 +18454,16 @@ window.bpAssetSave = async (id) => {
     meta: Object.keys(meta).length ? JSON.stringify(meta) : "",
     ifsc: val("s-ifsc").toUpperCase(), branch: val("s-branch"),
     address: val("s-address"), state: val("s-state"), notes: val("s-notes") };
+  // FD, demat, bonds and insurance value the asset from other fields. The form
+  // has no value control for them, so a save must leave the stored value alone.
+  if (["fd", "bonds", "demat", "insurance"].includes(category)) {
+    delete fields.value_paise;
+    delete fields.value_date;
+  }
   let assetId = id;
   if (assetId) {
     // The form is a partial view of the row. Send only what the person
     // changed, so a column the form cannot show keeps its stored value.
-    const prior = (window.bpAssetsForFocus || []).find((x) => x.id === id) || {};
     const patch = Object.fromEntries(Object.entries(fields)
       .filter(([key, value]) => !(prior[key] === value
         || (prior[key] == null && value === ""))));

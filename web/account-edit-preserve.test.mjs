@@ -11,6 +11,7 @@ import * as db from "./db.js";
 import { makeStore } from "./db.js";
 import { seedDemoDb } from "./demo-store.js";
 import { parseMoney } from "./parse.js";
+import { typesFor } from "./assets.js";
 
 const require = createRequire(import.meta.url);
 const initSqlJs = require("./vendor/sql-wasm.js");
@@ -47,10 +48,11 @@ function accountEditor(fields, assets = []) {
       : { value: fields[key] ?? "", dataset: {} },
   };
   const window = { bpAssetsForFocus: assets, bpState: {} };
-  const page = new Function("window", "document", "parseMoney", "go", "bpStoreModule",
+  const page = new Function("window", "document", "parseMoney", "typesFor",
+    "go", "bpStoreModule",
     `${metaOfSource}\n${slugSource}\n${autoNameSource}\n${saveSource}\n`
     + "return { save: window.bpAssetSave, err: document.getElementById('aerr') };");
-  return page(window, document, parseMoney, () => {}, db);
+  return page(window, document, parseMoney, typesFor, () => {}, db);
 }
 
 async function routedStore() {
@@ -60,14 +62,16 @@ async function routedStore() {
   return store;
 }
 
-// What assetForm() renders for an existing demat, so a save with one changed
+// What assetForm() renders for an existing account, so a save with one changed
 // field is a real round trip through the page's inputs.
-const dematForm = (account, over = {}) => {
+const moneyIn = (paise) => (paise == null ? "" : inr(paise));
+const formFor = (account, over = {}) => {
   let meta = {};
   try { meta = JSON.parse(account.meta || "{}"); } catch (e) { meta = {}; }
-  return {
-    "s-cat": account.category || "demat",
-    "s-kind": account.subtype || account.type || "equity",
+  const cat = account.category || "other";
+  const fields = {
+    "s-cat": cat,
+    "s-kind": account.subtype || account.type || "",
     "s-name": account.label || "",
     "s-number": account.number || "",
     "s-owner": account.holder || "",
@@ -78,13 +82,49 @@ const dematForm = (account, over = {}) => {
     "s-address": account.address || "",
     "s-ifsc": account.ifsc || "",
     "s-notes": account.notes || "",
-    "d-invested": meta.buy_value_paise == null ? "" : inr(meta.buy_value_paise),
-    "d-current-value": meta.current_value_paise == null ? ""
-      : inr(meta.current_value_paise),
-    "d-equity-date": meta.as_of || "",
-    "s-source": meta.source || "manual",
-    ...over,
   };
+  if (cat === "fd" || cat === "bonds") {
+    Object.assign(fields, {
+      "d-principal": moneyIn(account.principal_paise),
+      "d-rate": account.rate_bps ? String(account.rate_bps / 100) : "",
+      "d-start": account.start_date || "",
+      "d-maturity": account.maturity_date || "",
+      "d-received": moneyIn(account.interest_paid_paise),
+      "s-fd-account": meta.linked_account_id || "",
+    });
+  } else if (cat === "gold") {
+    Object.assign(fields, {
+      "d-grams": String(meta.grams ?? ""),
+      "d-buy": moneyIn(meta.buy_per_gram_paise),
+      "d-buy-date": meta.buy_date || "",
+      "d-current": moneyIn(meta.current_per_gram_paise),
+      "d-price-date": meta.price_date || "",
+      "d-realised": moneyIn(meta.realised_gain_paise),
+      "d-gold-cost": moneyIn(account.value_paise),
+    });
+  } else if (cat === "demat") {
+    Object.assign(fields, {
+      "d-invested": moneyIn(meta.buy_value_paise),
+      "d-current-value": moneyIn(meta.current_value_paise),
+      "d-equity-date": meta.as_of || "",
+      "s-source": meta.source || "manual",
+    });
+  } else if (cat === "insurance") {
+    Object.assign(fields, {
+      "d-cover": moneyIn(meta.sum_assured_paise),
+      "d-premium": moneyIn(meta.premium_paise),
+      "d-freq": meta.frequency || "yearly",
+      "d-nominee": meta.nominee || "",
+      "d-policy-start": account.start_date || "",
+      "d-policy-maturity": account.maturity_date || "",
+    });
+  } else {
+    Object.assign(fields, {
+      "s-value": moneyIn(account.value_paise),
+      "s-date": account.value_date || "",
+    });
+  }
+  return { ...fields, ...over };
 };
 
 function unchangedExcept(before, after, edited) {
@@ -113,7 +153,7 @@ test("a name edit keeps currency, the depository identity and every other column
     const before = store.query("SELECT * FROM account WHERE id='demat-test'")[0];
 
     const { save, err } = accountEditor(
-      dematForm(before, { "s-name": "New name" }), await db.listAccounts());
+      formFor(before, { "s-name": "New name" }), await db.listAccounts());
     await save("demat-test");
     assert.equal(err.textContent, "");
 
@@ -137,7 +177,7 @@ test("a demo account edit keeps what the sample row already stored", async () =>
   const before = store.query("SELECT * FROM account WHERE id=?", [demo.id])[0];
 
   const { save } = accountEditor(
-    dematForm(before, { "s-name": "Edited demo" }), await db.listAccounts());
+    formFor(before, { "s-name": "Edited demo" }), await db.listAccounts());
   await save(demo.id);
 
   const after = store.query("SELECT * FROM account WHERE id=?", [demo.id])[0];
@@ -185,6 +225,103 @@ test("a create still writes every column the form gives it", async () => {
   assert.equal(row.currency, "INR");
   assert.equal(row.bo_id, null, "a create with no depository number leaves it unset");
 });
+
+for (const [cat, kind] of [["fd", "fd"], ["bonds", "bond"],
+  ["demat", "equity"], ["insurance", "term"]]) {
+  test(`a ${cat} name edit keeps the stored value and its date`, async () => {
+    const store = await routedStore();
+    const meta = cat === "demat"
+      ? JSON.stringify({ source: "manual", buy_value_paise: 500000,
+        current_value_paise: 700000, as_of: "2026-05-01" })
+      : cat === "insurance"
+      ? JSON.stringify({ sum_assured_paise: 5000000, premium_paise: 250000,
+        frequency: "yearly", nominee: "TEST" })
+      : "";
+    store.createAccount({ id: `value-${cat}`, label: "Old name",
+      bank: "TEST BANK", number: "99990071842", holder: "TEST HOLDER",
+      city: "Pune", type: kind, category: cat, subtype: kind,
+      value_paise: 777700, value_date: "2026-05-01",
+      principal_paise: ["fd", "bonds"].includes(cat) ? 1000000 : null,
+      rate_bps: ["fd", "bonds"].includes(cat) ? 725 : null,
+      start_date: ["fd", "bonds"].includes(cat) ? "2025-04-01" : "",
+      maturity_date: cat === "fd" ? "2026-04-01"
+        : cat === "bonds" ? "2030-04-01" : "",
+      meta });
+    const before = store.query("SELECT * FROM account WHERE id=?",
+      [`value-${cat}`])[0];
+
+    const { save, err } = accountEditor(
+      formFor(before, { "s-name": "New name" }), await db.listAccounts());
+    await save(before.id);
+    assert.equal(err.textContent, "");
+
+    const after = store.query("SELECT * FROM account WHERE id=?", [before.id])[0];
+    assert.equal(after.label, "New name");
+    assert.equal(after.value_paise, 777700, `${cat} keeps the manual value`);
+    assert.equal(after.value_date, "2026-05-01", `${cat} keeps the value date`);
+  });
+}
+
+test("a save keeps a legacy kind the select cannot show", async () => {
+  const store = await routedStore();
+  store.createAccount({ id: "ppf-1", label: "PPF", bank: "SBI",
+    number: "99990071842", type: "ppf", category: "other", subtype: "ppf",
+    value_paise: 500000, value_date: "2026-03-31" });
+  const before = store.query("SELECT * FROM account WHERE id='ppf-1'")[0];
+
+  const { save, err } = accountEditor(formFor(before, {
+    "s-kind": "other", // the first option, because no option matches ppf
+    "s-name": "PPF renamed",
+  }), await db.listAccounts());
+  await save("ppf-1");
+  assert.equal(err.textContent, "");
+
+  const after = store.query("SELECT * FROM account WHERE id='ppf-1'")[0];
+  assert.equal(after.label, "PPF renamed");
+  assert.equal(after.type, "ppf", "the legacy type survives the save");
+  assert.equal(after.subtype, "ppf", "the legacy subtype survives the save");
+});
+
+test("a kind the select offers can still replace a legacy kind", async () => {
+  const store = await routedStore();
+  store.createAccount({ id: "policy-1", label: "Policy", bank: "TEST INSURER",
+    number: "POL500", type: "policy", category: "insurance", subtype: "policy",
+    value_paise: 100000, value_date: "2026-01-01" });
+  const before = store.query("SELECT * FROM account WHERE id='policy-1'")[0];
+
+  const { save } = accountEditor(formFor(before, { "s-kind": "health" }),
+    await db.listAccounts());
+  await save("policy-1");
+
+  const after = store.query("SELECT * FROM account WHERE id='policy-1'")[0];
+  assert.equal(after.type, "health", "the chosen kind is saved");
+  assert.equal(after.subtype, "health", "the chosen kind is saved");
+});
+
+test("a number edit keeps the depository ids unless the new number is a BO ID",
+  async () => {
+    const store = makeStore(SQL, null);
+    await store.open();
+    store.createAccount({ id: "ids-1", label: "Demat",
+      number: "IN30047612345678", category: "demat", type: "equity",
+      subtype: "equity" });
+    store.updateAccount("ids-1", { bo_id: "IN30047612345678",
+      dp_id: "IN300476", client_id: "12345678" });
+
+    store.updateAccount("ids-1", { number: "CLIENT500" });
+    let row = store.query("SELECT * FROM account WHERE id='ids-1'")[0];
+    assert.equal(row.number, "CLIENT500");
+    assert.equal(row.bo_id, "IN30047612345678",
+      "a client code keeps the stored BO ID");
+    assert.equal(row.dp_id, "IN300476");
+    assert.equal(row.client_id, "12345678");
+
+    store.updateAccount("ids-1", { number: "IN99990001344321" });
+    row = store.query("SELECT * FROM account WHERE id='ids-1'")[0];
+    assert.equal(row.bo_id, "IN99990001344321", "a BO ID re-derives the parts");
+    assert.equal(row.dp_id, "IN999900");
+    assert.equal(row.client_id, "01344321");
+  });
 
 test("updateAccount leaves the columns it is not given alone", async () => {
   const store = makeStore(SQL, null);
