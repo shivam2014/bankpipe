@@ -98,12 +98,19 @@ test("a store holding fewer rows keeps the old copy and asks", async () => {
   const storage = storageWith(oldRows);
   const shown = [];
   await loadCheck(storage, (plan) => shown.push(plan))(
-    await storeWith([{ date: "2024-04-02", amount: 100000, balance: 1100000,
-      description: "SALARY CR" }]));
+    await storeWith([
+      { date: "2024-04-02", amount: 100000, balance: 1100000,
+        description: "SALARY CR" },
+      { date: "2024-04-05", amount: 500, balance: 1075500,
+        description: "UNRELATED" },
+      { date: "2024-04-06", amount: -500, balance: 1075000,
+        description: "ALSO UNRELATED" },
+    ]));
 
   assert.equal(shown.length, 1);
   assert.deepEqual(shown[0],
-    { action: "prompt", old: 2, stored: 1, missing: 1 });
+    { action: "prompt", old: 2, stored: 1, missing: 1 },
+    "the stored count is the old rows held, not the whole table");
   assert.ok(storage.has(LEGACY_KEY), "the missing row keeps the copy");
 });
 
@@ -137,20 +144,31 @@ test("the recovery prompt names the old rows and offers the file", () => {
   const text = recoveryHtml(27, 12, 15).replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ").trim();
   assert.equal(text, "Older transactions found. This browser still holds 27 "
-    + "transactions from an older copy. The database holds 12. 15 of the old rows "
-    + "are not in the database. Nothing has been imported. Download old "
-    + "transactions Dismiss");
-  assert.match(recoveryHtml(1, 0, 1), /1 transaction from an older copy/);
-  assert.match(recoveryHtml(1, 0, 1), /None of the old rows are in the database/);
+    + "transactions from an older copy. The database already holds 12 of them. "
+    + "15 of the old rows are not in the database. Nothing has been imported. "
+    + "Download old transactions Dismiss");
+  assert.match(recoveryHtml(2, 1, 1),
+    /1 of the old rows is not in the database/, "one missing row takes is");
+  assert.match(recoveryHtml(2, 0, 2), /None of the old rows are in the database/);
+  assert.doesNotMatch(recoveryHtml(2, 0, 2), /holds 0/);
 });
 
 test("the old copy is deduped and exported with its real fields", () => {
   const rows = uniqueLegacyRows([...oldRows, { ...oldRows[1] }]);
   assert.equal(rows.length, 2, "the repeated fact is counted once");
-  const csv = legacyCsv(oldRows);
+  const csv = legacyCsv([{ account: "test-bank", date: "2024-04-02",
+    description: "NEFT CR", amount: 50000, balance: 1070000,
+    ref: "NEFT-42", source_row: 7, n: 2 }]);
   assert.match(csv, /^account,date,amount,balance,narration,ref,source_row\n/);
-  assert.match(csv, /test-bank,2024-04-02,100000,1100000,SALARY CR,,1/);
-  assert.match(csv, /test-bank,2024-04-02,-25000,1075000,COFFEE,,1/);
+  assert.match(csv, /test-bank,2024-04-02,50000,1070000,NEFT CR,NEFT-42,7/);
+  assert.doesNotMatch(csv, /NEFT CR,NEFT-42,2/,
+    "the duplicate marker is not the source row");
+});
+
+test("the banner actions have a phone-sized hit area", () => {
+  assert.match(html,
+    /\.recovery-actions button\{[^}]*min-height:44px[^}]*\}/,
+    "the export and dismiss buttons are 44px tall");
 });
 
 test("the page has no loader-time removal of the old copy", () => {

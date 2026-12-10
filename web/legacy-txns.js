@@ -49,19 +49,23 @@ export function recoveryPlan(rows, heldRows) {
   return {
     action: missing.length ? "prompt" : "clear",
     old: (rows || []).length,
-    stored: (heldRows || []).length,
+    stored: (rows || []).length - missing.length,
     missing: missing.length,
   };
 }
 
 export function recoveryHtml(oldCount, storedCount, missingCount) {
   const oldText = `${oldCount} transaction${oldCount === 1 ? "" : "s"}`;
+  const heldText = storedCount > 0
+    ? `The database already holds ${storedCount} of them. ` : "";
   const missingText = missingCount === oldCount
     ? "None of the old rows are in the database."
-    : `${missingCount} of the old rows are not in the database.`;
+    : missingCount === 1
+      ? "1 of the old rows is not in the database."
+      : `${missingCount} of the old rows are not in the database.`;
   return `<span><b>Older transactions found.</b> This browser still holds
-    ${oldText} from an older copy. The database holds ${storedCount}.
-    ${missingText} Nothing has been imported.</span>
+    ${oldText} from an older copy. ${heldText}${missingText}
+    Nothing has been imported.</span>
     <span class="recovery-actions">
       <button type="button" class="banner-link"
         onclick="bpDownloadLegacyTransactions()">Download old transactions</button>
@@ -76,8 +80,8 @@ export function legacyCsv(rows) {
     amount: row.amount,
     balance: row.balance,
     narration: row.description,
-    ref: "",
-    source_row: row.n,
+    ref: row.ref,
+    source_row: row.source_row,
   })));
 }
 
