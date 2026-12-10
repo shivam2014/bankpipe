@@ -152,7 +152,8 @@ function migrate(conn) {
   conn.run("UPDATE account SET subtype = LOWER(TRIM(subtype))"
     + " WHERE subtype IS NOT NULL AND subtype <> LOWER(TRIM(subtype))");
   // A category stored as a known alias ("bond", "savings") keeps its meaning
-  // but takes the id the read rule and the report SQL both use.
+  // but takes the id the read rule and the report SQL both use. Any other
+  // unknown category becomes other, the only class the form can show.
   const aliases = conn.exec(
     "SELECT id, category FROM account WHERE category IS NOT NULL");
   for (const [id, category] of (aliases[0]?.values || [])) {
@@ -161,6 +162,10 @@ function migrate(conn) {
       conn.run("UPDATE account SET category=? WHERE id=?", [mapped, id]);
     }
   }
+  // The old fill put an insurance type in Other. Those rows already have a
+  // category, so the fill below cannot repair them; do it here once.
+  conn.run("UPDATE account SET category='insurance'"
+    + " WHERE category='other' AND type IN ('insurance','policy')");
   const unfilled = conn.exec(
     "SELECT id, type FROM account WHERE category IS NULL OR category = ''");
   for (const [id, type] of (unfilled[0]?.values || [])) {

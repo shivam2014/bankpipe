@@ -211,6 +211,49 @@ test("a stored category alias is mapped for the raw report SQL", async () => {
     "the register required check counts the alias as a bond");
 });
 
+test("an insurance row the old fill left in other reopens as insurance",
+  async () => {
+    const first = makeStore(SQL, null);
+    await first.open();
+    // The old fill wrote "other" for an insurance type. These rows already ran
+    // it, so the category is set and the empty-category fill will not touch it.
+    first.raw().run("INSERT INTO account(id,label,category,type,subtype)"
+      + " VALUES('old-insurance','Policy','other','insurance','insurance')");
+    first.raw().run("INSERT INTO account(id,label,category,type,subtype)"
+      + " VALUES('old-policy','Policy','other','policy','policy')");
+
+    const store = makeStore(SQL, null);
+    await store.open(first.exportBytes());
+    for (const id of ["old-insurance", "old-policy"]) {
+      const row = store.query("SELECT * FROM account WHERE id=?", [id])[0];
+      assert.equal(row.category, "insurance", `${id} reopens as insurance`);
+      assert.equal(categoryOf(row), "insurance");
+    }
+  });
+
+test("an unknown category becomes other and stays through an edit", async () => {
+  const first = makeStore(SQL, null);
+  await first.open();
+  first.raw().run("INSERT INTO account(id,label,category,type,subtype,value_paise)"
+    + " VALUES('ppf-old','PPF','ppf','ppf','ppf',500000)");
+
+  const store = makeStore(SQL, null);
+  await store.open(first.exportBytes());
+  const row = store.query("SELECT * FROM account WHERE id='ppf-old'")[0];
+  assert.equal(row.category, "other", "the open maps ppf to other");
+
+  store.updateAccount("ppf-old", { label: "PPF renamed" });
+  const after = store.query("SELECT * FROM account WHERE id='ppf-old'")[0];
+  assert.equal(after.category, "other", "an edit leaves the mapped category");
+  assert.equal(after.label, "PPF renamed");
+
+  store.createAccount({ id: "ppf-written", label: "PPF", category: "ppf",
+    type: "ppf", value_paise: 500000 });
+  const written = store.query("SELECT * FROM account WHERE id='ppf-written'")[0];
+  assert.equal(written.category, "other", "the write maps ppf to other");
+  assert.equal(categoryOf(written), "other");
+});
+
 test("the reconcile card and the audit use the effective category", async () => {
   assert.equal(reconEligible({ category: " bonds " }, []), true,
     "a padded bond portfolio gets a reconcile card");
