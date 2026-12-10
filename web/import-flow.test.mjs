@@ -1178,10 +1178,11 @@ test("a DigiFinn report stores every key it prints for a later file", () => {
   const meta = nextAccountMeta({}, {
     family: "digifinn", broker: "DigiFinn", asOf: "2026-11-04",
     accountKey: DEMAT_A, accountKind: "bo",
-    base: { parsed: { identity: { demat: DEMAT_A, ucid: "9990001",
-      clientId: "TEST500" } } },
+    base: { parsed: { identity: { demat: DEMAT_A,
+      boId: "IN99990000123456", ucid: "9990001", clientId: "TEST500" } } },
   }, { identityChange: { action: "attach" } });
   assert.equal(meta.demat, DEMAT_A);
+  assert.equal(meta.boId, "IN99990000123456");
   assert.equal(meta.ucid, "9990001");
   assert.equal(meta.clientKey, "TEST500");
   const account = { id: "digifinn-both", label: "Demat · DigiFinn",

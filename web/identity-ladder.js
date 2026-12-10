@@ -59,7 +59,8 @@ export function printedIdentityMeta(identity = {}) {
     const raw = String(value ?? "").trim();
     if (raw) Object.assign(out, identityMeta(kind, raw));
   };
-  add("bo", identity.demat || identity.boId);
+  add("demat", identity.demat);
+  add("boId", identity.boId);
   add("ucid", identity.ucid);
   add("client", identity.clientId);
   return out;

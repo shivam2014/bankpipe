@@ -102,9 +102,10 @@ test("an identity is stored under the field its kind names", () => {
 test("every printed key is stored under its own field", () => {
   assert.deepEqual(printedIdentityMeta({ demat: "1200 0000 0000 0001",
     boId: "IN99990000123456", ucid: "9990001", clientId: "TEST500" }),
-  { demat: "1200 0000 0000 0001", ucid: "9990001", clientKey: "TEST500" });
+  { demat: "1200 0000 0000 0001", boId: "IN99990000123456", ucid: "9990001",
+    clientKey: "TEST500" });
   assert.deepEqual(printedIdentityMeta({ boId: "IN99990000123456" }),
-    { demat: "IN99990000123456" });
+    { boId: "IN99990000123456" });
   assert.deepEqual(printedIdentityMeta({}), {});
 });
 
