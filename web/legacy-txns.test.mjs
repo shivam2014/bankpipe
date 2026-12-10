@@ -145,8 +145,8 @@ test("the recovery prompt names the old rows and offers the file", () => {
     .replace(/\s+/g, " ").trim();
   assert.equal(text, "Older transactions found. This browser still holds 27 "
     + "transactions from an older copy. The database already holds 12 of them. "
-    + "15 of the old rows are not in the database. Nothing has been imported. "
-    + "Download old transactions Dismiss");
+    + "15 of the old rows are not in the database. Nothing was imported from "
+    + "this copy. Download old transactions Dismiss");
   assert.match(recoveryHtml(2, 1, 1),
     /1 of the old rows is not in the database/, "one missing row takes is");
   assert.match(recoveryHtml(2, 0, 2), /None of the old rows are in the database/);

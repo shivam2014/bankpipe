@@ -65,7 +65,7 @@ export function recoveryHtml(oldCount, storedCount, missingCount) {
       : `${missingCount} of the old rows are not in the database.`;
   return `<span><b>Older transactions found.</b> This browser still holds
     ${oldText} from an older copy. ${heldText}${missingText}
-    Nothing has been imported.</span>
+    Nothing was imported from this copy.</span>
     <span class="recovery-actions">
       <button type="button" class="banner-link"
         onclick="bpDownloadLegacyTransactions()">Download old transactions</button>
