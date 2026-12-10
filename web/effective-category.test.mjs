@@ -31,9 +31,12 @@ test("a padded FD keeps its class and term value through the normalisation",
   async () => {
     const first = makeStore(SQL, null);
     await first.open();
-    first.createAccount({ id: "pad-fd", label: "Padded FD", category: " fd ",
-      type: " fd ", subtype: "fd", principal_paise: 1000000, rate_bps: 700,
-      start_date: "2025-01-01", maturity_date: "2028-01-01" });
+    // Raw SQL, not createAccount: this is the row an older build left in the
+    // database, before write normalisation existed.
+    first.raw().run("INSERT INTO account(id,label,category,type,subtype,"
+      + "principal_paise,rate_bps,start_date,maturity_date)"
+      + " VALUES('pad-fd','Padded FD',' fd ',' fd ','fd',1000000,700,"
+      + "'2025-01-01','2028-01-01')");
     const before = first.query("SELECT * FROM account WHERE id='pad-fd'")[0];
     assert.equal(before.category, " fd ", "the store starts padded");
     const beforeSection = assetSections([before]).find((s) => s.id === "fd");
@@ -66,7 +69,7 @@ test("a padded demat derives its ids on reopen", async () => {
   const store = makeStore(SQL, null);
   await store.open(first.exportBytes());
   const row = store.query("SELECT * FROM account WHERE id='pad-demat-ids'")[0];
-  assert.equal(row.category, "Demat", "the category is trimmed but keeps its case");
+  assert.equal(row.category, "demat", "the category is trimmed and lowercased");
   assert.equal(row.bo_id, BO, "a padded demat derives its BO ID");
   assert.equal(row.dp_id, "IN300476");
   assert.equal(row.client_id, "12345678");
@@ -122,6 +125,36 @@ test("the category fill reads type without case", async () => {
     .map((row) => [row.id, row.category]));
   assert.equal(byId["upper-fd"], "fd", "a type of FD is a fixed deposit");
   assert.equal(byId["mixed-bank"], "bank", "a type of Savings is a bank account");
+});
+
+test("a written category is normalised in the same session", async () => {
+  const store = makeStore(SQL, null);
+  await store.open();
+  store.createAccount({ id: "register-fd-upper", label: "Upper FD",
+    category: "FD", type: "FD", subtype: "fd", value_paise: 500000 });
+  store.createAccount({ id: "typed-fd", label: "Typed FD", type: "FD",
+    value_paise: 100000 });
+
+  const row = store.query("SELECT * FROM account WHERE id='register-fd-upper'")[0];
+  assert.equal(row.category, "fd", "a category of FD is stored as fd");
+  assert.equal(row.type, "fd", "a type of FD is stored as fd");
+  assert.equal(categoryOf(row), "fd");
+
+  const typed = store.query("SELECT * FROM account WHERE id='typed-fd'")[0];
+  assert.equal(typed.type, "fd", "a written type is lowercased");
+  assert.equal(typed.category, "fd",
+    "a type of FD fills its category in the same session");
+
+  store.importRows("register-fd-upper",
+    [{ date: "2026-01-01", amount: 1000, balance: 1000, description: "X" }]);
+  const audit = store.appAudit();
+  const group = audit.accounts.find((a) => a.account_id === "register-fd-upper");
+  assert.equal(group.category, "fd", "the app audit uses the normalised category");
+  const report = store.validation();
+  assert.ok(report.register.some((r) => r.category === "fd"),
+    "the register report groups by the normalised category");
+  assert.equal(report.register_required.no_principal, 1,
+    "the register report counts an FD as needing a principal");
 });
 
 test("the reconcile card and the audit use the effective category", async () => {

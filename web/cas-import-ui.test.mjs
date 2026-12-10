@@ -43,7 +43,19 @@ test("a movement named by its own account receives the disposal without holdings
   assert.match(html, /const movementHome = movementBos\.has\(accountBo\)/);
   assert.match(html, /movementHome\s*\n?\s*\|\| held\.some/);
   // Only a demat target, so a cost-only portfolio never receives movements.
-  assert.match(html, /String\(account\.category \|\| ""\) !== "demat"/);
+  assert.match(html, /categoryOf\(account\) !== "demat"/);
+});
+
+test("a padded demat is offered and accepted by the movement gap", () => {
+  // The page reads the effective category at each of the four CAS filters, so a
+  // padded or capitalised demat reaches the movement gap the same way Assets
+  // and the import list already accept it.
+  assert.match(html,
+    /const asset = accounts\.find\(\(item\) => categoryOf\(item\) === "demat"/);
+  assert.match(html,
+    /\.filter\(\(row\) => categoryOf\(row\.account\) === "demat"\)/);
+  assert.match(html, /const demats = all\.filter\(\(a\) => categoryOf\(a\) === "demat"/);
+  assert.match(html, /categoryOf\(account\) !== "demat"/);
 });
 
 test("a movement BO absent from the holdings table still passes its account", () => {
@@ -482,7 +494,7 @@ test("a depository target can never be a fund folio", () => {
   assert.match(html, /if \(account && isFolioAccount\(account\)\) \{/);
   assert.match(html, /A depository statement cannot attach to a mutual fund/);
   // The movement target list excludes a fund account, by ISIN overlap too.
-  assert.match(html, /String\(account\.category \|\| ""\) !== "demat"\s*\n\s*\|\| isFolioAccount\(account\)\) continue;/);
+  assert.match(html, /categoryOf\(account\) !== "demat"\s*\n\s*\|\| isFolioAccount\(account\)\) continue;/);
 });
 
 test("dropping an entry clears the answers that belonged to it", () => {

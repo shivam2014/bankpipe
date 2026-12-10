@@ -114,6 +114,25 @@ CREATE TABLE IF NOT EXISTS locker(
   value_paise INTEGER);
 `;
 
+// A stored category and type are trimmed and lowercased. The same clean form is
+// used on write and on open, so a raw SQL check and categoryOf() read the same
+// value in the same session.
+const clean = (value) => String(value ?? "").trim().toLowerCase();
+
+// The legacy type-to-category fill, shared by createAccount and migrate. This is
+// the rule the open-time fill has always used; categoryOf() is the read rule.
+function categoryFromType(type) {
+  const value = clean(type);
+  if (!value || value === "savings" || value === "current") return "bank";
+  if (value === "fd") return "fd";
+  if (value === "demat") return "demat";
+  if (value === "cash") return "cash";
+  if (value === "bond" || value === "bonds") return "bonds";
+  if (value === "gold") return "gold";
+  if (value === "property") return "property";
+  return "other";
+}
+
 // Older databases only have id/label/bank/number/holder/city/type. Add the
 // asset columns in place; ALTER TABLE is cheap and keeps existing facts.
 function migrate(conn) {
@@ -128,23 +147,18 @@ function migrate(conn) {
   for (const [name, type] of add) {
     if (!have.has(name)) conn.run(`ALTER TABLE account ADD COLUMN ${name} ${type}`);
   }
-  // A category or type written with stray spaces is the same class. Trim both
-  // once here, before the category fill reads type, so every later raw read
-  // sees the canonical spelling and categoryOf's trim has nothing left to do.
-  conn.run("UPDATE account SET category = TRIM(category)"
-    + " WHERE category IS NOT NULL AND category <> TRIM(category)");
-  conn.run("UPDATE account SET type = TRIM(type)"
-    + " WHERE type IS NOT NULL AND type <> TRIM(type)");
-  conn.run(`UPDATE account SET category = CASE
-      WHEN LOWER(type) IN ('savings','current') OR type IS NULL OR type = '' THEN 'bank'
-      WHEN LOWER(type) = 'fd' THEN 'fd'
-      WHEN LOWER(type) = 'demat' THEN 'demat'
-      WHEN LOWER(type) = 'cash' THEN 'cash'
-      WHEN LOWER(type) IN ('bond','bonds') THEN 'bonds'
-      WHEN LOWER(type) = 'gold' THEN 'gold'
-      WHEN LOWER(type) = 'property' THEN 'property'
-      ELSE 'other' END
-    WHERE category IS NULL OR category = ''`);
+  // A category or type written with stray spaces or capitals is the same class.
+  // Clean both once here, before the category fill reads type, so every later
+  // raw read sees the canonical spelling.
+  conn.run("UPDATE account SET category = LOWER(TRIM(category))"
+    + " WHERE category IS NOT NULL AND category <> LOWER(TRIM(category))");
+  conn.run("UPDATE account SET type = LOWER(TRIM(type))"
+    + " WHERE type IS NOT NULL AND type <> LOWER(TRIM(type))");
+  const unfilled = conn.exec(
+    "SELECT id, type FROM account WHERE category IS NULL OR category = ''");
+  for (const [id, type] of (unfilled[0]?.values || [])) {
+    conn.run("UPDATE account SET category=? WHERE id=?", [categoryFromType(type), id]);
+  }
   conn.run(`UPDATE account SET subtype = type
     WHERE (subtype IS NULL OR subtype = '') AND type IS NOT NULL`);
   // The old backfill derived the parts from any number, including a bank's
@@ -563,13 +577,15 @@ export function makeStore(SQLlib, save) {
   // A manual account has no transactions yet. INSERT OR REPLACE keeps this
   // idempotent: adding the same account twice updates it instead of duplicating.
   store.createAccount = (a) => {
+    const type = clean(a.type || a.subtype);
+    const category = clean(a.category) || (type ? categoryFromType(type) : "other");
     conn.run("INSERT OR REPLACE INTO account(id,label,bank,number,holder,city,type,"
       + "category,subtype,value_paise,value_date,notes,principal_paise,rate_bps,"
       + "start_date,maturity_date,interest_paid_paise,meta,ifsc,branch,address,state,currency)"
       + " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       [a.id, a.label || a.bank || a.id, a.bank || "", a.number || "",
-       a.holder || "", a.city || "", a.type || a.subtype || "",
-       a.category || "other", a.subtype || a.type || "",
+       a.holder || "", a.city || "", type,
+       category, a.subtype || a.type || "",
        a.value_paise === undefined ? null : a.value_paise,
        a.value_date || "", a.notes || "",
        a.principal_paise === undefined ? null : a.principal_paise,
@@ -581,6 +597,14 @@ export function makeStore(SQLlib, save) {
        a.currency || "INR"]);
   };
   store.updateAccount = (id, fields) => {
+    if (fields) {
+      if (fields.category !== undefined) {
+        fields = { ...fields, category: clean(fields.category) };
+      }
+      if (fields.type !== undefined) {
+        fields = { ...fields, type: clean(fields.type) };
+      }
+    }
     const allowed = ["label", "bank", "number", "holder", "city", "type", "category",
       "subtype", "value_paise", "value_date", "notes", "principal_paise", "rate_bps",
       "start_date", "maturity_date", "interest_paid_paise", "meta", "ifsc", "branch",

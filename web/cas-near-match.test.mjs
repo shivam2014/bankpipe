@@ -14,6 +14,7 @@ import { folioAdoptionPlan, folioKey, folioTail, isFolioAccount, normalizeFolio 
 import { casSoldLines } from "./sold-view.js";
 import { escapeHtml as esc, jsArg } from "./escape.js";
 import { createProposal } from "./import-queue.js";
+import { categoryOf } from "./assets.js";
 
 // The inbox planner and its card live in index.html. This reads the page and
 // runs its own resolver and card, with the shipped matcher and writers. The
@@ -56,7 +57,7 @@ function pageHarness(state) {
     "linkedCostPortfolios", "planLinkedSales", "casPreviewAccounts",
     "movementAccountGap", "casSafety", "isFolioAccount", "normalizeFolio",
     "folioTail", "esc", "jsArg", "money", "casSoldLines", "casHoldingLabel", "boId",
-    "createProposal", "casAccountAsOf", "metaOf",
+    "createProposal", "casAccountAsOf", "metaOf", "categoryOf",
     `${source}
      return { bpImportResolveCas, bpImportCasRow, bpImportCasAccountsHtml };`,
   )(accountMatches, planMerge, accountFieldState,
@@ -65,7 +66,7 @@ function pageHarness(state) {
     casWritableHoldings, casReplacePlan, linkedCostPortfolios, planLinkedSales,
     casPreviewAccounts, movementAccountGap, casSafety, isFolioAccount,
     normalizeFolio, folioTail, esc, jsArg, money, casSoldLines, casHoldingLabel, boId,
-    createProposal, casAccountAsOf, metaOf);
+    createProposal, casAccountAsOf, metaOf, categoryOf);
   return page;
 }
 
