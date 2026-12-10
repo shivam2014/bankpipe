@@ -479,10 +479,10 @@ test("a same PAN allows a cost file with a different UCID", async () => {
   await seed([
     { id: "d1", label: "Demat one", category: "demat", subtype: "equity",
       number: "IN99990001344321", holder: "TEST HOLDER A",
-      meta: JSON.stringify({ ucid: "9999001", pan: "ABCDE1234F",
+      meta: JSON.stringify({ ucid: "9999001", panHash: "hash-one",
         holdings_as_of: AS_OF }) },
     { id: "p1", label: "Portfolio one", category: "bonds", holder: "TEST HOLDER B",
-      meta: JSON.stringify({ ucid: "9999002", pan: "ABCDE1234F",
+      meta: JSON.stringify({ ucid: "9999002", panHash: "hash-one",
         cost_as_of: "2026-11-25" }) },
   ], {
     d1: [b(1, { cost_paise: null })],
@@ -499,14 +499,13 @@ test("a same PAN allows a cost file with a different UCID", async () => {
 
 test("a different PAN is foreign even with the same UCID", async () => {
   const b = (n) => bond(`INE99990000${n}`, 10);
-  const otherPan = "ABCDE1234F".replace("F", "Z");
   await seed([
     { id: "d1", label: "Demat one", category: "demat", subtype: "equity",
       number: "IN99990001344321",
-      meta: JSON.stringify({ ucid: "9999001", pan: "ABCDE1234F",
+      meta: JSON.stringify({ ucid: "9999001", panHash: "hash-one",
         holdings_as_of: AS_OF }) },
     { id: "p1", label: "Portfolio one", category: "bonds",
-      meta: JSON.stringify({ ucid: "9999001", pan: otherPan,
+      meta: JSON.stringify({ ucid: "9999001", panHash: "hash-two",
         cost_as_of: "2026-11-25" }) },
   ], {
     d1: [b(1, { cost_paise: null })],

@@ -161,7 +161,7 @@ const identityOf = (asset) => {
     clientKey: String(meta.clientKey || meta.client_id || asset?.clientKey || "").trim(),
     demat: boId(meta.demat || asset?.number || "").boId,
     holder: normName(asset?.holder || meta.holder),
-    pan: String(meta.pan || asset?.pan || "").replace(/\s+/g, "").toUpperCase(),
+    panHash: String(meta.panHash || asset?.panHash || ""),
   };
 };
 
@@ -169,15 +169,15 @@ const identityOf = (asset) => {
  * How a cost portfolio's printed identity relates to one demat.
  * A match on any one of UCID, client key, demat number or holder is enough.
  * A printed value that disagrees with a value the demat carries is a refusal:
- * the portfolio belongs to someone else. A PAN both sides carry decides first:
- * the same PAN is the same holder, a different PAN is a different holder.
+ * the portfolio belongs to someone else. A salted PAN hash both sides carry
+ * decides first: the same hash is the same holder, a different one is not.
  * @returns {{state: "match"|"foreign"|"unknown", basis: string[], holder?: string}}
  */
 export function costIdentity(portfolio, demat) {
   const mine = identityOf(portfolio);
   const theirs = identityOf(demat);
-  if (mine.pan && theirs.pan) {
-    return mine.pan === theirs.pan
+  if (mine.panHash && theirs.panHash) {
+    return mine.panHash === theirs.panHash
       ? { state: "match", basis: ["PAN"] }
       : { state: "foreign", basis: ["PAN"],
           holder: String(portfolio?.holder || metaOf(portfolio).holder || "") };

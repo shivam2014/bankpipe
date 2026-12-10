@@ -3748,8 +3748,8 @@ export function nextAccountMeta(meta, bundle = {}, plan = {}, label = "") {
       next.broker_as_of = maxDay(next.broker_as_of, day, flowAsOf);
     }
     Object.assign(next, printedIdentityMeta(bundle.base?.parsed?.identity || {}));
-    const pan = String(bundle.base?.parsed?.identity?.pan || "").trim().toUpperCase();
-    if (pan) next.pan = pan;
+    if (bundle.panHash) next.panHash = String(bundle.panHash);
+    delete next.pan;
     if (bundle.accountKey) {
       Object.assign(next, identityMeta(bundle.accountKind || "bo", bundle.accountKey));
     }

@@ -11116,6 +11116,9 @@ async function bpImportUpdateAccountMeta(accountId, bundle, plan, account) {
   const store = await import("./db.js");
   const fresh = (await store.listAccounts()).find((item) => item.id === accountId) || account;
   if (!fresh) return;
+  // A PAN is personal data, so the account keeps only its salted hash.
+  const parsedPan = String(bundle.base?.parsed?.identity?.pan || "").trim();
+  if (parsedPan) bundle.panHash = await store.panHash(parsedPan);
   // The source dates are a rule of their own, so they live in import-flow.js
   // where the order matrix can run them without a database.
   const meta = nextAccountMeta(metaOf(fresh), bundle, plan,
@@ -11155,8 +11158,8 @@ async function bpImportCreateBrokerAccount(bundle) {
         : bundle.family === "icici" ? "ICICI Direct" : "DigiFinn",
   };
   Object.assign(meta, printedIdentityMeta(bundle.base?.parsed?.identity || {}));
-  const pan = String(bundle.base?.parsed?.identity?.pan || "").trim().toUpperCase();
-  if (pan) meta.pan = pan;
+  const pan = String(bundle.base?.parsed?.identity?.pan || "").trim();
+  if (pan) meta.panHash = await store.panHash(pan);
   Object.assign(meta, identityMeta(kind, bundle.accountKey));
   await store.createAccount({
     id, label, bank: bpImportBrokerName(bundle.family), category: "demat",

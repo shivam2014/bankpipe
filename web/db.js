@@ -5,6 +5,7 @@
 import { dedupePlan, duplicateIds, reconcileChain, orderForChain, reorderByChain,
   normNarration, planImport as planMergedImport } from "./ledger.js";
 import { isSealed, sealBytes, openBytes } from "./dbatrest.js";
+import { randomBytes, sha256 } from "./crypto.js";
 import { receiptTotals } from "./receipt.js";
 import { isoDay, todayIso } from "./dates.js";
 import { assetShortIdentity } from "./asset-identity.js";
@@ -324,6 +325,52 @@ function migrate(conn) {
   }
 }
 
+// --- PAN, kept only as a salted hash ----------------------------------------
+//
+// A PAN names the holder, so it is useful for the same-holder rule. It is also
+// personal data, so the account stores a salted SHA-256 and never the number.
+// One random salt per database lives in the settings table; the database export
+// carries it with the hashes.
+
+const PAN_SALT_KEY = "pan.salt";
+const panText = (value) => String(value ?? "").replace(/[^0-9A-Za-z]/g, "").toUpperCase();
+const hexOf = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+async function hashPan(pan, salt) {
+  const raw = panText(pan);
+  if (!raw) return "";
+  return hexOf(await sha256(new TextEncoder().encode(`${salt}:${raw}`)));
+}
+
+async function migratePan(conn) {
+  const rows = conn.exec(
+    "SELECT id, meta FROM account WHERE meta IS NOT NULL AND meta <> ''");
+  let changed = false;
+  let salt = "";
+  const saltOnce = () => {
+    if (salt) return salt;
+    const found = conn.exec("SELECT value FROM setting WHERE key=?", [PAN_SALT_KEY]);
+    salt = String(found[0]?.values?.[0]?.[0] || "");
+    if (!salt) {
+      salt = hexOf(randomBytes(16));
+      conn.run("INSERT OR REPLACE INTO setting(key,value) VALUES(?,?)",
+        [PAN_SALT_KEY, salt]);
+    }
+    return salt;
+  };
+  for (const [id, metaText] of (rows[0]?.values || [])) {
+    let meta;
+    try { meta = JSON.parse(metaText) || {}; } catch (e) { continue; }
+    if (!("pan" in meta)) continue;
+    const raw = String(meta.pan || "").trim();
+    if (raw && !meta.panHash) meta.panHash = await hashPan(raw, saltOnce());
+    delete meta.pan;
+    conn.run("UPDATE account SET meta=? WHERE id=?", [JSON.stringify(meta), id]);
+    changed = true;
+  }
+  return changed;
+}
+
 function idb() {
   return new Promise((res, rej) => {
     const req = indexedDB.open("bankpipe", 1);
@@ -497,6 +544,7 @@ export function makeStore(SQLlib, save) {
       conn = bytes ? new SQLlib.Database(new Uint8Array(bytes)) : new SQLlib.Database();
       conn.run(SCHEMA);
       migrate(conn);
+      if (await migratePan(conn)) await store.save();
       return conn;
     },
     raw: () => conn,
@@ -509,6 +557,7 @@ export function makeStore(SQLlib, save) {
       const next = new SQLlib.Database(new Uint8Array(bytes));
       next.run(SCHEMA);
       migrate(next);
+      await migratePan(next);
       if (conn) conn.close();
       conn = next;
       await store.save();
@@ -1750,6 +1799,18 @@ export async function setSetting(key, value) {
   browserStore.setSetting(key, value);
   await browserStore.save();
   return true;
+}
+
+/** The salted hash of a PAN, for the same-holder rule. The raw number is not stored. */
+export async function panHash(pan) {
+  if (!panText(pan)) return "";
+  if (!browserStore) await openDb();
+  let salt = browserStore.getSetting(PAN_SALT_KEY);
+  if (!salt) {
+    salt = hexOf(randomBytes(16));
+    await setSetting(PAN_SALT_KEY, salt);
+  }
+  return hashPan(pan, salt);
 }
 
 export async function monthFlow(since) {

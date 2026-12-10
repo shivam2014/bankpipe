@@ -368,6 +368,16 @@ test("a created broker account keeps every key its report printed", () => {
     "the create path stores every key, not only the chosen one");
 });
 
+test("a report's PAN is hashed before it is stored", () => {
+  const update = between("async function bpImportUpdateAccountMeta",
+    "async function bpImportCreateBrokerAccount");
+  assert.match(update, /bundle\.panHash = await store\.panHash\(/);
+  const create = between("async function bpImportCreateBrokerAccount",
+    "async function bpImportApplyBroker");
+  assert.match(create, /meta\.panHash = await store\.panHash\(/);
+  assert.doesNotMatch(create, /meta\.pan\s*=/);
+});
+
 test("a broker file attaches or creates only on the shared match rule", () => {
   const broker = between("function bpImportResolveBroker", "function bpImportResolveCas");
   assert.match(broker, /bundle\.match\.attachId/, "the broker resolver uses the shared attach id");

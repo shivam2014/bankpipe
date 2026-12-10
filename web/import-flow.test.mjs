@@ -1181,12 +1181,14 @@ test("a DigiFinn report stores every key it prints for a later file", () => {
     base: { parsed: { identity: { demat: DEMAT_A,
       boId: "IN99990000123456", ucid: "9990001", clientId: "TEST500",
       pan: "ABCDE1234F" } } },
+    panHash: "hash-from-page",
   }, { identityChange: { action: "attach" } });
   assert.equal(meta.demat, DEMAT_A);
   assert.equal(meta.boId, "IN99990000123456");
   assert.equal(meta.ucid, "9990001");
   assert.equal(meta.clientKey, "TEST500");
-  assert.equal(meta.pan, "ABCDE1234F");
+  assert.equal(meta.pan, undefined, "the raw PAN is never stored");
+  assert.equal(meta.panHash, "hash-from-page");
   const account = { id: "digifinn-both", label: "Demat · DigiFinn",
     category: "demat", subtype: "equity", number: "", meta: JSON.stringify(meta) };
   assert.equal(accountMatches({ accountKey: "9990001", accountKind: "ucid",

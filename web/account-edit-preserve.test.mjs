@@ -14,6 +14,7 @@ import { parseMoney } from "./parse.js";
 import { typesFor } from "./assets.js";
 import { boId } from "./bo-id.js";
 import { accountMatches } from "./import-flow.js";
+import { costIdentity } from "./recon.js";
 
 const require = createRequire(import.meta.url);
 const initSqlJs = require("./vendor/sql-wasm.js");
@@ -577,6 +578,54 @@ test("a reopen moves an 11 to 15 digit key out of the demat field", async () => 
     assert.equal(meta.ucid, key, `${key.length} digits get a named field`);
     assert.equal(meta.demat, undefined, `${key.length} digits leave the demat field`);
   }
+});
+
+test("a PAN is stored as a salted hash", async () => {
+  const store = makeStore(SQL, null);
+  await store.open();
+  await db.useDemoStore(store);
+  const otherPan = "ABCDE1234F".replace("F", "Z");
+  const one = await db.panHash("ABCDE1234F");
+  const two = await db.panHash("ABCDE1234F");
+  const other = await db.panHash(otherPan);
+  assert.match(one, /^[0-9a-f]{64}$/);
+  assert.equal(one, two, "the same PAN hashes the same");
+  assert.notEqual(one, other, "a different PAN hashes differently");
+  const salt = store.query("SELECT value FROM setting WHERE key='pan.salt'")[0]?.value;
+  assert.match(salt, /^[0-9a-f]{32}$/);
+  assert.equal(one.includes("ABCDE1234F"), false);
+});
+
+test("a reopen replaces a raw PAN with a salted hash", async () => {
+  const otherPan = "ABCDE1234F".replace("F", "Z");
+  const first = makeStore(SQL, null);
+  await first.open();
+  first.createAccount({ id: "d1", label: "Demat one", category: "demat",
+    subtype: "equity", number: "IN99990001344321",
+    meta: JSON.stringify({ pan: "ABCDE1234F" }) });
+  first.createAccount({ id: "p1", label: "Portfolio one", category: "bonds",
+    subtype: "bond", meta: JSON.stringify({ pan: "ABCDE1234F" }) });
+  first.createAccount({ id: "p2", label: "Portfolio two", category: "bonds",
+    subtype: "bond", meta: JSON.stringify({ pan: otherPan }) });
+  const bytes = first.exportBytes();
+  assert.equal(new TextDecoder().decode(bytes).includes("ABCDE1234F"), true,
+    "the old head wrote the raw PAN");
+  const reopened = makeStore(SQL, null);
+  await reopened.open(bytes);
+  const rows = reopened.query("SELECT id, meta FROM account ORDER BY id");
+  const metaFor = (id) => JSON.parse(rows.find((row) => row.id === id).meta);
+  assert.equal(metaFor("d1").pan, undefined);
+  assert.equal(metaFor("p1").pan, undefined);
+  assert.equal(metaFor("p2").pan, undefined);
+  assert.equal(metaFor("d1").panHash, metaFor("p1").panHash,
+    "the same PAN hashes the same");
+  assert.notEqual(metaFor("p1").panHash, metaFor("p2").panHash);
+  assert.equal(new TextDecoder().decode(reopened.exportBytes())
+    .includes("ABCDE1234F"), false, "the repaired export carries no raw PAN");
+  assert.equal(costIdentity(rows.find((row) => row.id === "p1"),
+    rows.find((row) => row.id === "d1")).state, "match");
+  assert.equal(costIdentity(rows.find((row) => row.id === "p2"),
+    rows.find((row) => row.id === "d1")).state, "foreign");
 });
 
 test("a restore repairs depository ids on every depository spelling", async () => {
