@@ -323,12 +323,12 @@ test("a demat's own cost wins over an overlapping foreign portfolio", async () =
   const b = (n, extra = {}) => bond(`INE99990000${n}`, 10, extra);
   await seed([
     { id: "icici", label: "ICICI demat", category: "demat", subtype: "equity",
-      number: "IN99990001344321", holder: "BABITA BHALLA",
+      number: "IN99990001344321", holder: "TEST HOLDER A",
       meta: JSON.stringify({ holdings_as_of: AS_OF, ucid: "9999001",
         cost_source: "Motilal Oswal Portfolio Holding Summary",
         cost_as_of: "2026-12-08" }) },
-    { id: "foreign", label: "MINENDER portfolio", category: "bonds",
-      subtype: "bond", holder: "MINENDER BHALLA",
+    { id: "foreign", label: "Second portfolio", category: "bonds",
+      subtype: "bond", holder: "TEST HOLDER B",
       meta: JSON.stringify({ ucid: "9999002", cost_as_of: "2026-11-25" }) },
   ], {
     icici: [b(1, { cost_paise: 100000 }), b(2, { cost_paise: 200000 })],
@@ -350,10 +350,10 @@ test("a demat with no cost uses an explicitly linked portfolio and names it", as
   const b = (n, extra = {}) => bond(`INE99990000${n}`, 10, extra);
   await seed([
     { id: "icici", label: "ICICI demat", category: "demat", subtype: "equity",
-      number: "IN99990001344321", holder: "BABITA BHALLA",
+      number: "IN99990001344321", holder: "TEST HOLDER A",
       meta: JSON.stringify({ holdings_as_of: AS_OF, ucid: "9999001" }) },
     { id: "linked", label: "Motilal portfolio", category: "bonds", subtype: "bond",
-      holder: "BABITA BHALLA",
+      holder: "TEST HOLDER A",
       meta: JSON.stringify({ linked_asset: "icici", ucid: "9999001",
         cost_source: "Motilal Oswal Portfolio Holding Summary",
         cost_as_of: "2026-11-25" }) },
@@ -397,10 +397,10 @@ test("a cost file linked to another demat is not borrowed by a shared UCID", asy
 test("a portfolio whose printed UCID belongs to another holder is refused", async () => {  const b = (n, extra = {}) => bond(`INE99990000${n}`, 10, extra);
   await seed([
     { id: "icici", label: "ICICI demat", category: "demat", subtype: "equity",
-      number: "IN99990001344321", holder: "BABITA BHALLA",
+      number: "IN99990001344321", holder: "TEST HOLDER A",
       meta: JSON.stringify({ holdings_as_of: AS_OF, ucid: "9999001" }) },
-    { id: "motilal", label: "MINENDER portfolio", category: "bonds", subtype: "bond",
-      holder: "MINENDER BHALLA",
+    { id: "motilal", label: "Second portfolio", category: "bonds", subtype: "bond",
+      holder: "TEST HOLDER B",
       meta: JSON.stringify({ ucid: "9999002", cost_as_of: "2026-11-25" }) },
   ], {
     icici: [b(1, { cost_paise: null }), b(2, { cost_paise: null })],

@@ -39,7 +39,7 @@ const base = () => [
     number: "IN99990001344321", meta: meta({ holdings_as_of: AS_OF }) },
   { id: "motilal", label: "Motilal demat", category: "demat", subtype: "equity",
     number: "IN99990000987654", meta: meta({ holdings_as_of: AS_OF }) },
-  { id: "cost-file", label: "MINENDER BHALLA cost", category: "bonds",
+  { id: "cost-file", label: "TEST HOLDER B cost", category: "bonds",
     subtype: "bond",
     meta: meta({ cost_only: "1", linked_asset: "icici",
       linked_label: "ICICI demat",

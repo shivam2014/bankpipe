@@ -39,15 +39,15 @@ async function seed(accounts, holdings = {}) {
 
 const base = () => [
   { id: "icici", label: "ICICI demat", category: "demat", subtype: "equity",
-    number: "IN99990001344321", holder: "BABITA BHALLA",
+    number: "IN99990001344321", holder: "TEST HOLDER A",
     meta: meta({ holdings_as_of: AS_OF, ucid: "9999002",
       identity_source: "cas", holdings_source: "cas",
-      report_holder: "MINENDER BHALLA",
+      report_holder: "TEST HOLDER B",
       cost_source: "Motilal Oswal Portfolio Holding Summary",
       cost_file: "motilal-portfolio.pdf", cost_as_of: "2026-11-25",
       broker_source: "motilal" }) },
   { id: "motilal", label: "Motilal demat", category: "demat", subtype: "equity",
-    number: "IN99990000987654", holder: "MINENDER BHALLA",
+    number: "IN99990000987654", holder: "TEST HOLDER B",
     meta: meta({ holdings_as_of: AS_OF, ucid: "9999002" }) },
 ];
 
@@ -85,7 +85,7 @@ test("a report recorded by the import moves and clears only its own rows", async
     label: "Motilal Oswal Portfolio Holding Summary",
     file: "motilal-portfolio.pdf",
     asOf: "2026-11-25",
-    holder: "MINENDER BHALLA",
+    holder: "TEST HOLDER B",
     ucid: "9999002",
     isins: [BOND, OWN],
   });
@@ -129,7 +129,7 @@ test("an existing spliced report without a setting is backfilled from the accoun
     "the backfilled marker is stored once");
   const stored = (await costSources("icici"))[0];
   assert.equal(stored.file, "motilal-portfolio.pdf");
-  assert.equal(stored.holder, "MINENDER BHALLA");
+  assert.equal(stored.holder, "TEST HOLDER B");
   assert.equal(stored.ucid, "9999002");
   assert.equal(stored.origin, "backfill");
 });
@@ -141,7 +141,7 @@ test("the move refuses when the target already carries cost for the same bond", 
     label: "Motilal Oswal Portfolio Holding Summary",
     file: "motilal-portfolio.pdf",
     asOf: "2026-11-25",
-    holder: "MINENDER BHALLA",
+    holder: "TEST HOLDER B",
     ucid: "9999002",
     isins: [BOND, OWN],
   });
@@ -189,7 +189,7 @@ test("a no-change dealer re-import still names the bonds its file priced", () =>
   const entry = importSourceEntry({
     bundle: {
       family: "motilal", base: { name: "motilal-portfolio.pdf" },
-      asOf: "2026-11-25", holder: "MINENDER BHALLA", accountKey: "9999002",
+      asOf: "2026-11-25", holder: "TEST HOLDER B", accountKey: "9999002",
       rows: [
         { isin: BOND, cost_paise: 90000 },
         { isin: OWN, cost_paise: null },
@@ -201,7 +201,7 @@ test("a no-change dealer re-import still names the bonds its file priced", () =>
   assert.equal(entry.label, "Motilal Oswal Portfolio Holding Summary");
   assert.equal(entry.file, "motilal-portfolio.pdf");
   assert.equal(entry.asOf, "2026-11-25");
-  assert.equal(entry.holder, "MINENDER BHALLA");
+  assert.equal(entry.holder, "TEST HOLDER B");
   assert.equal(entry.ucid, "9999002");
   assert.deepEqual(entry.isins.sort(), [BOND, "INE999900003"].sort(),
     "only the rows the file priced are named");
@@ -210,7 +210,7 @@ test("a no-change dealer re-import still names the bonds its file priced", () =>
 test("a broker-created account shows no dealer row", async () => {
   await seed([
     { id: "broker", label: "Motilal holdings", category: "demat", subtype: "equity",
-      number: "", holder: "MINENDER BHALLA",
+      number: "", holder: "TEST HOLDER B",
       meta: meta({ broker_only: "1", broker_source: "motilal",
         holdings_source: "motilal", cost_source: "Motilal holdings report",
         cost_file: "motilal.pdf", cost_as_of: "2026-11-25" }) },
@@ -222,7 +222,7 @@ test("a broker-created account shows no dealer row", async () => {
 test("a marker without an origin is import only when its file and date match the account", async () => {
   const store = await seed([
     { id: "icici", label: "ICICI demat", category: "demat", subtype: "equity",
-      number: "IN99990001344321", holder: "BABITA BHALLA",
+      number: "IN99990001344321", holder: "TEST HOLDER A",
       meta: meta({ cost_file: "motilal.pdf", cost_as_of: "2026-11-25" }) },
   ], { icici: [bond(BOND, 10, { cost_paise: 90000 })] });
   const marker = { id: "old", label: "Motilal report", file: "motilal.pdf",
@@ -259,17 +259,17 @@ test("a no-change dealer beside a writing file is still recordable", () => {
 test("a legacy broker account without the flag shows no dealer row", async () => {
   await seed([
     { id: "legacy", label: "Motilal holdings", category: "demat", subtype: "equity",
-      number: "", holder: "MINENDER BHALLA",
+      number: "", holder: "TEST HOLDER B",
       meta: meta({ identity_source: "motilal", holdings_source: "motilal",
         broker_source: "motilal", cost_source: "Motilal holdings report",
         cost_file: "motilal.pdf", cost_as_of: "2026-11-25" }) },
     { id: "older", label: "Old broker account", category: "demat", subtype: "equity",
-      number: "", holder: "MINENDER BHALLA",
+      number: "", holder: "TEST HOLDER B",
       meta: meta({ holdings_source: "motilal", broker_source: "motilal",
         cost_source: "Motilal holdings report", cost_file: "motilal.pdf",
         cost_as_of: "2026-11-25" }) },
     { id: "statement", label: "Demat from a CAS", category: "demat", subtype: "equity",
-      number: "IN99990001344321", holder: "BABITA BHALLA",
+      number: "IN99990001344321", holder: "TEST HOLDER A",
       meta: meta({ identity_source: "cas", holdings_source: "cas",
         cost_source: "Motilal report", cost_file: "motilal.pdf",
         cost_as_of: "2026-11-25" }) },
@@ -289,7 +289,7 @@ test("a legacy broker account without the flag shows no dealer row", async () =>
 test("an ambiguous account hides the row and keeps every costed holding", async () => {
   await seed([
     { id: "ambiguous", label: "Demat with no source identity", category: "demat",
-      subtype: "equity", number: "", holder: "MINENDER BHALLA",
+      subtype: "equity", number: "", holder: "TEST HOLDER B",
       meta: meta({ cost_source: "Motilal report", cost_file: "motilal.pdf",
         cost_as_of: "2026-11-25", broker_source: "motilal" }) },
   ], { ambiguous: [bond(BOND, 10, { cost_paise: 90000 })] });
@@ -300,11 +300,11 @@ test("an ambiguous account hides the row and keeps every costed holding", async 
 });
 
 test("the apply's quiet-source step records a no-change dealer beside a writing file", async () => {
-  const depositary = { id: "deposit", label: "ICICI demat", holder: "BABITA BHALLA",
+  const depositary = { id: "deposit", label: "ICICI demat", holder: "TEST HOLDER A",
     category: "demat", subtype: "equity",
     meta: meta({ identity_source: "cas", holdings_source: "cas" }) };
   const dealer = { key: "dealer", family: "motilal", targetId: "deposit",
-    holder: "MINENDER BHALLA", base: { name: "motilal.pdf" },
+    holder: "TEST HOLDER B", base: { name: "motilal.pdf" },
     asOf: "2026-11-25", accountKey: "9999002",
     rows: [{ isin: BOND, cost_paise: 90000 }],
     plan: { summary: { added: 0, updated: 0 } } };
@@ -330,12 +330,12 @@ test("the apply's quiet-source step records a no-change dealer beside a writing 
 test("the quiet-source step skips a legacy broker account without the flag", async () => {
   const entries = await quietSourceEntries({
     bundles: [{ key: "dealer", family: "motilal", targetId: "legacy",
-      holder: "MINENDER BHALLA", base: { name: "motilal.pdf" },
+      holder: "TEST HOLDER B", base: { name: "motilal.pdf" },
       asOf: "2026-11-25", rows: [{ isin: BOND, cost_paise: 90000 }],
       plan: { summary: { added: 0 } } }],
     hasWork: planHasWork,
     accounts: [{ id: "legacy", category: "demat", subtype: "equity",
-      holder: "MINENDER BHALLA",
+      holder: "TEST HOLDER B",
       meta: meta({ identity_source: "motilal", holdings_source: "motilal" }) }],
     existingOf: async () => [],
     labelOf: () => "Motilal report",
