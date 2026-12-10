@@ -37,7 +37,10 @@ function page2026(rows, { footer = true } = {}) {
 }
 
 function page2024(blocks) {
-  const items = [];
+  const items = [
+    item("Branch Details", 40, 550, 70),
+    item("Customer Name: ALICE", 40, 535, 120),
+  ];
   let y = 520;
   for (const block of blocks) {
     items.push(item(`Account Number ${block.number} ${block.name}`, 40, y, 250));
@@ -122,6 +125,62 @@ test("2024 layout: returns the transaction block and skips a zero-row term depos
   assert.equal(account.rows[2].ref, "123456");
   assert.deepEqual(account.rows.map((row) => row.source_row), [1, 2, 3]);
   assert.deepEqual(statement.warnings, []);
+});
+
+test("a dated line with no narration is refused and named, not imported", () => {
+  const statement = pdfToStatement([page2024([{
+    number: "999900000278", name: "ALICE", opening: "9,87,65,432.00", closing: "9,87,64,198.00",
+    rows: [
+      { date: "16/11/2027", description: "ATM WITHDRAWAL", withdrawal: "1,234.00",
+        balance: "9,87,64,198.00" },
+      { date: "17/11/2027", description: "", withdrawal: "12,34,56,78,901.00",
+        balance: "8,76,54,321.00" },
+    ],
+  }])]);
+  assert.equal(statement.accounts.length, 1);
+  assert.equal(statement.accounts[0].rows.length, 1);
+  assert.equal(statement.accounts[0].rows[0].description, "ATM WITHDRAWAL");
+  const warning = statement.warnings.join(" ");
+  assert.deepEqual(statement.warnings, [
+    "Row 2 dated 2027-11-17 for -₹ 12,34,56,78,901.00 has no readable narration; it was skipped.",
+  ]);
+  assert.match(warning, /2027-11-17/);
+  assert.match(warning, /12,34,56,78,901\.00/);
+  assert.match(warning, /no readable narration/i);
+  assert.doesNotMatch(warning, /running balance/i);
+});
+
+test("a narration printed below the date line still makes the row a transaction", () => {
+  const statement = pdfToStatement([page2026([
+    { date: "04/04/2024", amount: "50.00", type: "DR", balance: "3,700.00", remark: "", y: 340,
+      continuation: ["ATM WITHDRAWAL"] },
+    { date: "03/04/2024", amount: "250.00", type: "DR", balance: "3,750.00", remark: "UPI PAYMENT", y: 310 },
+  ])]);
+  const account = statement.accounts[0];
+  assert.equal(account.rows.length, 2);
+  assert.equal(account.rows[0].description, "ATM WITHDRAWAL");
+  assert.deepEqual(statement.warnings, []);
+});
+
+test("a statement where every row has a narration imports every row", () => {
+  const statement = pdfToStatement([page2024([{
+    number: "1234567890", name: "ALICE", opening: "1,000.00", closing: "1,100.00",
+    rows: [
+      { date: "01/04/2024", description: "SALARY", deposit: "500.00", balance: "1,500.00" },
+      { date: "02/04/2024", description: "ATM", withdrawal: "200.00", balance: "1,300.00" },
+      { date: "03/04/2024", description: "CHEQUE", withdrawal: "200.00", balance: "1,100.00" },
+    ],
+  }])]);
+  assert.equal(statement.accounts[0].rows.length, 3);
+  assert.deepEqual(statement.warnings, []);
+});
+
+test("an empty file keeps its own message", () => {
+  const statement = pdfToStatement([]);
+  assert.equal(statement.scanned, true);
+  assert.deepEqual(statement.accounts, []);
+  assert.match(statement.warnings.join(" "), /text layer/i);
+  assert.doesNotMatch(statement.warnings.join(" "), /narration/i);
 });
 
 test("a PDF row printed 75 reads 1975", () => {

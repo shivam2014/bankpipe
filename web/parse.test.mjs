@@ -310,6 +310,28 @@ test("a statement summary footer after the transactions is not a transaction", (
   assert.ok(p.rows.every((r) => r.date), "no dateless footer row");
 });
 
+test("a CSV or XLSX summary row with no narration is dropped and named", () => {
+  const matrix = [
+    ["Date", "Description", "Withdrawal", "Deposit", "Balance"],
+    ["16/11/2027", "ATM WITHDRAWAL", "1,234.00", "", "9,87,64,198.00"],
+    ["17/11/2027", "", "12,34,56,78,901.00", "", "8,76,54,321.00"],
+  ];
+  const csv = [
+    "Date,Description,Withdrawal,Deposit,Balance",
+    '16/11/2027,ATM WITHDRAWAL,"1,234.00",,"9,87,64,198.00"',
+    '17/11/2027,,"12,34,56,78,901.00",,"8,76,54,321.00"',
+  ].join("\n");
+  for (const [name, rows] of [["CSV", rowsFromCsv(csv)], ["XLSX", matrix]]) {
+    const p = parseStatement(rows);
+    assert.equal(p.error, undefined, name);
+    assert.equal(p.rows.length, 1, name);
+    assert.equal(p.rows[0].description, "ATM WITHDRAWAL", name);
+    assert.deepEqual(p.warnings, [
+      "Row 3 dated 2027-11-17 for -₹ 12,34,56,78,901.00 has no readable narration; it was skipped.",
+    ], name);
+  }
+});
+
 test("a transaction that mentions a closing balance is still a transaction", () => {
   const matrix = [
     ["Date", "Narration", "Debit", "Credit", "Balance"],
@@ -438,6 +460,15 @@ test("a header with a balance but no money column is refused", () => {
     ["02/05/2026", "SOMETHING", "900.00"],
   ]);
   assert.equal(p.error, "no amount column");
+  assert.deepEqual(p.rows, []);
+});
+
+test("a bank table with no description column is refused", () => {
+  const p = parseStatement([
+    ["Date", "Debit", "Credit", "Balance"],
+    ["01/05/2026", "1,000.00", "", "9,000.00"],
+  ]);
+  assert.equal(p.error, "no description column");
   assert.deepEqual(p.rows, []);
 });
 
