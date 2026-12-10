@@ -10,6 +10,8 @@ import { readFileSync } from "node:fs";
 import { makeStore } from "./db.js";
 import { LEGACY_KEY, checkLegacy, legacyCsv, recoveryHtml, uniqueLegacyRows }
   from "./legacy-txns.js";
+import { clearDatabaseSafely, isRestorePointError, restorePointMessage }
+  from "./restore-point.js";
 
 const require = createRequire(import.meta.url);
 const initSqlJs = require("./vendor/sql-wasm.js");
@@ -129,12 +131,14 @@ test("clear all removes the old copy", async () => {
   const storage = storageWith(oldRows);
   const clear = new Function(
     "window", "bpGuardSample", "confirm", "bpStoreModule", "localStorage", "go",
-    "LEGACY_KEY", "bpDismissLegacyRecovery",
+    "LEGACY_KEY", "bpDismissLegacyRecovery", "clearDatabaseSafely",
+    "isRestorePointError", "restorePointMessage",
     `${between("window.bpClear = async () => {", "window.bpHideBanner")}
      return window.bpClear;`,
   )({}, () => false, () => true,
     async () => ({ snapshotDb: async () => {}, clearAll: async () => {} }),
-    storage, () => {}, LEGACY_KEY, () => {});
+    storage, () => {}, LEGACY_KEY, () => {}, clearDatabaseSafely,
+    isRestorePointError, restorePointMessage);
 
   await clear();
   assert.equal(storage.has(LEGACY_KEY), false, "clearing data clears its old copy");

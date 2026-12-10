@@ -1897,6 +1897,10 @@ import { KEEP_OPTIONS, readKeep, selectedKeys, allSelected, toggleKey } from "./
 import { assetIdentity, assetShortIdentity } from "./asset-identity.js";
 import { selectionSummary, bulkDeleteBarText, bulkDeleteConfirmText,
   bulkDeleteFacts, bulkDeleteAssets } from "./asset-selection.js";
+import { deleteAccountSafely, deleteHoldingSafely, deleteTransactionSafely,
+  deleteTransactionsSafely, deleteAccountTransactionsSafely, deleteLockerSafely,
+  clearDatabaseSafely, replaceHoldingsSafely, requireSnapshot, isRestorePointError,
+  restorePointMessage } from "./restore-point.js";
 import { profileFor, parseSheet, classifyRegisterCategory, applyAssetPlan, safeId } from "./workbook.js";
 import { countRows, receiptFrom, receiptTotals } from "./receipt.js";
 import { sheetAccountLabel } from "./receipt-label.js";
@@ -3183,7 +3187,9 @@ window.bpHoldingsPreview = async (id) => {
     </div>
     <div class="muted" style="font-size:11.5px;margin-top:8px">Applying replaces the holdings
     on this asset with the file.${asks.length ? " Rows you entered by hand stay as you entered them unless you choose the file's values." : ""}
-    ${asks.length ? "" : " A local version is saved first; removed lines disappear from the current holding list."}</div>
+    ${asks.length ? "" : window.bp.demo
+      ? " The sample data is replaced; removed lines disappear from the current holding list."
+      : " A local version is saved first; removed lines disappear from the current holding list."}</div>
   </div>`;
 };
 window.bpHoldingsApply = async (id, acceptAsk = null) => {
@@ -3202,7 +3208,13 @@ window.bpHoldingsApply = async (id, acceptAsk = null) => {
     if (String(meta.holdings_source || "") === "cas") {
       const statementAsOf = String(meta.holdings_as_of || "");
       const fileAsOf = String(window.bpHoldingsAsOf || today);
-      try { await store.snapshotDb("Before applying a holdings file"); } catch (e) {}
+      try {
+        await requireSnapshot(store, "Before applying a holdings file", "imported");
+      } catch (e) {
+        if (!isRestorePointError(e)) throw e;
+        alert(restorePointMessage(e, "imported"));
+        return;
+      }
       const applied = await applyHoldingsFile({
         store, account: asset, rows, asOf: today,
         snapshot: { fileAsOf, statementAsOf },
@@ -3222,8 +3234,16 @@ window.bpHoldingsApply = async (id, acceptAsk = null) => {
       return;
     }
     const fileName = window.bpHoldingsFileName || "";
-    if (!confirm("Apply this file to the holdings on this asset? A local version is saved first.")) return;
-    try { await store.snapshotDb("Before holdings import"); } catch (e) {}
+    if (!confirm(window.bp.demo
+      ? "Apply this file to the sample holdings?"
+      : "Apply this file to the holdings on this asset? A local version is saved first.")) return;
+    try {
+      await requireSnapshot(store, "Before holdings import", "imported");
+    } catch (e) {
+      if (!isRestorePointError(e)) throw e;
+      alert(restorePointMessage(e, "imported"));
+      return;
+    }
     const applied = await applyHoldingsFile({
       store, account: asset, rows, file: fileName, asOf: today,
       defaultCategory: cat === "bonds" ? "bond" : "equity", acceptAsk,
@@ -4812,9 +4832,17 @@ window.bpLockerSave = async (accountId) => {
   go("account", { keepScroll: true });
 };
 window.bpLockerDelete = async (id) => {
-  if (!confirm("Delete this locker record? The contents list will be removed. This cannot be undone.")) return;
+  if (bpGuardSample("Deleting a locker")) return;
+  if (!confirm("Delete this locker record? The contents list will be removed. "
+    + "A snapshot of the database is saved first, so this can be restored from Settings.")) return;
   const store = await import("./db.js");
-  await store.deleteLocker(id);
+  try {
+    await deleteLockerSafely(store, id, "Before deleting a locker record");
+  } catch (e) {
+    if (!isRestorePointError(e)) throw e;
+    alert(restorePointMessage(e, "deleted"));
+    return;
+  }
   window.bpLockerFormAccount = null;
   window.bpLockerEditing = null;
   go("account", { keepScroll: true });
@@ -6308,11 +6336,28 @@ window.bpStartOver = () => {
       b.disabled = true;
       b.textContent = "Resetting…";
       const store = await import("./db.js");
+      // Resetting from the sample would erase the real database file behind
+      // it. The sample has nothing to reset.
+      if (store.isDemoDb()) {
+        b.disabled = false;
+        b.textContent = "Reset BankPipe";
+        alert("Resetting needs your own data. Choose \"Use my data\" first.");
+        return;
+      }
       // A snapshot needs the open database. When it is locked there is nothing
       // to snapshot, and erasing must never ask for the passphrase of the very
-      // database it is about to delete.
+      // database it is about to delete. When it is open, no snapshot means no
+      // reset: the file is the only copy on this device.
       if (store.isUnlocked()) {
-        try { await store.snapshotDb("Before resetting BankPipe"); } catch (e) {}
+        try {
+          await requireSnapshot(store, "Before resetting BankPipe", "reset");
+        } catch (e) {
+          if (!isRestorePointError(e)) throw e;
+          b.disabled = false;
+          b.textContent = "Reset BankPipe";
+          alert(restorePointMessage(e, "reset"));
+          return;
+        }
       }
       // Deleting the file is the difference between an erase and an empty
       // database that still asks for its old passphrase on the next visit.
@@ -6329,10 +6374,15 @@ window.bpClear = async () => {
   if (bpGuardSample("Clearing data")) return;
   if (!confirm("Clear the current database? Every account, holding and transaction on this "
     + "device is deleted. The encrypted database and its passphrase stay, so the next open "
-    + "is unlocked and empty. Backups in Drive are untouched.")) return;
+    + "is unlocked and empty. A snapshot is saved first, and backups in Drive are untouched.")) return;
   const store = await bpStoreModule();
-  try { await store.snapshotDb("Before clearing the database"); } catch (e) {}
-  await store.clearAll();
+  try {
+    await clearDatabaseSafely(store, "Before clearing the database");
+  } catch (e) {
+    if (!isRestorePointError(e)) throw e;
+    alert(restorePointMessage(e, "cleared"));
+    return;
+  }
   localStorage.removeItem(LEGACY_KEY);
   localStorage.removeItem("bp.diagnostics.last");
   localStorage.setItem("bp.mode", "real");
@@ -6430,10 +6480,17 @@ window.bpRunReimport = async (file) => {
   try {
     const manual = manualSnapshot(await store.listAccounts());
     status("Saving a version of the current data…");
-    try { await store.snapshotDb("Before workbook re-import"); } catch (e) {}
-    status("Clearing the old import…");
     showImportProgress(4, "Clearing the old import", "The passphrase and vault are kept.");
-    await store.clearAll();
+    try {
+      await clearDatabaseSafely(store, "Before workbook re-import");
+    } catch (e) {
+      if (!isRestorePointError(e)) throw e;
+      status("Nothing was changed.");
+      showImportProgress(100, "Import stopped",
+        restorePointMessage(e, "imported"), true);
+      return;
+    }
+    status("Clearing the old import…");
     localStorage.setItem("bp.mode", "real");
     go("import");
     await new Promise((r) => setTimeout(r, 0));
@@ -11170,6 +11227,15 @@ async function bpImportApplyBroker(bundle, opts = {}) {
     bpImportInboxStatus("Nothing to change: every fact in this file is already on the account.");
     return { ok: false };
   }
+  // The first write may be the account this import creates, so the restore
+  // point comes before that too. One restore point covers the whole import.
+  try {
+    await requireSnapshot(store, "Before broker import", "imported");
+  } catch (e) {
+    if (!isRestorePointError(e)) throw e;
+    bpImportInboxStatus(restorePointMessage(e, "imported"), "bad");
+    return { ok: false };
+  }
   if (!targetId) {
     // Creating an account is a row import or nothing. An identity-only file
     // that adds no holding is not a reason to open one.
@@ -11193,11 +11259,6 @@ async function bpImportApplyBroker(bundle, opts = {}) {
     net = planNetChange(holdings, rows);
     writes = net.added + net.updated + net.history + net.soldCost;
   }
-  if (!writes && !plan.identityChange && !aliasMissing) {
-    bpImportInboxStatus("Nothing to change: every fact in this file is already on the account.");
-    return { ok: false };
-  }
-  try { await store.snapshotDb("Before broker import"); } catch (e) {}
   // A DigiFinn row never borrows the report date as a custody date. A flow row
   // carries no date, and the rows that already had one keep it.
   const stampAsOf = bundle.family === "digifinn" ? "" : (bundle.asOf || "");
@@ -11258,6 +11319,15 @@ async function bpImportApplyCas(bundle, opts = {}) {
   for (const target of targets) {
     if (target.plan?.identityOnly && target.targetId) identityOnly.push(target);
     else importTargets.push(target);
+  }
+  // The identity pass and the import both write. One restore point covers the
+  // whole inbox import, and it comes before the first account patch.
+  try {
+    await requireSnapshot(store, "Before CAS import", "imported");
+  } catch (e) {
+    if (!isRestorePointError(e)) throw e;
+    bpImportInboxStatus(restorePointMessage(e, "imported"), "bad");
+    return { ok: false };
   }
   // An older CAS attaches identity only. It did not own the snapshot, so its
   // identity pass must not stamp the statement date over the newer report.
@@ -11377,7 +11447,7 @@ async function bpImportApplyCas(bundle, opts = {}) {
   host.innerHTML = "";
   const removal = bpImportRemovals(bundle);
   const outcome = await window.bpCasCreateAndImport(key, true,
-    { replaceAbsent: removal.count > 0 });
+    { replaceAbsent: removal.count > 0, restorePointTaken: true });
   if (!outcome?.ok) {
     bpImportInboxStatus(outcome?.reason
       || "Nothing was written. Check the account the statement names, then import again.", "bad");
@@ -11520,9 +11590,14 @@ async function bpImportApplyPayout(plan, opts = {}) {
     bpImportInboxStatus("No ISIN in this payout report matches a bond in that account.", "bad");
     return { ok: false };
   }
-  try { await store.snapshotDb("Before payout import"); } catch (e) {}
-  await store.replaceHoldings(targetId, applied.rows, "",
-    { caller: "DigiFinn payout import" });
+  try {
+    await replaceHoldingsSafely(store, { assetId: targetId, rows: applied.rows,
+      opts: { caller: "DigiFinn payout import" }, label: "Before payout import" });
+  } catch (e) {
+    if (!isRestorePointError(e)) throw e;
+    bpImportInboxStatus(restorePointMessage(e, "imported"), "bad");
+    return { ok: false };
+  }
   const meta = { ...metaOf(account), ...applied.meta };
   await store.updateAccount(targetId, { meta: JSON.stringify(meta) });
   return { ok: true, accountId: targetId, accountLabel: account.label || "the account",
@@ -12424,15 +12499,17 @@ window.bpAttachCost = async () => {
   const retiring = (state.sources || []).filter((s) => s.fully).length;
   if (!confirm(`Attach cost to ${n} bond${n === 1 ? "" : "s"}?${
     retiring ? ` ${retiring} bond portfolio${retiring === 1 ? "" : "s"} becomes a cost
-record and stops counting in net worth.` : ""}`)) return;
+record and stops counting in net worth.` : ""} ${window.bp.demo
+    ? "The sample data is replaced." : "A snapshot is saved first."}`)) return;
   try {
     const store = await import("./db.js");
     const { applyCost } = await import("./attach.js");
     const today = new Date().toISOString().slice(0, 10);
     const positions = await store.listHoldings(state.id);
     const merged = applyCost(positions, state.plan.updates);
-    await store.replaceHoldings(state.id, merged, today,
-      { caller: "attach cost" });
+    await replaceHoldingsSafely(store, { assetId: state.id, rows: merged,
+      asOf: today, opts: { caller: "attach cost" },
+      label: "Before attaching cost" });
     for (const source of state.sources || []) {
       if (!source.fully) continue;
       const asset = (await store.listAccounts()).find((a) => a.id === source.id);
@@ -12443,6 +12520,10 @@ record and stops counting in net worth.` : ""}`)) return;
     window.bpAttachPlan = null;
     window.bpAsset(state.id);
   } catch (e) {
+    if (isRestorePointError(e)) {
+      alert(restorePointMessage(e, "changed"));
+      return;
+    }
     alert("Could not attach the cost: " + (e.message || e));
   }
 };
@@ -12647,8 +12728,9 @@ window.bpCostApply = async () => {
       const was = String(p.as_of || "").slice(0, 10);
       return reportDay && (!was || was < reportDay) ? { ...p, as_of: reportAsOf } : p;
     });
-    await store.replaceHoldings(plan.id, dated, reportAsOf,
-      { caller: "broker flow import" });
+    await replaceHoldingsSafely(store, { assetId: plan.id, rows: dated,
+      asOf: reportAsOf, opts: { caller: "broker flow import" },
+      label: "Before a portfolio report" });
     const asset = (await store.listAccounts()).find((a) => a.id === plan.id);
     if (asset) {
       await store.updateAccount(plan.id, { meta: JSON.stringify({ ...metaOf(asset),
@@ -12673,6 +12755,10 @@ window.bpCostApply = async () => {
     }
     window.bpAsset(plan.id);
   } catch (e) {
+    if (isRestorePointError(e)) {
+      alert(restorePointMessage(e, "imported"));
+      return;
+    }
     alert("Could not import the cost: " + (e.message || e));
   }
 };
@@ -12767,8 +12853,8 @@ window.bpCashflowApply = async () => {
       alert("No ISIN in this payout report matches a bond in this account.");
       return;
     }
-    await store.replaceHoldings(plan.id, applied.rows, "",
-      { caller: "DigiFinn cashflow import" });
+    await replaceHoldingsSafely(store, { assetId: plan.id, rows: applied.rows,
+      opts: { caller: "DigiFinn cashflow import" }, label: "Before a payout report" });
     const asset = (await store.listAccounts()).find((a) => a.id === plan.id);
     if (asset) {
       await store.updateAccount(plan.id, { meta: JSON.stringify({ ...metaOf(asset),
@@ -12788,6 +12874,10 @@ window.bpCashflowApply = async () => {
     }
     window.bpAsset(plan.id);
   } catch (e) {
+    if (isRestorePointError(e)) {
+      alert(restorePointMessage(e, "imported"));
+      return;
+    }
     alert("Could not apply the cashflow: " + (e.message || e));
   }
 };
@@ -13566,13 +13656,20 @@ window.bpConsolidate = async ({ ask = false, sourceId = "", targetId = "" } = {}
       if (n) said.push(`${n} unpriced bond${n === 1 ? "" : "s"} will take cost and purchase date from the portfolios.`);
       if (added) said.push(`${added} bought after the statement date will be added.`);
       if (stranded) said.push(`${stranded} portfolio${stranded === 1 ? " stays" : "s stay"} as a cost record: a live bond in ${stranded === 1 ? "it" : "them"} is in no demat.`);
-      said.push("Each bond is then listed once, on its demat account. A local snapshot is saved first.");
+      said.push(window.bp.demo
+        ? "Each bond is then listed once, on its demat account. The sample data is replaced."
+        : "Each bond is then listed once, on its demat account. A local snapshot is saved first.");
       if (!confirm(said.join(" "))) return null;
     }
-    // A scoped attach changes holdings on every demat that holds the record's
-    // lots. Keep a snapshot before the first write, the way a merge does.
-    if (scoped) {
-      try { await store.snapshotDb("Before attaching a cost record"); } catch (e) {}
+    // The first write below is a holdings replace or an account delete. One
+    // restore point covers both, and nothing is written without it.
+    try {
+      await requireSnapshot(store, scoped
+        ? "Before attaching a cost record" : "Before merging bond portfolios", "changed");
+    } catch (e) {
+      if (!isRestorePointError(e)) throw e;
+      alert(restorePointMessage(e, "changed"));
+      return null;
     }
     for (const demat of dematRows) {
       const mine = plan.updates.filter((u) => u.assetId === demat.id);
@@ -13612,7 +13709,6 @@ window.bpConsolidate = async ({ ask = false, sourceId = "", targetId = "" } = {}
     // and the coupon schedule were copied onto the account rows, so a second
     // copy would only be a second place to look for the same bond.
     if (absorb.size) {
-      try { await store.snapshotDb("Before merging bond portfolios"); } catch (e) {}
       for (const id of absorb) await store.deleteAccount(id);
     }
     if (ask) {
@@ -13719,6 +13815,20 @@ window.bpCasCreateAndImport = async (key = "cas-host", confirmed = false, opts =
     return { ok: false, reason: pendingFolio };
   }
   const adopt = folioPlan.targets;
+  // Creating an account or relabelling one is a write. The restore point covers
+  // the import that follows, so it comes before the first of them. The inbox
+  // already took it before its identity pass.
+  if (!opts.restorePointTaken) {
+    try {
+      await requireSnapshot(store, "Before CAS import", "imported");
+    } catch (e) {
+      if (!isRestorePointError(e)) throw e;
+      const host = document.getElementById(key);
+      if (host) host.innerHTML = `<div class="import-wrong"><b>Nothing was written.</b>
+        <div class="muted">${esc(restorePointMessage(e, "imported"))}</div></div>`;
+      return { ok: false, reason: e.reason };
+    }
+  }
   // A consolidated statement can name more than one demat. Each becomes its own
   // account; a legacy account that only ever held the same securities under a
   // shorter number is relabelled rather than duplicated. The loop re-routes after
@@ -13914,7 +14024,8 @@ window.bpCasCreateAndImport = async (key = "cas-host", confirmed = false, opts =
       return { ok: false, reason: "Created the demat account. Import again to write the holdings." };
     }
   }
-  const result = await window.bpCasImport(key, confirmed, opts);
+  const result = await window.bpCasImport(key, confirmed,
+    { ...opts, restorePointTaken: true });
   return result?.ok ? { ...result, created: createdCount } : result;
 };
 window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
@@ -14162,7 +14273,8 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
             places === 1 ? "" : "s"}${linkedWrites.length
             ? ` and ${linkedWrites.length} linked cost record${
               linkedWrites.length === 1 ? "" : "s"}` : ""}.
-            A backup is saved first, and nothing is written until you choose.</div>
+            ${window.bp.demo ? "This replaces the sample data."
+              : "A backup is saved first, and nothing is written until you choose."}</div>
           <div class="import-actions">
             <button class="btn primary" onclick="bpCasImportKeep('${key}')">
               Import and keep ${removing === 1 ? "1 holding" : `all ${removing}`}</button>
@@ -14186,6 +14298,7 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
         host.insertAdjacentElement("afterend", ask);
       }
       ask.innerHTML = casConfirmHtml({ key, depository: cas.depository || "",
+        demo: window.bp.demo,
         places,
         statementAsOf: String(cas.asOf || "").slice(0, 10),
         accountAsOf: staleAsOf, incoming, adding, replacing: ownedReplacing,
@@ -14197,7 +14310,16 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
       return;
     }
     document.getElementById(`cas-confirm-${key}`)?.remove();
-    try { await store.snapshotDb("Before CAS import"); } catch (e) {}
+    if (!opts.restorePointTaken) {
+      try {
+        await requireSnapshot(store, "Before CAS import", "imported");
+      } catch (e) {
+        if (!isRestorePointError(e)) throw e;
+        if (host) host.innerHTML = `<div class="import-wrong"><b>Nothing was written.</b>
+          <div class="muted">${esc(restorePointMessage(e, "imported"))}</div></div>`;
+        return { ok: false, reason: e.reason };
+      }
+    }
     let written = 0;
     let carriedCount = 0;
     let keptNewer = 0;
@@ -16115,20 +16237,30 @@ window.bpBondCsvPreview = async (id) => {
     </div>
     <div class="muted" style="font-size:11.5px;margin-top:8px">Applying replaces the whole bond
       portfolio with this file.${asks.length ? " Rows you entered by hand stay as you entered them unless you choose the file's values." : ""}
-      ${asks.length ? "" : " Delete rows you no longer hold before importing. A local version is saved first."}</div>
+      ${asks.length ? "" : window.bp.demo
+        ? " Delete rows you no longer hold before importing. The sample data is replaced."
+        : " Delete rows you no longer hold before importing. A local version is saved first."}</div>
   </div>`;
 };
 window.bpBondCsvApply = async (id, acceptAsk = null) => {
   const rows = window.bpBondCsvRows || [];
   if (!rows.length) return;
-  if (!confirm("Apply this file to the bond portfolio? A local version is saved first.")) return;
+  if (!confirm(window.bp.demo
+    ? "Apply this file to the sample bond portfolio?"
+    : "Apply this file to the bond portfolio? A local version is saved first.")) return;
   try {
     const store = await import("./db.js");
     const all = await store.listAccounts();
     const asset = all.find((a) => a.id === id);
     if (!asset) throw new Error("asset not found");
     const today = new Date().toISOString().slice(0, 10);
-    try { await store.snapshotDb("Before bond CSV import"); } catch (e) {}
+    try {
+      await requireSnapshot(store, "Before bond CSV import", "imported");
+    } catch (e) {
+      if (!isRestorePointError(e)) throw e;
+      alert(restorePointMessage(e, "imported"));
+      return;
+    }
     const applied = await applyHoldingsFile({
       store, account: asset, rows, file: window.bpBondCsvName || "",
       asOf: today, defaultCategory: "bond", acceptAsk,
@@ -17225,9 +17357,17 @@ window.bpBondHoldingSave = async (assetId, holdingId) => {
   }
 };
 window.bpBondHoldingDelete = async (assetId, holdingId) => {
-  if (!confirm("Delete this holding? This cannot be undone.")) return;
+  if (bpGuardSample("Deleting a holding")) return;
+  if (!confirm("Delete this holding? A snapshot of the database is saved first, "
+    + "so this can be restored from Settings.")) return;
   const store = await import("./db.js");
-  await store.deleteHolding(Number(holdingId));
+  try {
+    await deleteHoldingSafely(store, Number(holdingId), "Before deleting a holding");
+  } catch (e) {
+    if (!isRestorePointError(e)) throw e;
+    alert(restorePointMessage(e, "deleted"));
+    return;
+  }
   window.bpAsset(assetId);
 };
 // A fund or share lot is not a bond: no coupon, maturity, face value, frequency
@@ -17244,9 +17384,17 @@ window.bpManualHoldingEdit = (assetId, holdingId) => {
   go("manualHolding");
 };
 window.bpManualHoldingDelete = async (assetId, holdingId) => {
-  if (!confirm("Remove this holding? This cannot be undone.")) return;
+  if (bpGuardSample("Deleting a holding")) return;
+  if (!confirm("Remove this holding? A snapshot of the database is saved first, "
+    + "so this can be restored from Settings.")) return;
   const store = await import("./db.js");
-  await store.deleteHolding(Number(holdingId));
+  try {
+    await deleteHoldingSafely(store, Number(holdingId), "Before deleting a holding");
+  } catch (e) {
+    if (!isRestorePointError(e)) throw e;
+    alert(restorePointMessage(e, "deleted"));
+    return;
+  }
   window.bpAsset(assetId);
 };
 function renderManualHoldingForm() {
@@ -17776,28 +17924,48 @@ window.bpFactPickAll = async (on, accountId) => {
 window.bpFactDeleteSelected = async () => {
   const ids = [...window.bpFactSel];
   if (!ids.length) return;
+  if (bpGuardSample("Deleting transactions")) return;
   if (!confirm(`Delete ${ids.length} selected transaction${ids.length === 1 ? "" : "s"}? `
     + `A snapshot is saved first, and the balance check runs again.`)) return;
   const store = await import("./db.js");
-  try { await store.snapshotDb("Before deleting transactions"); } catch (e) {}
-  await store.deleteFacts(ids);
+  try {
+    await deleteTransactionsSafely(store, ids, "Before deleting transactions");
+  } catch (e) {
+    if (!isRestorePointError(e)) throw e;
+    alert(restorePointMessage(e, "deleted"));
+    return;
+  }
   window.bpFactSel = new Set();
   go("account", { keepScroll: true });
 };
 window.bpFactDeleteAll = async (accountId) => {
+  if (bpGuardSample("Deleting transactions")) return;
   if (!confirm("Delete every transaction in this account? The account, its value and its "
     + "settings stay. A snapshot is saved first.")) return;
   const store = await import("./db.js");
-  try { await store.snapshotDb("Before deleting all transactions"); } catch (e) {}
-  await store.deleteAllFacts(accountId);
+  try {
+    await deleteAccountTransactionsSafely(store, accountId,
+      "Before deleting all transactions");
+  } catch (e) {
+    if (!isRestorePointError(e)) throw e;
+    alert(restorePointMessage(e, "deleted"));
+    return;
+  }
   window.bpFactSel = new Set();
   go("account", { keepScroll: true });
 };
 window.bpFactDelete = async (id) => {
+  if (bpGuardSample("Deleting a transaction")) return;
   if (!confirm("Delete this transaction? It disappears from the ledger and the balance check "
-    + "runs again.")) return;
+    + "runs again. A snapshot is saved first.")) return;
   const store = await import("./db.js");
-  await store.deleteFact(id);
+  try {
+    await deleteTransactionSafely(store, id, "Before deleting a transaction");
+  } catch (e) {
+    if (!isRestorePointError(e)) throw e;
+    alert(restorePointMessage(e, "deleted"));
+    return;
+  }
   window.bpFactEditId = null;
   go("account", { keepScroll: true });
 };
@@ -18341,12 +18509,12 @@ window.bpHoldingBulkDelete = async () => {
   const ids = [...(window.bpHoldingSel || [])];
   const assetId = window.bpHoldingAsset || window.bpState?.asset || "";
   if (!ids.length || !assetId) return;
+  if (bpGuardSample("Deleting holdings")) return;
   if (!confirm(holdingDeleteConfirmText(ids.length))) return;
   const store = await import("./db.js");
   const result = await bulkDeleteHoldings({ store, assetId, ids });
   if (result.snapshotError) {
-    alert("Nothing was deleted: the snapshot could not be saved. "
-      + `${result.snapshotError}`);
+    alert(restorePointMessage({ reason: result.snapshotError }, "deleted"));
     return;
   }
   window.bpHoldingSelecting = false;
@@ -18464,6 +18632,7 @@ window.bpOpenSnapshots = () => {
 window.bpAssetBulkDelete = async () => {
   const ids = [...(window.bpAssetSel || [])];
   if (!ids.length) return;
+  if (bpGuardSample("Deleting assets")) return;
   const store = await import("./db.js");
   let facts;
   try {
@@ -18499,8 +18668,7 @@ window.bpAssetBulkDelete = async () => {
     return;
   }
   if (result.snapshotError) {
-    alert("Nothing was deleted: the snapshot could not be saved. "
-      + `${result.snapshotError}`);
+    alert(restorePointMessage({ reason: result.snapshotError }, "deleted"));
     window.bpAssetBulkBarUpdate();
     return;
   }
@@ -18513,6 +18681,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && window.bpAssetSelecting) window.bpAssetSelectOff();
 });
 window.bpAssetDelete = async (id) => {
+  if (bpGuardSample("Deleting an asset")) return;
   const store = await import("./db.js");
   const { account, totals } = await store.accountDetail(id);
   const n = totals?.n || 0;
@@ -18527,8 +18696,13 @@ window.bpAssetDelete = async (id) => {
   if (!confirm(`Delete ${what}?\n\n`
     + (fds ? `${fds} linked fixed deposit${fds === 1 ? "" : "s"} will stay and become unlinked.\n\n` : "")
     + `A snapshot of the database is taken first, so this can be restored from Settings.`)) return;
-  try { await store.snapshotDb("Before deleting " + (account?.label || id)); } catch (e) {}
-  await store.deleteAccount(id);
+  try {
+    await deleteAccountSafely(store, id, "Before deleting " + (account?.label || id));
+  } catch (e) {
+    if (!isRestorePointError(e)) throw e;
+    alert(restorePointMessage(e, "deleted"));
+    return;
+  }
   go("assets");
 };
 // The automatic Drive copy is optional and silent. Starting it here means the

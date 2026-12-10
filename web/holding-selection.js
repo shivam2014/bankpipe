@@ -4,6 +4,8 @@
 // only inside its account, so every id is checked against that account's rows
 // before anything is written.
 
+import { requireSnapshot } from "./restore-point.js";
+
 export function selectedHoldings(rows, selected) {
   const wanted = new Set([...(selected || [])].map(String));
   const seen = new Set();
@@ -58,13 +60,10 @@ export async function bulkDeleteHoldings({ store, assetId, ids, label = "" }) {
   try {
     // A delete without a restore point is not a safe delete. If the snapshot
     // cannot be written, nothing is removed and the page says why.
-    if (typeof store.snapshotDb !== "function") {
-      throw new Error("no snapshot store");
-    }
-    snapshot = await store.snapshotDb(snapshotLabel);
+    snapshot = await requireSnapshot(store, snapshotLabel, "deleted");
   } catch (error) {
     return { deleted: [], missing, failed: null, remaining: present,
-      snapshot: null, snapshotError: String(error?.message || error),
+      snapshot: null, snapshotError: String(error?.reason || error),
       blocked: "snapshot" };
   }
   const deleted = [];

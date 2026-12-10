@@ -3,6 +3,7 @@
 // one-snapshot-then-loop. The page owns the ticks and the rendering.
 
 import { assetValue, categoryOf } from "./assets.js";
+import { requireSnapshot } from "./restore-point.js";
 
 function metaOf(asset) {
   if (asset?.meta && typeof asset.meta === "object") return asset.meta;
@@ -120,13 +121,10 @@ export async function bulkDeleteAssets({ store, ids, label = "" }) {
     + `asset${present.length === 1 ? "" : "s"}`;
   let snapshot = null;
   try {
-    if (typeof store.snapshotDb !== "function") {
-      throw new Error("no snapshot store");
-    }
-    snapshot = await store.snapshotDb(snapshotLabel);
+    snapshot = await requireSnapshot(store, snapshotLabel, "deleted");
   } catch (error) {
     return { deleted: [], missing, failed: null, remaining: present,
-      snapshot: null, snapshotError: String(error?.message || error),
+      snapshot: null, snapshotError: String(error?.reason || error),
       blocked: "snapshot" };
   }
   const deleted = [];

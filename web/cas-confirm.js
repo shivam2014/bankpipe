@@ -154,11 +154,15 @@ export function casConfirmHtml(state = {}) {
   const accountsText = `${places} holding account${places === 1 ? "" : "s"}`;
   const linkedText = linked.length
     ? ` and ${linked.length} linked cost record${linked.length === 1 ? "" : "s"}` : "";
+  // Sample data lives in memory and reloads, so no restore point is saved.
+  const savedText = state.demo
+    ? "This replaces the sample data, and nothing is written until you confirm."
+    : "A backup is saved first, and nothing is written until you confirm.";
   return `<div class="card pad import-wrong">
         <b>${escapeHtml(copy.title)}</b>
         <div class="muted">${escapeHtml(copy.detail)}</div>
         <div class="muted">It writes into ${accountsText}${linkedText}.
-          A backup is saved first, and nothing is written until you confirm.</div>
+          ${savedText}</div>
         <div class="import-actions">
           <button class="btn primary" onclick="bpCasImportConfirm(${jsArg(key)})">
             ${escapeHtml(copy.action)}</button>
