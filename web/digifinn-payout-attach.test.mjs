@@ -13,6 +13,7 @@ import { parseUpcomingCashflowMatrix, parsePayoutReport }
 import { groupBundles, matchPayoutAccount, payoutFileIsins }
   from "./import-flow.js";
 import { applyPayoutSchedule, previewPayoutSchedule } from "./payout-file.js";
+import { escapeHtml } from "./escape.js";
 
 const require = createRequire(import.meta.url);
 const XLSX = require("./vendor/xlsx.full.min.js");
@@ -446,19 +447,64 @@ test("two payout files merge by lot instead of stacking duplicate blocks", () =>
     accountKey: "", accountKind: "", rows: [], trades: [], parsed: { groups } });
   const duplicate = groupBundles([
     file("a-upcoming.xlsx", [first, second]),
-    file("b-upcoming.xlsx", [{ ...first, amount_paise: 90000 },
-      { ...second, amount_paise: 210000 }]),
+    file("b-upcoming.xlsx", [{ ...first }, { ...second }]),
   ]);
   assert.equal(duplicate.length, 1);
-  assert.equal(duplicate[0].payout.groups.length, 2, "the same two lots stay two");
-  assert.equal(duplicate[0].payout.groups[0].amount_paise, 90000,
-    "the last block for a lot wins");
+  assert.equal(duplicate[0].payout.groups.length, 2,
+    "the same two snapshots stay two, not four");
   const complementary = groupBundles([
     file("a-upcoming.xlsx", [first]),
     file("b-upcoming.xlsx", [second]),
   ]);
   assert.equal(complementary[0].payout.groups.length, 2,
     "different lots from different files both stay");
+});
+
+test("two same-file lots that look identical stay two blocks and refuse", () => {
+  const [first] = cashflowLots();
+  const file = { kind: "digifinn-cashflow", name: "a-upcoming.xlsx",
+    accountKey: "", accountKind: "", rows: [], trades: [],
+    parsed: { groups: [{ ...first }, { ...first }] } };
+  const bundles = groupBundles([file]);
+  assert.equal(bundles.length, 1);
+  assert.equal(bundles[0].payout.groups.length, 2,
+    "same-file blocks are never deduped against each other");
+  const positions = [
+    { security_id: first.isin, label: "LOT A", category: "bond",
+      quantity: 10, cost_paise: 10000000 },
+    { security_id: first.isin, label: "LOT B", category: "bond",
+      quantity: 10, cost_paise: 10000000 },
+  ];
+  const applied = applyPayoutSchedule({
+    positions, groups: bundles[0].payout.groups, today: TODAY,
+  });
+  assert.equal(applied.matched, 0, "the writer refuses the indistinguishable pair");
+  assert.equal(applied.refused.length, 2);
+});
+
+test("a cashflow CSV and a payouts CSV name both files when they conflict", () => {
+  const isin = "INE000000041";
+  const file = (kind, name, group) => ({ kind, name, accountKey: "",
+    accountKind: "", rows: [], trades: [], parsed: { groups: [group] } });
+  const cashflow = file("digifinn-cashflow", "a-cashflow.csv", {
+    isin, units: null, investment_paise: 10000000, amount_paise: 80000,
+    frequency: "Monthly Payout", future_interest_paise: 960000,
+    future_principal_paise: 10000000, principal_dates: [] });
+  const payouts = file("digifinn-payouts", "b-payouts.csv", {
+    isin, units: 10, amount_paise: 80000, frequency: "Monthly Payout" });
+  const bundles = groupBundles([cashflow, payouts]);
+  assert.equal(bundles.length, 1);
+  assert.equal(bundles[0].payout.groups.length, 2, "both formats survive as blocks");
+  const positions = [{ security_id: isin, label: "BOND LOT 10", category: "bond",
+    quantity: 10, cost_paise: 10000000 }];
+  const applied = applyPayoutSchedule({
+    positions, groups: bundles[0].payout.groups, today: TODAY,
+  });
+  assert.equal(applied.matched, 0);
+  assert.equal(applied.refused.length, 1);
+  assert.equal(applied.refused[0].message,
+    `${isin}: BOND LOT 10 (10 units) was skipped; its invested amount is in `
+      + "a-cashflow.csv and its units are in b-payouts.csv, which are different blocks.");
 });
 
 test("the account-page preview counts two lots as the save writes them", () => {
@@ -520,7 +566,8 @@ const between = (start, end) => {
 test("a payout row has one press, and an unplaced file says what to add", () => {
   const status = between("function bpImportPlanStatus", "function bpImportPlanAccountDetails");
   assert.match(status, /if \(plan\.payout\)/);
-  assert.match(status, /refused\[0\]\.message/, "an ambiguous block says why it was left out");
+  assert.match(status, /refused\.map\(\(item\) => item\.message\)/,
+    "an ambiguous block names every skipped lot");
   assert.match(status, /label: "Unplaced"/);
   assert.match(status, /No account on file holds these ISINs/);
   assert.match(status, /bundle\.match\.tie/);
@@ -576,6 +623,13 @@ test("an unplaced or tied payout file builds its plan without a preview", () => 
   assert.equal(tied.ready, false);
   assert.equal(tiedStatus.label, "Needs an account");
   assert.match(tiedStatus.noteDetail, /2 accounts share these ISINs/);
+  const allSkipped = bpImportPayoutPlan(group, { ...base,
+    payoutPreview: { matched: 0, refused: [
+      { message: "INE1: first lot was skipped." },
+      { message: "INE1: second lot was skipped." }] } });
+  const allStatus = bpImportPlanStatus(allSkipped);
+  assert.match(allStatus.note, /first lot/);
+  assert.match(allStatus.note, /second lot/, "the fail path names every skipped lot");
 });
 
 test("the account card names a skipped lot before the press", () => {
@@ -586,6 +640,21 @@ test("the account card names a skipped lot before the press", () => {
   assert.ok(refusedAt >= 0, "the card reads the preview's refusals");
   assert.ok(pressAt > refusedAt, "the skip is above the press");
   assert.match(card, /preview\.refused\.map\(\(item\) => esc\(item\.message\)\)/);
+});
+
+test("a skipped lot with angle brackets is escaped on the fail path", () => {
+  const source = between("function bpPayoutRefusalHtml",
+    "window.bpCashflowFile = async");
+  const refusalHtml = new Function("esc", `${source}
+    return bpPayoutRefusalHtml;`)(escapeHtml);
+  assert.equal(refusalHtml({ refused: [
+    { message: "INE1: A <B> (10 units) was skipped." },
+    { message: "INE2: C <D> (5 units) was skipped." }] }),
+  "INE1: A &lt;B&gt; (10 units) was skipped.<br>"
+    + "INE2: C &lt;D&gt; (5 units) was skipped.");
+  const card = between("window.bpCashflowFile = async",
+    "window.bpCashflowApply = async");
+  assert.match(card, /fail\(bpPayoutRefusalHtml\(preview\)\)/);
 });
 
 test("the payout receipt names every skipped lot past the third", async () => {

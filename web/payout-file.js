@@ -33,7 +33,9 @@ function lotBlock(row, candidates) {
   });
   const costPick = byCost.length === 1 ? byCost[0] : null;
   const unitsPick = byUnits.length === 1 ? byUnits[0] : null;
-  if (costPick && unitsPick && costPick !== unitsPick) return { reason: "conflict" };
+  if (costPick && unitsPick && costPick !== unitsPick) {
+    return { reason: "conflict", costPick, unitsPick };
+  }
   if (costPick || unitsPick) return { group: costPick || unitsPick };
   if (byCost.length > 1 || byUnits.length > 1) return { reason: "tie" };
   return { reason: "none" };
@@ -54,9 +56,20 @@ function lotName(row) {
   return label || units || "the lot";
 }
 
-function refusalMessage(row, reason) {
-  return `${upper(row?.security_id)}: ${lotName(row)} was skipped; `
-    + `${REFUSAL_REASONS[reason] || REFUSAL_REASONS.none}.`;
+function refusalMessage(row, { reason, costPick, unitsPick } = {}) {
+  const base = `${upper(row?.security_id)}: ${lotName(row)} was skipped; `;
+  if (reason === "conflict") {
+    const costFile = String(costPick?.sourceName || "").trim();
+    const unitsFile = String(unitsPick?.sourceName || "").trim();
+    if (costFile && unitsFile && costFile !== unitsFile) {
+      return `${base}its invested amount is in ${costFile} and its units are in `
+        + `${unitsFile}, which are different blocks.`;
+    }
+    if (costFile && unitsFile) {
+      return `${base}two blocks in ${costFile} disagree on its invested amount and units.`;
+    }
+  }
+  return `${base}${REFUSAL_REASONS[reason] || REFUSAL_REASONS.none}.`;
 }
 
 // Every field the schedule may write. `changed` is read from this list, so a
@@ -132,7 +145,7 @@ function assignLots(positions, groups) {
     const outcome = candidates.length === 1
       ? { group: candidates[0] } : lotBlock(row, candidates);
     if (!outcome.group) {
-      refusals.push({ index, reason: outcome.reason });
+      refusals.push({ index, ...outcome });
       return;
     }
     picks.set(index, outcome.group);
@@ -149,9 +162,9 @@ function assignLots(positions, groups) {
       refusals.push({ index, reason: "claim" });
     }
   }
-  const refused = refusals.map(({ index, reason }) => {
+  const refused = refusals.map(({ index, ...outcome }) => {
     const row = positions[index];
-    return { isin: isinOf(row), message: refusalMessage(row, reason) };
+    return { isin: isinOf(row), message: refusalMessage(row, outcome) };
   });
   return { picks, unheld, refused, lots };
 }

@@ -9805,7 +9805,7 @@ function bpImportPlanStatus(plan) {
     const refused = bundle.payoutPreview?.refused || [];
     if (!bundle.payoutPreview?.matched && refused.length) {
       return { key: "review", label: "Needs review", tone: "warn",
-        note: refused[0].message };
+        note: refused.map((item) => item.message).join(" ") };
     }
     if (bundle.targetId) return { key: "ready", label: "Ready", tone: "good", note: "" };
     if (!bundle.match?.matches?.length) {
@@ -11610,7 +11610,7 @@ async function bpImportApplyPayout(plan, opts = {}) {
     today: new Date().toISOString().slice(0, 10),
   });
   if (!applied.matched) {
-    bpImportInboxStatus(applied.refused?.[0]?.message
+    bpImportInboxStatus((applied.refused || []).map((item) => item.message).join(" ")
       || "No ISIN in this payout report matches a bond in that account.", "bad");
     return { ok: false };
   }
@@ -12800,6 +12800,14 @@ window.bpCostCancel = () => {
   }
   window.bpCostFill?.();
 };
+// The fail card is HTML and a refusal can quote a holding label from an
+// imported file. Escape each sentence and keep every skipped lot.
+function bpPayoutRefusalHtml(preview) {
+  const messages = (preview?.refused || []).map((item) => item.message);
+  return messages.length
+    ? messages.map((message) => esc(message)).join("<br>")
+    : "No ISIN in this payout report matches a bond in this account.";
+}
 window.bpCashflowFile = async (file, opts = {}) => {
   if (!file) return;
   const fromImport = opts.fromImport === true;
@@ -12831,8 +12839,7 @@ window.bpCashflowFile = async (file, opts = {}) => {
     const positions = await store.listHoldings(id);
     const preview = previewPayoutSchedule({ positions, groups: parsed.groups });
     if (!preview.matched) {
-      fail(preview.refused?.[0]?.message
-        || "No ISIN in this payout report matches a bond in this account.");
+      fail(bpPayoutRefusalHtml(preview));
       return;
     }
     window.bpCashflowPlan = { id, parsed, matched: preview.matched, fromImport, brokerId };

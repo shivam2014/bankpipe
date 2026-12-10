@@ -552,6 +552,24 @@ function bundleAccountKey(family, file) {
   return `${family}:${knownBo ? (boId(raw).boId || raw) : raw}`;
 }
 
+// The identity of one snapshot of a lot. Two files that carry the same units,
+// money, date and schedule are the same snapshot; anything less is two blocks
+// the writer should judge. The schedule keeps two equal-cost lots apart.
+function payoutBlockKey(block) {
+  const dates = Array.isArray(block?.principal_dates)
+    ? block.principal_dates.join(",")
+    : String(block?.principal_dates || "");
+  const schedule = (block?.rows || [])
+    .map((row) => `${row?.date || ""}:${row?.amount_paise ?? ""}`).join(",");
+  return [
+    upper(block?.isin), block?.units ?? "", block?.investment_paise ?? "",
+    block?.investment_date || "", block?.amount_paise ?? "",
+    block?.interest_date || "", block?.frequency || "",
+    block?.future_interest_paise ?? "", block?.future_principal_paise ?? "",
+    dates, schedule,
+  ].join("|");
+}
+
 /**
  * A bundle that is only payout reports. With no holdings file in the set there
  * is no row to enrich, so the page resolves it to an account by ISIN and the
@@ -569,19 +587,22 @@ function payoutBundleFor(files, base) {
   // One ISIN can print one block per lot. Keep every block: the writer needs
   // them all to match each lot, and a distinct ISIN list for the account
   // chooser is a separate question from how many schedules the file carries.
-  // The same lot in two files is one block, so the last snapshot wins instead
-  // of stacking a duplicate that would tie the match.
-  const byLot = new Map();
+  // Blocks inside one file are always separate lots. Only a later file that
+  // carries the same complete snapshot replaces an earlier block.
+  const groups = [];
   for (const file of list) {
+    const fresh = [];
     for (const group of file.parsed?.groups || []) {
       const isin = upper(group?.isin);
       if (!ISIN_RE.test(isin)) continue;
-      const block = { ...group, isin };
-      byLot.set([isin, block.units ?? "", block.investment_paise ?? ""].join("|"),
-        block);
+      const block = { ...group, isin, sourceName: file.name || "" };
+      const key = payoutBlockKey(block);
+      const at = groups.findIndex((seen) => payoutBlockKey(seen) === key);
+      if (at >= 0) groups[at] = block;
+      else fresh.push(block);
     }
+    groups.push(...fresh);
   }
-  const groups = [...byLot.values()];
   if (!groups.length) return null;
   return {
     groups,
