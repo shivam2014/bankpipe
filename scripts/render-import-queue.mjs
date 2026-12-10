@@ -435,6 +435,9 @@ const SCENARIOS = [
       if (!current || !current.checked || !current.recommended) {
         wrong.push(`current account choice: ${JSON.stringify(state.radios)}`);
       }
+      if (!current || !/client ID match/.test(current.meta)) {
+        wrong.push(`the current row lost its client ID evidence: ${JSON.stringify(current)}`);
+      }
       const replacement = state.radios.find((row) => /Demat · HDFC · …1111/.test(row.name));
       if (!replacement || !/10 of 17 ISINs match/.test(replacement.meta)) {
         wrong.push(`replacement account choice: ${JSON.stringify(state.radios)}`);

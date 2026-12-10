@@ -9492,13 +9492,16 @@ function bpImportAccountRadioChoice(bundle) {
 }
 
 function bpImportAccountRadioEvidence(match) {
-  if (match.hits && match.basis === "bond") {
-    return `${match.hits} of ${match.of} bond name${match.of === 1 ? "" : "s"} match`;
-  }
-  if (match.hits) {
-    return `${match.hits} of ${match.of} ISIN${match.of === 1 ? "" : "s"} match`;
-  }
-  return match.of ? "No ISINs or bond names match" : "No holdings to compare";
+  if (match.identityKind) return `${match.identityKind} match`;
+  const parts = [];
+  if (match.brokerAccount && !match.hits) parts.push("Filed under this broker");
+  else if (match.hits && match.basis === "bond") {
+    parts.push(`${match.hits} of ${match.of} bond name${match.of === 1 ? "" : "s"} match`);
+  } else if (match.hits) {
+    parts.push(`${match.hits} of ${match.of} ISIN${match.of === 1 ? "" : "s"} match`);
+  } else if (match.of) parts.push("No ISINs or bond names match");
+  else parts.push("No holdings to compare");
+  return parts.join(" · ");
 }
 
 // The radio list preselects one row. The person's pick survives a re-render;

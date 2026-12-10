@@ -880,6 +880,19 @@ test("the pending account chooser is a preselected radio list with one press", (
   assert.match(html, /\.import-radio-press\{[^}]*min-height:44px/);
 });
 
+test("the radio row keeps identity and broker evidence", () => {
+  const evidence = between("function bpImportAccountRadioEvidence",
+    "function bpImportPendingTargetId");
+  assert.match(evidence, /if \(match\.identityKind\) return `\$\{match\.identityKind\} match`/,
+    "a client ID, BO ID or UCID match is named");
+  assert.match(evidence, /match\.brokerAccount && !match\.hits/,
+    "a broker account with no overlap is named as such");
+  assert.match(evidence, /Filed under this broker/);
+  assert.match(evidence, /ISIN\$\{match\.of === 1 \? "" : "s"\} match/);
+  assert.match(evidence, /bond name\$\{match\.of === 1 \? "" : "s"\} match/);
+  assert.match(evidence, /No ISINs or bond names match/);
+});
+
 test("the account chooser carries no demat comparison or warning", () => {
   assert.doesNotMatch(html, /bpImportDematWarning|bpImportDematEvidence|bpImportDematGap/,
     "the chooser no longer compares account numbers");
