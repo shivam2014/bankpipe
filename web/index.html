@@ -11155,6 +11155,8 @@ async function bpImportCreateBrokerAccount(bundle) {
         : bundle.family === "icici" ? "ICICI Direct" : "DigiFinn",
   };
   Object.assign(meta, printedIdentityMeta(bundle.base?.parsed?.identity || {}));
+  const pan = String(bundle.base?.parsed?.identity?.pan || "").trim().toUpperCase();
+  if (pan) meta.pan = pan;
   Object.assign(meta, identityMeta(kind, bundle.accountKey));
   await store.createAccount({
     id, label, bank: bpImportBrokerName(bundle.family), category: "demat",

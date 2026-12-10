@@ -457,6 +457,66 @@ test("a portfolio whose printed UCID belongs to another holder is refused", asyn
   assert.match(reconCardHtml(demat, { dismissId: "icici" }), /another holder/);
 });
 
+test("a different client key is a foreign holder", async () => {
+  const b = (n) => bond(`INE99990000${n}`, 10);
+  await seed([
+    { id: "d1", label: "Demat one", category: "demat", subtype: "equity",
+      number: "IN99990001344321",
+      meta: JSON.stringify({ clientKey: "TEST500" }) },
+    { id: "p1", label: "Portfolio one", category: "bonds",
+      meta: JSON.stringify({ clientKey: "TEST501", cost_as_of: "2026-11-25" }) },
+  ], {
+    d1: [b(1, { cost_paise: null })],
+    p1: [b(1)],
+  });
+  const portfolio = await reconFor("p1", "2026-12-15");
+  assert.equal(portfolio.reason, "foreign-holder");
+  assert.match(reconCardHtml(portfolio, { dismissId: "p1" }), /another holder/);
+});
+
+test("a same PAN allows a cost file with a different UCID", async () => {
+  const b = (n, extra = {}) => bond(`INE99990000${n}`, 10, extra);
+  await seed([
+    { id: "d1", label: "Demat one", category: "demat", subtype: "equity",
+      number: "IN99990001344321", holder: "TEST HOLDER A",
+      meta: JSON.stringify({ ucid: "9999001", pan: "ABCDE1234F",
+        holdings_as_of: AS_OF }) },
+    { id: "p1", label: "Portfolio one", category: "bonds", holder: "TEST HOLDER B",
+      meta: JSON.stringify({ ucid: "9999002", pan: "ABCDE1234F",
+        cost_as_of: "2026-11-25" }) },
+  ], {
+    d1: [b(1, { cost_paise: null })],
+    p1: [b(1)],
+  });
+  const portfolio = await reconFor("p1", "2026-12-15");
+  assert.equal(portfolio.reason, "ok");
+  assert.equal(portfolio.custodian.id, "d1");
+  assert.doesNotMatch(reconCardHtml(portfolio, { dismissId: "p1" }), /another holder/);
+  const demat = await reconFor("d1", "2026-12-15");
+  assert.equal(demat.reason, "ok");
+  assert.equal(demat.sourceKind, "portfolio");
+});
+
+test("a different PAN is foreign even with the same UCID", async () => {
+  const b = (n) => bond(`INE99990000${n}`, 10);
+  const otherPan = "ABCDE1234F".replace("F", "Z");
+  await seed([
+    { id: "d1", label: "Demat one", category: "demat", subtype: "equity",
+      number: "IN99990001344321",
+      meta: JSON.stringify({ ucid: "9999001", pan: "ABCDE1234F",
+        holdings_as_of: AS_OF }) },
+    { id: "p1", label: "Portfolio one", category: "bonds",
+      meta: JSON.stringify({ ucid: "9999001", pan: otherPan,
+        cost_as_of: "2026-11-25" }) },
+  ], {
+    d1: [b(1, { cost_paise: null })],
+    p1: [b(1)],
+  });
+  const portfolio = await reconFor("p1", "2026-12-15");
+  assert.equal(portfolio.reason, "foreign-holder");
+  assert.match(reconCardHtml(portfolio, { dismissId: "p1" }), /another holder/);
+});
+
 test("an unpriced row keeps its cost inside the account value and its class", async () => {
   const rows = [
     { security_id: "INE000000201", label: "Priced share", category: "equity",

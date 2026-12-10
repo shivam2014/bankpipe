@@ -158,28 +158,43 @@ const identityOf = (asset) => {
   const meta = metaOf(asset);
   return {
     ucid: String(meta.ucid || "").trim(),
+    clientKey: String(meta.clientKey || meta.client_id || asset?.clientKey || "").trim(),
     demat: boId(meta.demat || asset?.number || "").boId,
     holder: normName(asset?.holder || meta.holder),
+    pan: String(meta.pan || asset?.pan || "").replace(/\s+/g, "").toUpperCase(),
   };
 };
 
 /**
  * How a cost portfolio's printed identity relates to one demat.
- * A match on any one of UCID, demat number or holder is enough. A printed
- * value that disagrees with a value the demat carries is a refusal: the
- * portfolio belongs to someone else.
+ * A match on any one of UCID, client key, demat number or holder is enough.
+ * A printed value that disagrees with a value the demat carries is a refusal:
+ * the portfolio belongs to someone else. A PAN both sides carry decides first:
+ * the same PAN is the same holder, a different PAN is a different holder.
  * @returns {{state: "match"|"foreign"|"unknown", basis: string[], holder?: string}}
  */
 export function costIdentity(portfolio, demat) {
   const mine = identityOf(portfolio);
   const theirs = identityOf(demat);
+  if (mine.pan && theirs.pan) {
+    return mine.pan === theirs.pan
+      ? { state: "match", basis: ["PAN"] }
+      : { state: "foreign", basis: ["PAN"],
+          holder: String(portfolio?.holder || metaOf(portfolio).holder || "") };
+  }
   const hits = [];
   if (mine.ucid && theirs.ucid && mine.ucid === theirs.ucid) hits.push("UCID");
+  if (mine.clientKey && theirs.clientKey && mine.clientKey === theirs.clientKey) {
+    hits.push("client key");
+  }
   if (mine.demat && theirs.demat && mine.demat === theirs.demat) hits.push("demat");
   if (mine.holder && theirs.holder && mine.holder === theirs.holder) hits.push("holder");
   if (hits.length) return { state: "match", basis: hits };
   const foreign = [];
   if (mine.ucid && theirs.ucid && mine.ucid !== theirs.ucid) foreign.push("UCID");
+  if (mine.clientKey && theirs.clientKey && mine.clientKey !== theirs.clientKey) {
+    foreign.push("client key");
+  }
   if (mine.holder && theirs.holder && mine.holder !== theirs.holder) foreign.push("holder");
   // A different demat number is not a holder claim: the same person can hold
   // two demats. It only fails to be a match.

@@ -117,7 +117,8 @@ function dematFrom(rows, header) {
   for (let i = 0; i < header; i++) {
     const row = rows[i] || [];
     for (let c = 0; c < row.length; c++) {
-      if (norm(row[c]) === "demat account no") {
+      const label = norm(row[c]);
+      if (label === "demat account no" || label === "demat account number") {
         for (let k = c + 1; k < row.length; k++) {
           const v = cleanCell(row[k]);
           if (v) return v;

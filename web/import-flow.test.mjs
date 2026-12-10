@@ -1179,17 +1179,29 @@ test("a DigiFinn report stores every key it prints for a later file", () => {
     family: "digifinn", broker: "DigiFinn", asOf: "2026-11-04",
     accountKey: DEMAT_A, accountKind: "bo",
     base: { parsed: { identity: { demat: DEMAT_A,
-      boId: "IN99990000123456", ucid: "9990001", clientId: "TEST500" } } },
+      boId: "IN99990000123456", ucid: "9990001", clientId: "TEST500",
+      pan: "ABCDE1234F" } } },
   }, { identityChange: { action: "attach" } });
   assert.equal(meta.demat, DEMAT_A);
   assert.equal(meta.boId, "IN99990000123456");
   assert.equal(meta.ucid, "9990001");
   assert.equal(meta.clientKey, "TEST500");
+  assert.equal(meta.pan, "ABCDE1234F");
   const account = { id: "digifinn-both", label: "Demat · DigiFinn",
     category: "demat", subtype: "equity", number: "", meta: JSON.stringify(meta) };
   assert.equal(accountMatches({ accountKey: "9990001", accountKind: "ucid",
     family: "digifinn", rows: [] }, [account]).attachId, "digifinn-both",
   "a later UCID-only file finds the account");
+});
+
+test("a BO-ID-only file finds an account that also stores a demat", () => {
+  const account = { id: "both", label: "Demat · DigiFinn", category: "demat",
+    subtype: "equity", number: DEMAT_A,
+    meta: meta({ boId: "IN99990000123456" }), holdings: [] };
+  const result = accountMatches({ accountKey: "IN99990000123456",
+    accountKind: "bo", family: "digifinn", rows: [] }, [account]);
+  assert.equal(result.attachId, "both");
+  assert.equal(result.createDemat, "", "the account is on file under its other number");
 });
 
 test("a client-key broker import stores the client key, not a demat", () => {

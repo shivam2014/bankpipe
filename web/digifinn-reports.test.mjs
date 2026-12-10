@@ -116,6 +116,13 @@ test("the preamble identity keeps every account key it prints", () => {
   assert.equal(p.identity.holder, "TEST HOLDER ONE");
 });
 
+test("the older demat reader knows Demat Account Number", () => {
+  const text = portfolioCsv.replace('"Demat Account No."',
+    '"Demat Account Number"');
+  const p = parsePortfolioReport(text);
+  assert.equal(p.demat, "1201000000000000");
+});
+
 test("portfolio parser reads only the table and keeps the demat number", () => {
   const p = parsePortfolioReport(portfolioCsv);
   assert.equal(p.kind, "portfolio");

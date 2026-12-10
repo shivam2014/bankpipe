@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { normalizeDemat, accountIdentity, printedIdentity, identityMatch,
-  identityMeta, identityNumber, parsedFileIdentity, printedIdentityMeta }
-  from "./identity-ladder.js";
+import { normalizeDemat, accountIdentity, accountKeys, printedIdentity,
+  identityMatch, identityMeta, identityNumber, parsedFileIdentity,
+  printedIdentityMeta } from "./identity-ladder.js";
 
 const meta = (value) => JSON.stringify(value);
 const DEMAT = "1200000000000001";
@@ -68,6 +68,18 @@ test("a key left in the demat field reads as a legacy value", () => {
   assert.equal(keys.legacy, "9990001");
   assert.equal(accountIdentity({ meta: meta({ demat: DEMAT }) }).legacy, "",
     "a real BO ID is not a legacy key");
+});
+
+test("an account answers both custody numbers it stores", () => {
+  const account = { number: "1200000000000001",
+    meta: meta({ boId: "IN99990000123456" }) };
+  assert.deepEqual([...accountKeys(account)].sort(),
+    ["1200000000000001", "IN99990000123456"]);
+  const bo = printedIdentity({ accountKey: "IN99990000123456", accountKind: "bo" });
+  const demat = printedIdentity({ accountKey: "1200 0000 0000 0001",
+    accountKind: "bo" });
+  assert.equal(identityMatch(bo, account), "demat");
+  assert.equal(identityMatch(demat, account), "demat");
 });
 
 test("a parsed report names its demat first, then a BO ID, then a UCID", () => {

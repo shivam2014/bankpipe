@@ -97,14 +97,32 @@ export function accountIdentity(account = {}) {
 }
 
 /**
+ * Every custody number the account stores. A chosen demat and a printed BO ID
+ * can sit in different fields; both name the same kind of account.
+ * @param {object} account
+ * @returns {Set<string>}
+ */
+export function custodyKeys(account = {}) {
+  const meta = metaOf(account);
+  const out = new Set();
+  for (const value of [account?.bo_id, account?.number, meta?.bo_id,
+    meta?.boId, meta?.demat]) {
+    const id = boId(value || "");
+    if (id.kind === "bo") out.add(id.boId);
+  }
+  return out;
+}
+
+/**
  * Every value an account can answer a printed key with. A key names the
- * client, not the field the old parser filed it under.
+ * client, not the field the old parser filed it under. Both custody numbers
+ * answer a printed demat.
  * @param {object} account
  * @returns {Set<string>}
  */
 export function accountKeys(account = {}) {
   const keys = accountIdentity(account);
-  return new Set([keys.demat, keys.ucid, keys.clientId, keys.legacy]
+  return new Set([...custodyKeys(account), keys.ucid, keys.clientId, keys.legacy]
     .filter(Boolean));
 }
 
@@ -137,8 +155,7 @@ export function printedIdentity(file = {}) {
  * @returns {"demat"|"ucid"|"client"|""}
  */
 export function identityMatch(printed = {}, account = {}) {
-  const keys = accountIdentity(account);
-  if (printed.demat && keys.demat && printed.demat === keys.demat) return "demat";
+  if (printed.demat && custodyKeys(account).has(printed.demat)) return "demat";
   const stored = accountKeys(account);
   if (printed.ucid && stored.has(printed.ucid)) return "ucid";
   if (printed.clientId && stored.has(printed.clientId)) return "client";
