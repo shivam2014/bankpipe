@@ -298,7 +298,7 @@ test("a kind the select offers can still replace a legacy kind", async () => {
   assert.equal(after.subtype, "health", "the chosen kind is saved");
 });
 
-test("a number edit keeps the depository ids unless the new number is a BO ID",
+test("a number edit keeps ids for a client code and clears or derives them otherwise",
   async () => {
     const store = makeStore(SQL, null);
     await store.open();
@@ -321,6 +321,13 @@ test("a number edit keeps the depository ids unless the new number is a BO ID",
     assert.equal(row.bo_id, "IN99990001344321", "a BO ID re-derives the parts");
     assert.equal(row.dp_id, "IN999900");
     assert.equal(row.client_id, "01344321");
+
+    store.updateAccount("ids-1", { number: "" });
+    row = store.query("SELECT * FROM account WHERE id='ids-1'")[0];
+    assert.equal(row.number, "");
+    assert.equal(row.bo_id, "", "clearing the number clears the BO ID");
+    assert.equal(row.dp_id, "", "clearing the number clears the DP ID");
+    assert.equal(row.client_id, "", "clearing the number clears the client ID");
   });
 
 test("updateAccount leaves the columns it is not given alone", async () => {

@@ -554,13 +554,16 @@ export function makeStore(SQLlib, save) {
       "start_date", "maturity_date", "interest_paid_paise", "meta", "ifsc", "branch",
       "address", "state", "currency", "bo_id", "dp_id", "client_id"];
     // The number is what a person edits; the BO ID is what the depository says.
-    // A client code is only a label, so it must not erase the depository parts.
-    // Re-derive them only when the new number actually reads as a BO ID.
+    // A BO ID re-derives the parts. An explicit empty number clears them, since
+    // no number is left to identify. A client code is only a label, so it must
+    // not erase the depository parts.
     if (fields && fields.number !== undefined) {
       const idn = boId(fields.number);
       if (idn.kind === "bo") {
         fields = { ...fields, bo_id: idn.boId, dp_id: idn.dpId,
           client_id: idn.clientId };
+      } else if (idn.kind === "empty") {
+        fields = { ...fields, bo_id: "", dp_id: "", client_id: "" };
       }
     }
     const keys = Object.keys(fields || {}).filter((k) => allowed.includes(k));
