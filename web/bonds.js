@@ -232,8 +232,7 @@ export function bondHomeResult(lots, asset, demats, positionsOf) {
   // field cannot hide it. A key that matches one demat is the home only when
   // that demat shares at least one live bond; an account with the key but none
   // of the bonds is a question. A key no demat carries falls through to the
-  // next key, then says which key was missing. The printed demat above keeps
-  // its precedence.
+  // next key. The printed demat above keeps its precedence.
   let missing = "";
   for (const key of ["ucid", "clientId"]) {
     if (!printed[key]) continue;
@@ -246,7 +245,6 @@ export function bondHomeResult(lots, asset, demats, positionsOf) {
     }
     if (!missing) missing = key === "ucid" ? "ucid-missing" : "client-missing";
   }
-  if (missing) return { id: "", reason: missing };
   const count = new Map();
   for (const isin of isins) {
     for (const demat of demats) {
@@ -257,7 +255,17 @@ export function bondHomeResult(lots, asset, demats, positionsOf) {
   }
   const held = [...count.entries()].filter(([, hits]) => hits > 0);
   const majority = held.filter(([, hits]) => hits * 2 > isins.size);
-  if (majority.length === 1) return { id: majority[0][0], reason: "overlap" };
+  if (majority.length === 1) {
+    const home = demats.find((demat) => demat.id === majority[0][0]);
+    const keys = accountIdentity(home);
+    // A missing key with no key on the overlapping demat is the gap to name,
+    // not an ownership claim. A different key on that demat is a holder claim,
+    // so the home is found and the reconcile can refuse it.
+    if (!missing || keys.ucid || keys.clientId || keys.legacy) {
+      return { id: home.id, reason: "overlap" };
+    }
+  }
+  if (missing) return { id: "", reason: missing };
   // Two demats holding a majority, or any two holding some of it, are a choice
   // for the person. A weak single overlap is not a home either.
   if (majority.length > 1 || held.length > 1) return { id: "", reason: "ambiguous" };
