@@ -14,6 +14,7 @@ import { casMovementAccountBos, casPreviewAccounts } from "./cas-apply.js";
 import { casRoute } from "./cas.js";
 import { reconEligible } from "./recon-card.js";
 import { makeStore, reconFor, useDemoStore } from "./db.js";
+import { manualSnapshot, manualFor } from "./ssot.js";
 
 const require = createRequire(import.meta.url);
 const initSqlJs = require("./vendor/sql-wasm.js");
@@ -217,10 +218,14 @@ test("an insurance row the old fill left in other reopens as insurance",
     await first.open();
     // The old fill wrote "other" for an insurance type. These rows already ran
     // it, so the category is set and the empty-category fill will not touch it.
-    first.raw().run("INSERT INTO account(id,label,category,type,subtype)"
-      + " VALUES('old-insurance','Policy','other','insurance','insurance')");
+    const meta = "{\"premium_paise\":250000,\"sum_assured_paise\":5000000}";
+    first.raw().run("INSERT INTO account(id,label,category,type,subtype,"
+      + "value_paise,meta) VALUES('old-insurance','Policy','other','insurance',"
+      + `'insurance',100000,'${meta}')`);
     first.raw().run("INSERT INTO account(id,label,category,type,subtype)"
       + " VALUES('old-policy','Policy','other','policy','policy')");
+    const before = first.query("SELECT * FROM account WHERE id='old-insurance'")[0];
+    assert.equal(assetValue(before).paise, 100000, "Other reads the manual value");
 
     const store = makeStore(SQL, null);
     await store.open(first.exportBytes());
@@ -229,7 +234,67 @@ test("an insurance row the old fill left in other reopens as insurance",
       assert.equal(row.category, "insurance", `${id} reopens as insurance`);
       assert.equal(categoryOf(row), "insurance");
     }
+    const row = store.query("SELECT * FROM account WHERE id='old-insurance'")[0];
+    const section = assetSections([row]).find((item) => item.id === "insurance");
+    assert.ok(section, "the repaired row is in the insurance class");
+    assert.equal(assetValue(row).paise, 250000, "insurance reads the premium");
+    assert.equal(section.total, 250000, "the insurance class total is the premium");
   });
+
+test("an unknown category folds to its type's class", async () => {
+  const types = [["savings", "bank"], ["fd", "fd"], ["demat", "demat"],
+    ["gold", "gold"], ["bond", "bonds"], ["insurance", "insurance"],
+    ["ppf", "other"]];
+  const first = makeStore(SQL, null);
+  await first.open();
+  for (const [type] of types) {
+    first.raw().run("INSERT INTO account(id,label,category,type,subtype)"
+      + " VALUES(?,?, 'ppf', ?, ?)", [`unknown-${type}`, type, type, type]);
+  }
+
+  const store = makeStore(SQL, null);
+  await store.open(first.exportBytes());
+  for (const [type, expected] of types) {
+    const row = store.query("SELECT * FROM account WHERE id=?", [`unknown-${type}`])[0];
+    assert.equal(row.category, expected, `${type} folds to ${expected}`);
+    assert.equal(categoryOf(row), expected);
+  }
+});
+
+test("a folded FD keeps its value", async () => {
+  const first = makeStore(SQL, null);
+  await first.open();
+  first.raw().run("INSERT INTO account(id,label,category,type,subtype,"
+    + "principal_paise,rate_bps,start_date,maturity_date)"
+    + " VALUES('unknown-fd-value','FD','ppf','fd','fd',1000000,700,"
+    + "'2025-01-01','2028-01-01')");
+
+  const store = makeStore(SQL, null);
+  await store.open(first.exportBytes());
+  const row = store.query("SELECT * FROM account WHERE id='unknown-fd-value'")[0];
+  assert.equal(row.category, "fd");
+  const section = assetSections([row]).find((item) => item.id === "fd");
+  assert.ok(section, "the folded row is in the FD class");
+  assert.ok(section.total > 0, "the FD keeps its term value");
+  assert.equal(totalAssets([row]), section.total);
+});
+
+test("a folded row's manual snapshot is taken under the new key", async () => {
+  const first = makeStore(SQL, null);
+  await first.open();
+  first.raw().run("INSERT INTO account(id,label,holder,category,type,subtype,number)"
+    + " VALUES('ppf-manual','PPF','OWNER','ppf','fd','fd','99990071842')");
+
+  const store = makeStore(SQL, null);
+  await store.open(first.exportBytes());
+  const row = store.query("SELECT * FROM account WHERE id='ppf-manual'")[0];
+  assert.equal(row.category, "fd");
+  const snapshot = manualSnapshot([row]);
+  assert.equal(snapshot[0].key, "fd:n:99990071842");
+  assert.deepEqual(manualFor(row, snapshot).fields,
+    { label: "PPF", holder: "OWNER" },
+    "the recomputed snapshot matches the folded row");
+});
 
 test("an unknown category becomes other and stays through an edit", async () => {
   const first = makeStore(SQL, null);

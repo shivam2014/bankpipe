@@ -152,12 +152,12 @@ function migrate(conn) {
   conn.run("UPDATE account SET subtype = LOWER(TRIM(subtype))"
     + " WHERE subtype IS NOT NULL AND subtype <> LOWER(TRIM(subtype))");
   // A category stored as a known alias ("bond", "savings") keeps its meaning
-  // but takes the id the read rule and the report SQL both use. Any other
-  // unknown category becomes other, the only class the form can show.
+  // but takes the id the read rule and the report SQL both use. An unknown
+  // category folds to its type's class, or to other when neither names one.
   const aliases = conn.exec(
-    "SELECT id, category FROM account WHERE category IS NOT NULL");
-  for (const [id, category] of (aliases[0]?.values || [])) {
-    const mapped = canonicalCategory(category);
+    "SELECT id, category, type FROM account WHERE category IS NOT NULL");
+  for (const [id, category, type] of (aliases[0]?.values || [])) {
+    const mapped = canonicalCategory(category, type);
     if (mapped !== category) {
       conn.run("UPDATE account SET category=? WHERE id=?", [mapped, id]);
     }
@@ -591,8 +591,7 @@ export function makeStore(SQLlib, save) {
   store.createAccount = (a) => {
     const type = clean(a.type || a.subtype);
     const subtype = clean(a.subtype || a.type);
-    const category = canonicalCategory(a.category)
-      || (type ? categoryFromType(type) : "other");
+    const category = canonicalCategory(a.category, type) || "other";
     conn.run("INSERT OR REPLACE INTO account(id,label,bank,number,holder,city,type,"
       + "category,subtype,value_paise,value_date,notes,principal_paise,rate_bps,"
       + "start_date,maturity_date,interest_paid_paise,meta,ifsc,branch,address,state,currency)"
@@ -613,7 +612,12 @@ export function makeStore(SQLlib, save) {
   store.updateAccount = (id, fields) => {
     if (fields) {
       if (fields.category !== undefined) {
-        fields = { ...fields, category: canonicalCategory(fields.category) };
+        let type = fields.type;
+        if (type === undefined) {
+          const stored = all("SELECT type FROM account WHERE id=?", [id])[0] || {};
+          type = stored.type;
+        }
+        fields = { ...fields, category: canonicalCategory(fields.category, type) };
       }
       if (fields.type !== undefined) {
         fields = { ...fields, type: clean(fields.type) };

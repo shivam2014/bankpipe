@@ -53,13 +53,16 @@ export function legacyCategory(type) {
   return LEGACY[String(type || "").trim().toLowerCase()] || "";
 }
 
-/** A stored category alias becomes the id the read rule uses for it. An
- *  unrecognised category becomes other, the only class the form can show. */
-export function canonicalCategory(category) {
+/** A stored category alias becomes the id the read rule uses for it. When the
+ *  category is unknown, a known type names the class; only when neither names
+ *  one does it fold to other, the form's fallback. */
+export function canonicalCategory(category, type = "") {
   const direct = String(category || "").trim().toLowerCase();
-  if (!direct) return "";
-  const mapped = legacyCategory(direct) || direct;
-  return CATEGORIES.some((c) => c.id === mapped) ? mapped : "other";
+  const mapped = direct ? (legacyCategory(direct) || direct) : "";
+  if (mapped && CATEGORIES.some((c) => c.id === mapped)) return mapped;
+  const fromType = legacyCategory(type);
+  if (fromType) return fromType;
+  return direct || String(type || "").trim() ? "other" : "";
 }
 
 const FUND_WORDS = /mutual\s*fund|^mf$/i;
@@ -164,9 +167,8 @@ export function assetAtCost(asset) {
 }
 
 export function categoryOf(asset) {
-  const direct = canonicalCategory(asset?.category);
-  if (direct) return direct;
-  return legacyCategory(asset?.type || asset?.acct_type) || "other";
+  return canonicalCategory(asset?.category, asset?.type || asset?.acct_type)
+    || "other";
 }
 
 export function categoryLabel(id) {
