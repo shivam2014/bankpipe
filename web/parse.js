@@ -1,3 +1,5 @@
+import { parseDate } from "./dates.js";
+
 // The bank family's header spellings, in one table. SYN reads them for the row
 // parser below and detection reads the same table, so a column name that the
 // parser can read can also identify the file as a bank statement.
@@ -71,115 +73,6 @@ export function looksLikeBankStatement(text) {
   const { moneyOut, moneyIn, balance, description } = BANK_HEADER_ALIASES;
   return (moneyOut.test(body) || moneyIn.test(body))
     && balance.test(body) && description.test(body);
-}
-const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
-  jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
-
-// A spreadsheet cell can contain a year that is really a serial number or a
-// typo. Fail closed: a date outside 1900..2100 is not a date we will store.
-const MIN_YEAR = 1900, MAX_YEAR = 2100;
-function normYear(raw) {
-  let y = String(raw || "");
-  if (y.length === 3) return "";
-  if (y.length === 2) {
-    const n = Number(y);
-    y = n >= 50 ? String(1900 + n) : String(2000 + n);
-  }
-  if (y.length !== 4) return "";
-  const n = Number(y);
-  return n >= MIN_YEAR && n <= MAX_YEAR ? y : "";
-}
-function saneDate(y, mo, d) {
-  const yy = normYear(y);
-  const m = Number(mo), dd = Number(d);
-  if (!yy || !(m >= 1 && m <= 12) || !(dd >= 1 && dd <= 31)) return "";
-  const dt = new Date(Date.UTC(Number(yy), m - 1, dd));
-  if (dt.getUTCFullYear() !== Number(yy) || dt.getUTCMonth() !== m - 1
-      || dt.getUTCDate() !== dd) return "";
-  return `${yy}-${String(m).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
-}
-
-export function parseDate(v) {
-  let s = String(v || "").trim(); if (!s) return "";
-  s = s.replace(/[.,;:]+$/, "").trim();
-  s = s.replace(/[\[\]]/g, "").trim();
-  s = s.replace(/^[.\s]+/, "");
-  s = s.replace(/\.\./g, ".");
-  const tail = s.match(/^(\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4})-\d+$/);
-  if (tail) s = tail[1];
-  // 20240401, or the Indian 01042024 form
-  if (/^\d{8}$/.test(s)) {
-    let iso = saneDate(s.slice(0, 4), s.slice(4, 6), s.slice(6, 8));
-    if (iso) return iso;
-    iso = saneDate(s.slice(4, 8), s.slice(2, 4), s.slice(0, 2));
-    if (iso) return iso;
-  }
-  // Excel stores dates as days since 1899-12-30. A bare 5-digit number in a
-  // date column is almost always a serial, not a year or an amount.
-  if (/^\d{5}$/.test(s)) {
-    const n = Number(s);
-    if (n >= 20000 && n <= 60000) {
-      const d = new Date(Date.UTC(1899, 11, 30) + n * 86400000);
-      return d.toISOString().slice(0, 10);
-    }
-  }
-  let m;
-  if ((m = s.match(/^([A-Za-z]{3,})\s+(\d{1,2}),?\s+(\d{2,4})$/))) {
-    const mo = MONTHS[m[1].slice(0, 3).toLowerCase()];
-    if (mo) return saneDate(m[3], mo, m[2]);
-  }
-  if ((m = s.match(/^(\d{1,2})[\s\-/]([A-Za-z]{3,})[\s\-/](\d{2,4})$/))) {
-    const mo = MONTHS[m[2].slice(0, 3).toLowerCase()];
-    if (mo) {
-      return saneDate(m[3], mo, m[1]);
-    }
-  }
-  if ((m = s.match(/^(\d{1,2})[\/.\-,](\d{1,2})[\/.\-,](\d{2,4})$/))) {
-    const a = Number(m[1]), b = Number(m[2]);
-    // 5/18/04 can only be May 18; 18/05/04 can only be 18 May. When both
-    // numbers fit a month, keep the Indian day-first reading.
-    return a <= 12 && b > 12 ? saneDate(m[3], m[1], m[2]) : saneDate(m[3], m[2], m[1]);
-  }
-  if ((m = s.match(/^(\d{1,2})[\/.\-](\d{4})$/))) {
-    const mo = Number(m[1]);
-    const y = normYear(m[2]);
-    if (mo >= 1 && mo <= 12 && y) return `${y}-${String(mo).padStart(2, "0")}-01`;
-  }
-  if ((m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?!\d)/))) return saneDate(m[1], m[2], m[3]);
-  return "";
-}
-
-// Register rows put the date in prose: "Issue 22/11/2025", "Maturity:
-// 27/11/2026", "Policy upto July 2042". Take the first complete date in the
-// text and ignore anything that fails the sanity check.
-export function parseDateInText(v) {
-  const s = String(v || "");
-  if (!s.trim()) return "";
-  let m = s.match(/(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)/);
-  if (m) { const d = saneDate(m[1], m[2], m[3]); if (d) return d; }
-  m = s.match(/(?<!\d)(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})(?!\d)/);
-  if (m) {
-    const a = Number(m[1]), b = Number(m[2]);
-    const d = a <= 12 && b > 12 ? saneDate(m[3], m[1], m[2])
-      : saneDate(m[3], m[2], m[1]);
-    if (d) return d;
-  }
-  m = s.match(/(?<!\d)(\d{1,2})[\s\-/]+([A-Za-z]{3,})[\s\-/]+(\d{2,4})(?!\d)/);
-  if (m) {
-    const mo = MONTHS[m[2].slice(0, 3).toLowerCase()];
-    if (mo) { const d = saneDate(m[3], mo, m[1]); if (d) return d; }
-  }
-  m = s.match(/(?<![A-Za-z])([A-Za-z]{3,})\s+(\d{1,2}),?\s+(\d{2,4})(?!\d)/);
-  if (m) {
-    const mo = MONTHS[m[1].slice(0, 3).toLowerCase()];
-    if (mo) { const d = saneDate(m[3], mo, m[2]); if (d) return d; }
-  }
-  m = s.match(/(?<![A-Za-z])([A-Za-z]{3,})\s+(\d{4})(?!\d)/);
-  if (m) {
-    const mo = MONTHS[m[1].slice(0, 3).toLowerCase()];
-    if (mo) return saneDate(m[2], mo, 1);
-  }
-  return "";
 }
 // A currency token between two digits is not a prefix or a suffix: removing it
 // would fuse two numbers, so "1INR234" is refused rather than read as 1234.

@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseHoldingsMatrix, parseNumber, parseMoney, parseDate, diffHoldings }
+import { parseHoldingsMatrix, parseNumber, parseMoney, diffHoldings }
   from "./holding-import.js";
+import { parseDate } from "./dates.js";
 
 test("finds a holdings header below a title row", () => {
   const matrix = [

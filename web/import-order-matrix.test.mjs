@@ -12,6 +12,7 @@ import { listAccounts, listHoldings, makeStore, replaceHoldings,
 import { accountFieldState, applyBrokerStatement, mergeRowsFromPlan,
   nextAccountMeta, planMerge, provisionalMeta } from "./import-flow.js";
 import { casReplacePlan } from "./cas-apply.js";
+import { isoDay } from "./dates.js";
 
 const require = createRequire(import.meta.url);
 const initSqlJs = require("./vendor/sql-wasm.js");
@@ -88,7 +89,7 @@ async function writeCas(store, bundle) {
   const meta = JSON.parse(account.meta || "{}");
   // The real card treats a buy-only estimate as having no custody date.
   const existingAsOf = provisionalMeta(meta) ? ""
-    : String(meta.holdings_as_of || "").slice(0, 10);
+    : isoDay(meta.holdings_as_of);
   const merge = planMerge({
     incoming: { kind: "cas", label: bundle.label, asOf: bundle.asOf,
       identity: { kind: "bo", value: BO }, rows: bundle.rows },

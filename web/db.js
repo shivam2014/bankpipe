@@ -6,6 +6,7 @@ import { dedupePlan, duplicateIds, reconcileChain, orderForChain, reorderByChain
   normNarration, planImport as planMergedImport } from "./ledger.js";
 import { isSealed, sealBytes, openBytes } from "./dbatrest.js";
 import { receiptTotals } from "./receipt.js";
+import { isoDay, todayIso } from "./dates.js";
 import { assetShortIdentity } from "./asset-identity.js";
 import { boId } from "./bo-id.js";
 import { categoryOf, legacyCategory, canonicalCategory } from "./assets.js";
@@ -943,7 +944,7 @@ export function makeStore(SQLlib, save) {
         || a.closing === null || a.closing === undefined
         ? null : a.closing - a.opening - net;
     }
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayIso();
     const one = (sql, params = []) => all(sql, params)[0] || {};
     const importRun = one("SELECT MAX(started_at) AS last_at,"
       + " SUM(rows_read) AS rows_read, SUM(rows_kept) AS rows_kept FROM import_run");
@@ -1843,16 +1844,12 @@ function reconMeta(asset) {
 }
 const isFundDemat = (asset) => categoryOf(asset) === "demat"
   && /mutual\s*fund|^mf$/i.test(String(asset?.subtype || ""));
-const isoDay = (value) => {
-  const match = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
-  return match ? `${match[1]}-${match[2]}-${match[3]}` : "";
-};
 // The statement is as new as its newest row. An account that mixed a newer
 // broker report into an older CAS must not be audited as if the older date
 // covered the newer rows; the latest row is the one piece of evidence left.
 const latestDay = (...values) => values.map(isoDay).filter(Boolean).sort().pop() || "";
 
-export async function reconFor(assetId, today = new Date().toISOString().slice(0, 10)) {
+export async function reconFor(assetId, today = todayIso()) {
   const assets = await listAccounts();
   const me = assets.find((a) => a.id === assetId);
   if (!me) return null;

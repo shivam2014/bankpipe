@@ -1,6 +1,8 @@
 // Ledger rules ported from ../core.py (ingest, reconcile_run, check_statements).
 // Amounts are integer paise. null means "unreadable", never zero.
 
+import { dayValue } from "./dates.js";
+
 const NARRATION_CHARS = 60;
 
 // core.py compares narrations upper-cased, whitespace-collapsed, first 60 chars.
@@ -674,12 +676,6 @@ export function planImport({ held = [], incoming = [], today = null, closing = n
 
 const DAY_MS = 86_400_000;
 
-function parseDay(iso) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso ?? ""));
-  if (!match) return null;
-  return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-}
-
 export function statementChain(statements = []) {
   const gaps = [];
   const overlaps = [];
@@ -695,8 +691,8 @@ export function statementChain(statements = []) {
     }
 
     // A shared boundary day is normal; a shared week means double-imported data.
-    const end = parseDay(previousEnd);
-    const start = parseDay(statement.start);
+    const end = dayValue(previousEnd);
+    const start = dayValue(statement.start);
     const overlapDays = end === null || start === null ? 0 : (end - start) / DAY_MS;
     if (overlapDays > 3) overlaps.push({ id: statement.id, overlapDays });
 

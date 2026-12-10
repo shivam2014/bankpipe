@@ -7,6 +7,7 @@
 
 import { jsArg } from "./escape.js";
 import { categoryOf } from "./assets.js";
+import { dayLabel, isoDay } from "./dates.js";
 
 const escape = (value) => String(value ?? "")
   .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -49,14 +50,7 @@ const units = (n) => {
   return `${v} unit${v === 1 ? "" : "s"}`;
 };
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
-  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const isoDay = (value) => String(value || "").slice(0, 10);
-const dayText = (value) => {
-  const match = isoDay(value).match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!match) return "";
-  return `${Number(match[3])} ${MONTHS[Number(match[2]) - 1] || match[2]} ${match[1]}`;
-};
+const dayText = (value) => dayLabel(value);
 
 // The left side is the linked cost portfolio (the trade file), never the
 // counterparty: "portfolio" is what the person actually owns there.

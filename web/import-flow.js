@@ -8,7 +8,8 @@ import { accountFolios, duplicateFundPositions, isFolioAccount,
   normalizeFolio } from "./folio.js";
 import { categoryOf, isDepositoryAccount, isImportAccount } from "./assets.js";
 import { parseCsv } from "./digifinn.js";
-import { parseDate, parseNumber, parseMoney } from "./holding-import.js";
+import { parseNumber, parseMoney } from "./holding-import.js";
+import { parseDate, isoDay, todayIso } from "./dates.js";
 import { looksLikeBankStatement } from "./parse.js";
 import { bondInputsMissing, bondLabelName, bondMaturity, isDisposed,
   parseBondLabel, termSourceRank } from "./bonds.js";
@@ -26,7 +27,7 @@ const text = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
 const upper = (value) => text(value).toUpperCase();
 const ISIN_RE = /^IN[A-Z0-9]{10}$/;
 const isIsin = (value) => ISIN_RE.test(upper(value));
-const isoToday = (today) => parseDate(today || new Date()) || new Date().toISOString().slice(0, 10);
+const isoToday = (today) => todayIso(today || new Date());
 
 const asNumber = (value) => (value === null || value === undefined || value === ""
   ? null : parseNumber(value));
@@ -808,7 +809,7 @@ export function groupBundles(files = []) {
       bundle.warnings.push(`${tradebooks.length} tradebooks are in this set and their rows differ. `
         + "All are used; the earliest purchase date wins.");
     }
-    if (base && base.asOf && base.asOf !== base.asOf.slice(0, 10)) { /* already normalised */ }
+    if (base && base.asOf && base.asOf !== isoDay(base.asOf)) { /* already normalised */ }
     bundle.files = filesInBundle;
     bundle.base = base;
     bundle.optional = optionals;
@@ -1524,7 +1525,7 @@ function holdingPositions(rows, today) {
  */
 export function importAccountSummary(account, holdings = [],
   formatDate = (value) => String(value || ""),
-  today = new Date().toISOString().slice(0, 10)) {
+  today = todayIso()) {
   const meta = safeMeta(account);
   const rows = holdings || [];
   const state = accountFieldState(account, rows);
@@ -1533,7 +1534,7 @@ export function importAccountSummary(account, holdings = [],
   // must not inherit that name.
   const brokerOnly = meta.broker_only === "1" || meta.broker_only === true
     || (!state.identity.source && !!text(meta.holdings_source));
-  const brokerAsOf = state.cost.asOf || String(meta.broker_as_of || "").slice(0, 10)
+  const brokerAsOf = state.cost.asOf || isoDay(meta.broker_as_of)
     || (state.identity.source && state.identity.source !== "cas" ? state.identity.asOf : "");
   const casAsOf = state.identity.source === "cas" ? state.identity.asOf : "";
   const positions = holdingPositions(rows, today);
@@ -1593,7 +1594,7 @@ export const IMPORT_REPORT_GUIDE = {
  */
 export function importAccountGaps(account, holdings = [],
   formatDate = (value) => String(value || ""),
-  today = new Date().toISOString().slice(0, 10), options = {}) {
+  today = todayIso(), options = {}) {
   const rows = holdings || [];
   const accounts = Array.isArray(options.accounts) ? options.accounts : [];
   const formatMoney = typeof options.formatMoney === "function" ? options.formatMoney
@@ -1673,7 +1674,7 @@ export function importAccountGaps(account, holdings = [],
  * @returns {{count: number, needs: string, text: string}|null}
  */
 export function bondGapBanner(account, holdings = [],
-  today = new Date().toISOString().slice(0, 10)) {
+  today = todayIso()) {
   if (!isImportAccount(account)) return null;
   const liveBonds = holdingPositions(holdings || [], today)
     .filter((position) => position.active
@@ -1892,7 +1893,7 @@ export function soldReportVerdict({ quantity = null, purchaseDate = "",
   const reported = asNumber(quantity);
   const sold = asNumber(disposed?.disposed_quantity) ?? 0;
   const held = asNumber(live) ?? 0;
-  const soldOn = String(disposed?.disposed_at || "").slice(0, 10);
+  const soldOn = isoDay(disposed?.disposed_at);
   const acquiredOn = parseDate(purchaseDate) || "";
   const out = { reported, soldOn, acquiredOn };
   if (acquiredOn && soldOn && acquiredOn > soldOn) {
@@ -1973,7 +1974,7 @@ const moneyText = (paise) => (Number(paise) / 100)
 function soldCostFor({ sold, row, live = 0, source = "" } = {}) {
   const label = source || "the report";
   const disposed = asNumber(sold?.disposed_quantity) ?? 0;
-  const soldOn = String(sold?.disposed_at || "").slice(0, 10);
+  const soldOn = isoDay(sold?.disposed_at);
   const attribution = soldCostAttribution({ totalPaise: row.costPaise,
     reported: row.quantity, disposed, live });
   const stored = asMoney(sold?.disposed_cost_paise);
@@ -2004,9 +2005,9 @@ function soldCostFor({ sold, row, live = 0, source = "" } = {}) {
 }
 
 const maxDay = (...days) => days
-  .map((day) => String(day || "").slice(0, 10)).filter(Boolean).sort().pop() || "";
+  .map((day) => isoDay(day)).filter(Boolean).sort().pop() || "";
 const minDay = (...days) => days
-  .map((day) => String(day || "").slice(0, 10)).filter(Boolean).sort()[0] || "";
+  .map((day) => isoDay(day)).filter(Boolean).sort()[0] || "";
 
 /** The identity a file carries, compared with the one on the account. */
 function identityChangeFor(incoming, existing = {}) {
@@ -2081,7 +2082,7 @@ function planFlow({ incoming, existing = {}, today = isoToday() } = {}) {
   // date are the floor for a trade, which is how the two DigiFinn files avoid
   // counting the same buy twice.
   const custodyAsOf = existing.snapshot?.source === "digifinn"
-    ? "" : String(existing.snapshot?.asOf || "").slice(0, 10);
+    ? "" : isoDay(existing.snapshot?.asOf);
   const appliedAsOf = maxDay(existing.flow?.asOf, custodyAsOf);
   const lotFloor = appliedAsOf;
   // A portfolio report's own date is the last date its buy list covers. A
@@ -2266,7 +2267,7 @@ function planFlow({ incoming, existing = {}, today = isoToday() } = {}) {
     put("couponPct", "couponSource", "couponAsOf", row.couponPct,
       (a, b) => Math.abs(Number(a) - Number(b)) < 1e-9);
     put("maturity", "maturitySource", "maturityAsOf", row.maturity,
-      (a, b) => String(a || "").slice(0, 10) === String(b || "").slice(0, 10));
+      (a, b) => isoDay(a) === isoDay(b));
     put("facePaise", "faceSource", "faceAsOf", row.facePaise,
       (a, b) => !moneyDifferent(a, b));
     const putPlain = (field, newValue, same) => {
@@ -2585,7 +2586,7 @@ export function planMerge({ incoming, existing = {}, today = isoToday() } = {}) 
     if (!old) {
       const sold = row.isin ? soldByIsin.get(row.isin) : null;
       if (sold) {
-        const soldDate = String(sold.disposed_at || "").slice(0, 10);
+        const soldDate = isoDay(sold.disposed_at);
         const reportAfter = !!incomingState.date && !!soldDate
           && incomingState.date >= soldDate;
         const showsUnits = row.quantity !== null && Number(row.quantity) > 0;
@@ -2721,7 +2722,7 @@ export function planMerge({ incoming, existing = {}, today = isoToday() } = {}) 
     // take silently.
     const sold = row.isin ? soldByIsin.get(row.isin) : null;
     const soldConflict = !!sold && !!incomingState.date
-      && incomingState.date >= String(sold.disposed_at || "").slice(0, 10)
+      && incomingState.date >= isoDay(sold.disposed_at)
       && row.quantity !== null && old.quantity !== null
       && Number(row.quantity) > Number(old.quantity) + 1e-9;
     const incomingName = incoming?.kind === "cas" ? "CAS" : (incoming?.label || incoming?.kind);
@@ -2936,7 +2937,7 @@ export function planMerge({ incoming, existing = {}, today = isoToday() } = {}) 
       fillTerm("maturity", "maturitySource", "maturityAsOf",
         old.maturity, row.maturity, old.maturitySource,
         row.maturitySource === "label" ? "label" : incomingTermSource,
-        (a, b) => String(a || "").slice(0, 10) === String(b || "").slice(0, 10));
+        (a, b) => isoDay(a) === isoDay(b));
       fill("yieldPct", old.yieldPct, row.yieldPct);
       fill("interestDate", old.interestDate, row.interestDate);
       fill("payoutPaise", old.payoutPaise, row.payoutPaise);
@@ -2951,7 +2952,7 @@ export function planMerge({ incoming, existing = {}, today = isoToday() } = {}) 
     if (recovery) {
       if (recovery.disposalPaise !== null) {
         recoveryPatch = { txnKey: String(sold.txn_key || ""),
-          disposedAt: String(sold.disposed_at || "").slice(0, 10),
+          disposedAt: isoDay(sold.disposed_at),
           costPaise: recovery.disposalPaise };
         changes.push({ group: "disposal", field: "soldCost", from: recovery.stored,
           to: recovery.disposalPaise, source: incomingName, asOf: incomingState.date,
@@ -3234,7 +3235,7 @@ export function mergeRowsFromPlan(holdings, plan, source = {}, acceptAsk = false
     const marker = decision.recovery;
     const key = String(holding.txn_key || "");
     if (marker.txnKey && key) return key === marker.txnKey ? marker : null;
-    return String(holding.disposed_at || "").slice(0, 10) === marker.disposedAt
+    return isoDay(holding.disposed_at) === marker.disposedAt
       ? marker : null;
   };
   for (const holding of holdings || []) {
@@ -3376,7 +3377,7 @@ export function planStateAfter(state = {}, receipt = null, source = {}) {
   // A flow source adds buys and costs. It never owns the snapshot or its date,
   // so the next file in the chain still reads the custody statement's date.
   if (family === "digifinn") {
-    const flowAsOf = String(receipt?.flowAsOf || "").slice(0, 10);
+    const flowAsOf = isoDay(receipt?.flowAsOf);
     if (flowAsOf) next.flow = { source: family, asOf: maxDay(next.flow.asOf, flowAsOf) };
     if (changes.some((change) => change.group === "cost")) {
       next.cost = { ...next.cost, source: family, asOf: flowAsOf || asOf };
@@ -3452,7 +3453,7 @@ const NET_FIELDS = ["security_id", "label", "category", "quantity", "cost_paise"
 // is not, so they must not collapse into one key in a before/after count.
 const holdingKey = (row) => `${String(row?.security_id || row?.isin || "").toUpperCase()
   || `label:${norm(row?.label || "")}`}|${row?.disposed_at
-  ? `sold:${row.txn_key || String(row.disposed_at).slice(0, 10)}` : "live"}`;
+  ? `sold:${row.txn_key || isoDay(row.disposed_at)}` : "live"}`;
 
 /**
  * What one plan changes in one account, read from the rows before and after.
@@ -3594,7 +3595,7 @@ export function applyBrokerStatement({ incoming = {}, existing = {}, today } = {
   let lastDate = "";
   for (const trade of view) {
     if (!trade || !trade.date || !trade.isin) continue;
-    const day = String(trade.date).slice(0, 10);
+    const day = isoDay(trade.date);
     if (start && day <= start) continue;
     const quantity = signedTradeQuantity(trade);
     if (quantity === null || quantity === 0) continue;
@@ -3662,11 +3663,11 @@ export function nextAccountMeta(meta, bundle = {}, plan = {}, label = "") {
   const hadCas = next.identity_source === "cas" || next.holdings_source === "cas";
   const cas = bundle.family === "cas";
   if (cas) {
-    const day = String(bundle.asOf || "").slice(0, 10);
+    const day = isoDay(bundle.asOf);
     const currentHoldings = provisionalMeta(next)
-      ? "" : String(next.holdings_as_of || "").slice(0, 10);
-    const currentIdentity = String(next.identity_as_of || "").slice(0, 10);
-    const incoming = String(plan?.incomingAsOf || day || "").slice(0, 10);
+      ? "" : isoDay(next.holdings_as_of);
+    const currentIdentity = isoDay(next.identity_as_of);
+    const incoming = isoDay(plan?.incomingAsOf || day);
     next.identity_source = "cas";
     // A depository statement owns identity, but an older one cannot move the
     // dates back over a newer statement already on file.
@@ -3690,7 +3691,7 @@ export function nextAccountMeta(meta, bundle = {}, plan = {}, label = "") {
   }
   if (bundle.family === "digifinn") {
     const day = parseDate(bundle.asOf || "") || "";
-    const flowAsOf = String(plan?.flowAsOf || "").slice(0, 10);
+    const flowAsOf = isoDay(plan?.flowAsOf);
     // A DigiFinn report is a flow and a cost source. It may attach an identity
     // and it may add a buy, but it never states a custody position or its date.
     // A record written under the old rule is cleaned when the account is next
@@ -3742,8 +3743,8 @@ export function nextAccountMeta(meta, bundle = {}, plan = {}, label = "") {
   const costChanged = (plan?.decisions || []).some((decision) =>
     (decision.changes || []).some((change) => change.group === "cost"));
   const currentAsOf = provisionalMeta(next)
-    ? "" : String(next.holdings_as_of || "").slice(0, 10);
-  const nextAsOf = String(day || "").slice(0, 10);
+    ? "" : isoDay(next.holdings_as_of);
+  const nextAsOf = isoDay(day);
   const takesSnapshot = !currentAsOf || (nextAsOf && nextAsOf >= currentAsOf);
   if ((snapshotChanged || !currentAsOf) && takesSnapshot) {
     next.holdings_source = bundle.family;

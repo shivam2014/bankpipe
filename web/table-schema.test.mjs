@@ -2,9 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   headerKey, columnLetter, resolveColumns, findHeaderRow, headerMessage,
-  parseAmount, parseMoney, normaliseNumber, parseDate, parseDateDetail,
+  parseAmount, parseMoney, normaliseNumber,
   isBlank, readNumber, readDate, RefusalError, tableWhere, refusalOf,
 } from "./table-schema.js";
+import { parseDate, parseDateDetail } from "./dates.js";
 
 const schema = {
   isin: { label: "ISIN", aliases: ["isin", "isin code"], required: true },

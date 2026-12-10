@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { parseStatement, chronological, auditStatement, rowsFromCsv, parseDate,
-  parseDateInText, mapHeader, parseMoney } from "./parse.js";
+import { parseStatement, chronological, auditStatement, rowsFromCsv,
+  mapHeader, parseMoney } from "./parse.js";
+import { parseDate, parseDateInText } from "./dates.js";
 import { makeStore } from "./db.js";
 
 const require = createRequire(import.meta.url);

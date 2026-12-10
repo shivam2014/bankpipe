@@ -9,7 +9,8 @@
 //         with DR/CR in the Type column and no opening/closing line.
 
 import * as pdfjs from "./vendor/pdfjs/pdf.min.mjs";
-import { parseDate, parseMoney } from "./parse.js";
+import { parseDate } from "./dates.js";
+import { parseMoney } from "./parse.js";
 
 pdfjs.GlobalWorkerOptions.workerSrc =
   new URL("./vendor/pdfjs/pdf.worker.min.mjs", import.meta.url).href;

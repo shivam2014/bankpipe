@@ -5,6 +5,7 @@
 
 import { categoryOf } from "./assets.js";
 import { bondLabelName, bondMaturity, inferFace } from "./bonds.js";
+import { todayIso } from "./dates.js";
 
 const isBondRow = (row) => String(row?.category || "").trim().toLowerCase() === "bond"
   || /^IN[A-Z0-9]{10}$/.test(String(row?.security_id || "").toUpperCase());
@@ -19,7 +20,7 @@ const isBondRow = (row) => String(row?.category || "").trim().toLowerCase() === 
  *   value: number|null, matured: boolean, name: string}>}
  */
 export function bondMaturityItems(accounts, holdingsByAccount = {},
-  today = new Date().toISOString().slice(0, 10)) {
+  today = todayIso()) {
   const items = [];
   for (const account of accounts || []) {
     const cat = categoryOf(account);
@@ -58,7 +59,7 @@ export function bondMaturityItems(accounts, holdingsByAccount = {},
 }
 
 export function bondUpcomingItems(accounts, holdingsByAccount = {},
-  today = new Date().toISOString().slice(0, 10)) {
+  today = todayIso()) {
   return bondMaturityItems(accounts, holdingsByAccount, today)
     .filter((item) => !item.matured && item.days >= 0);
 }

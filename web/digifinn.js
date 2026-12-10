@@ -9,9 +9,7 @@
 import { findHeaderRow, headerMessage, cellText, readDate, readNumber,
   readMoney, refusalResult, refusalOf, columnLetter,
   isBlank } from "./table-schema.js";
-
-const MONTHS = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6,
-  JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12 };
+import { parseDate, todayIso } from "./dates.js";
 
 const STOP = new Set(["LTD", "LIMITED", "PVT", "PRIVATE", "FINANCE", "FINANCIAL",
   "INDIA", "NCD", "BOND", "BONDS", "SERIES", "TRANCHE", "PAYOUT"]);
@@ -64,20 +62,6 @@ export function parseNumber(raw) {
 export function parseMoney(raw) {
   const v = parseNumber(raw);
   return v === null ? null : Math.round(v * 100);
-}
-
-export function parseDate(raw) {
-  const s = cleanCell(raw);
-  if (!s) return "";
-  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
-  if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
-  m = s.match(/^(\d{1,2})[\s/-]+([A-Za-z]{3,9})[\s/-]+(\d{2,4})$/);
-  if (m) {
-    const month = MONTHS[m[2].slice(0, 3).toUpperCase()];
-    const year = Number(m[3]) < 100 ? 2000 + Number(m[3]) : Number(m[3]);
-    if (month) return `${year}-${String(month).padStart(2, "0")}-${m[1].padStart(2, "0")}`;
-  }
-  return "";
 }
 
 const norm = (s) => cleanCell(s).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -168,7 +152,7 @@ export function parsePayouts(text, fileName = "") {
     ambiguousDates, error: null };
 }
 
-export function parseCashflow(text, fileName = "", today = new Date().toISOString().slice(0, 10)) {
+export function parseCashflow(text, fileName = "", today = todayIso()) {
   const rows = parseCsv(text);
   const header = rows.findIndex((row) => {
     const n = row.map(norm);

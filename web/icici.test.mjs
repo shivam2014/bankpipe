@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { parseIciciHoldings, looksLikeIciciHoldings, iciciCategory }
   from "./icici.js";
+import { todayIso } from "./dates.js";
 import { detectImportFile } from "./import-flow.js";
 import { looksLikeZerodhaHoldings } from "./zerodha.js";
 import { parseCsv } from "./digifinn.js";
@@ -46,9 +47,9 @@ test("reads an ICICI Direct holdings export by header, not by position", () => {
 });
 
 test("the file prints no date, so the import day is the snapshot date", () => {
-  const before = new Date().toISOString().slice(0, 10);
+  const before = todayIso();
   const parsed = parseIciciHoldings(ICICI_HOLDINGS_MATRIX, { file: "holdings.csv" });
-  const after = new Date().toISOString().slice(0, 10);
+  const after = todayIso();
   assert.ok([before, after].includes(parsed.asOf));
   assert.equal(parsed.asOfSource, "download");
   assert.equal(parsed.error, null);

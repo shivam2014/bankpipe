@@ -5,7 +5,8 @@ import { readFile, stat } from "node:fs/promises";
 import { inflateRawSync } from "node:zlib";
 import { dirname, extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseSmest, isoDate } from "./bond-source.js";
+import { parseSmest } from "./bond-source.js";
+import { isoDay, parseDate, todayIso } from "./dates.js";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8801);
@@ -82,12 +83,12 @@ function csvLine(line) {
 
 function bseDates(days) {
   const out = [];
-  const d = new Date();
+  const start = Date.parse(`${todayIso()}T00:00:00Z`);
   for (let i = 0; out.length < days && i < days * 3 + 10; i++) {
-    const day = new Date(d.getTime() - i * 86400000);
+    const day = new Date(start - i * 86400000);
     const dow = day.getUTCDay();
     if (dow === 0 || dow === 6) continue;
-    out.push(day.toISOString().slice(0, 10));
+    out.push(isoDay(day));
   }
   return out;
 }
@@ -129,7 +130,7 @@ async function bseDay(iso) {
         face: iFace >= 0 ? Number(row[iFace]) || null : null,
         issuer: iIssuer >= 0 ? String(row[iIssuer] || "").trim() : "",
         coupon: iCoupon >= 0 ? Number(row[iCoupon]) || null : null,
-        maturity: iMaturity >= 0 ? isoDate(row[iMaturity]) : "" });
+        maturity: iMaturity >= 0 ? parseDate(row[iMaturity]) : "" });
       found++;
     }
   }

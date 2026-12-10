@@ -29,6 +29,7 @@
 // DOM, no storage, no network.
 
 import { boId } from "./bo-id.js";
+import { parseDate } from "./dates.js";
 import { categoryOf } from "./assets.js";
 import { folioAdoptedHome, folioOwnership, isFolioAccount,
   normalizeFolio } from "./folio.js";
@@ -126,30 +127,15 @@ function quantity(text) {
   return Number.isFinite(n) ? n : null;
 }
 
-function isoDate(text) {
-  const m = String(text).match(/^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/);
-  if (!m) return "";
-  const months = ["jan", "feb", "mar", "apr", "may", "jun",
-    "jul", "aug", "sep", "oct", "nov", "dec"];
-  const month = months.indexOf(m[2].toLowerCase()) + 1;
-  if (!month) return "";
-  return `${m[3]}-${String(month).padStart(2, "0")}-${String(m[1]).padStart(2, "0")}`;
-}
-
-// Some depositories print "29-11-2028" instead of "29-Nov-2028".
-function isoNumericDate(text) {
-  const m = String(text).match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
-  if (!m) return "";
-  return `${m[3]}-${String(m[2]).padStart(2, "0")}-${String(m[1]).padStart(2, "0")}`;
-}
-
-// A date cell can be split into its digits by the PDF's text layer.
-function isoAny(text) {
+// A CAS prints a date as 29-Nov-2028, 29-11-2028 or 29112028. The shape gate
+// stays here because it is the depository's format; the calendar rules and the
+// two-digit-year pivot come from dates.js.
+function casDate(text) {
   const s = String(text).replace(/\s+/g, "");
-  const direct = isoDate(s) || isoNumericDate(s);
-  if (direct) return direct;
-  const digits = s.match(/^(\d{2})(\d{2})(\d{4})$/);
-  return digits ? `${digits[3]}-${digits[2]}-${digits[1]}` : "";
+  if (!/^(?:\d{1,2}-[A-Za-z]{3}-\d{4}|\d{1,2}[-/]\d{1,2}[-/]\d{4}|\d{8})$/.test(s)) {
+    return "";
+  }
+  return parseDate(s);
 }
 
 // A demat table can print a bond without a maturity column: the date is then in
@@ -158,7 +144,7 @@ function nameMaturity(label) {
   const dates = String(label || "").match(/\b\d{1,2}[\s-]+[A-Za-z]{3,9}[\s-]+\d{4}\b/g) || [];
   if (!dates.length) return "";
   const parts = dates[dates.length - 1].match(/(\d{1,2})[\s-]+([A-Za-z]{3,9})[\s-]+(\d{4})/);
-  return parts ? isoDate(`${parts[1]}-${parts[2].slice(0, 3)}-${parts[3]}`) : "";
+  return parts ? parseDate(`${parts[1]}-${parts[2].slice(0, 3)}-${parts[3]}`) : "";
 }
 
 const isIsin = (s) => ISIN.test(String(s).toUpperCase().replace(/\s+/g, ""));
@@ -167,11 +153,9 @@ const isIsin = (s) => ISIN.test(String(s).toUpperCase().replace(/\s+/g, ""));
 // snapshot is newer. "as on 30-09-2026" is printed beside the total.
 function asOfDate(text) {
   const numeric = String(text).match(/\bas on\s+(\d{1,2})[-/](\d{1,2})[-/](\d{4})/i);
-  if (numeric) {
-    return `${numeric[3]}-${String(numeric[2]).padStart(2, "0")}-${String(numeric[1]).padStart(2, "0")}`;
-  }
+  if (numeric) return parseDate(`${numeric[1]}-${numeric[2]}-${numeric[3]}`);
   const named = String(text).match(/\bas on\s+(\d{1,2})[- ]([A-Za-z]{3})[- ](\d{4})/i);
-  return named ? isoDate(`${named[1]}-${named[2]}-${named[3]}`) : "";
+  return named ? parseDate(`${named[1]}-${named[2]}-${named[3]}`) : "";
 }
 
 /** Flatten every page's text items, keeping the page and the right edge. */
@@ -411,9 +395,9 @@ function readTables(items, tables, headers = []) {
       if (!valueCell && !qtyCell && !qtyDash) return;
       // A date is text, not a number, so it is not in the column map.
       const maturityCol = table.cols.find((c) => /maturity/i.test(c.str));
-      const dateCell = band.find((i) => isoAny(i.str)
+      const dateCell = band.find((i) => casDate(i.str)
         && (!maturityCol || Math.abs(i.x - maturityCol.x) < 120))
-        || band.find((i) => isoAny(i.str)) || null;
+        || band.find((i) => casDate(i.str)) || null;
       const couponCell = find(/^coupon/i);
       const couponCol = table.cols.find((c) => /^coupon/i.test(c.str));
       const qtyCol = table.cols.find((c) => QUANTITY_LABEL.test(c.str));
@@ -443,7 +427,7 @@ function readTables(items, tables, headers = []) {
       const nameLimit = couponCol?.x || qtyCol?.x || Infinity;
       const rawName = tidy(band.filter((i) =>
         /[A-Za-z]{2}/.test(i.str) && !NUMBER.test(i.str) && !DATE.test(i.str)
-        && !isoAny(i.str) && !isIsin(i.str)
+        && !casDate(i.str) && !isIsin(i.str)
         && i.x > (isinCol?.x || 0) + 2 && i.x < nameLimit
         && !/^(value|units?|unit in|in|of|total|cost|invested|nav|scheme|name|folio|arn|balance|distributors?|profit|loss|current|regular|direct|amount|terms|quantity|face|market|coupon|maturity)\b/i.test(i.str)
         && !/fixed interest|corporate bonds|equity shares|debentures?|tax free|government securities|treasury/i.test(i.str)
@@ -495,7 +479,7 @@ function readTables(items, tables, headers = []) {
       // and the date beside the coupon is its maturity.
       const kind = fundIsin ? "mf"
         : table.kind === "equity" && couponPct !== null ? "bond" : table.kind;
-      const maturity = dateCell ? isoAny(dateCell.str)
+      const maturity = dateCell ? casDate(dateCell.str)
         : kind === "bond" ? nameMaturity(label) : "";
       out.push({
         isin,
@@ -585,7 +569,7 @@ function readTransactions(items, tables, headers) {
     // The row unit is the date, not the ISIN. A real statement prints the ISIN
     // once for a block of movements and leaves the next rows' ISIN cell blank;
     // grouping by ISIN read ten trades as one row with the last row's balances.
-    const dates = range.filter((i) => isoAny(i.str)
+    const dates = range.filter((i) => casDate(i.str)
       && (!dateCol || Math.abs(i.x - dateCol.x) <= 60))
       .sort((a, b) => b.y - a.y);
     // A movement prints a date. A line of balances with none inside the block is
@@ -647,7 +631,7 @@ function readTransactions(items, tables, headers) {
       const debitCell = cellFor(perColumn, DEBIT_LABEL);
       const closingCell = cellFor(perColumn, CLOSING_LABEL);
       const stampCell = cellFor(perColumn, STAMP_LABEL);
-      const texts = band.filter((i) => /[A-Za-z]{2}/.test(i.str) && !isoAny(i.str)
+      const texts = band.filter((i) => /[A-Za-z]{2}/.test(i.str) && !casDate(i.str)
         && !isIsin(i.str)).sort((a, b) => a.x - b.x);
       // The transaction type sits under its own heading; anything left of it is
       // the security name. A real statement prints the description starting a
@@ -680,7 +664,7 @@ function readTransactions(items, tables, headers) {
           openingPaise = closingPaise - creditPaise + debitPaise;
         }
       }
-      const date = isoAny(anchor.str);
+      const date = casDate(anchor.str);
       const quantity = Math.max(Math.abs(creditPaise), Math.abs(debitPaise)) / 100;
       const balanced = openingPaise !== null && closingPaise !== null
         && openingPaise + creditPaise - debitPaise === closingPaise;
@@ -766,7 +750,7 @@ function readMfTransactions(items, tables) {
       : null;
     const scheme = schemeLine
       ? tidy(schemeLine.items.map((i) => i.str).join(" ")) : "";
-    const dates = range.filter((i) => isoAny(i.str)
+    const dates = range.filter((i) => casDate(i.str)
       && (!dateCol || Math.abs(i.x - dateCol.x) <= 60))
       .sort((a, b) => b.y - a.y);
     dates.forEach((anchor, index) => {
@@ -786,12 +770,12 @@ function readMfTransactions(items, tables) {
         const col = table.cols.filter((c) => c.x <= cell.right + 1).pop();
         if (col && isUnitLabel(col.str)) { unitsCell = cell; break; }
       }
-      const texts = band.filter((i) => /[A-Za-z]{2}/.test(i.str) && !isoAny(i.str))
+      const texts = band.filter((i) => /[A-Za-z]{2}/.test(i.str) && !casDate(i.str))
         .sort((a, b) => b.y - a.y || a.x - b.x);
       const description = tidy(texts
         .filter((i) => !/^(opening|closing)\s+balance\b/i.test(i.str))
         .map((i) => i.str).join(" "));
-      const date = isoAny(anchor.str);
+      const date = casDate(anchor.str);
       const quantity = unitsCell
         ? Math.abs(Number(String(unitsCell.str).replace(/,/g, ""))) : 0;
       const side = /switch\s*out|redeem|redemption|withdraw|sale|sold|sell/i.test(description)
@@ -963,7 +947,7 @@ function readBands(items) {
         faceValuePaise: faceText ? rupees(faceText) : null,
         pricePaise: priceText ? rupees(priceText) : null,
         valuePaise: rupees(valueText),
-        maturity: date ? isoDate(date.str) : "",
+        maturity: date ? casDate(date.str) : "",
         couponPct: couponCell ? Number(couponCell.str.replace(/,/g, "")) : null,
       });
     });

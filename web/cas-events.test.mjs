@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { parseCas } from "./cas.js";
 import { applyCasEvents, casEventKey, casLegacyEventKey, casReplacePlan, casSafety,
   classifyCasEvent } from "./cas-apply.js";
+import { isoDay } from "./dates.js";
 
 const ISIN_A = "INE000000031";
 const ISIN_B = "INE000000032";
@@ -325,7 +326,7 @@ test("a broker report newer than the sale that still shows the old quantity is s
       creditPaise: 0, debitPaise: 10000, closingPaise: 0, stampDutyPaise: 0 }],
   });
   const start = Date.parse("2026-08-12T00:00:00Z");
-  const days = (n) => new Date(start + n * 86400000).toISOString().slice(0, 10);
+  const days = (n) => isoDay(new Date(start + n * 86400000));
   const result = applyCasEvents([brokerRow({ as_of: days(50) })], parsed.transactions,
     { asOf: "2026-10-01" });
   assert.equal(result.rows.filter((row) => !row.disposed_at).length, 0);

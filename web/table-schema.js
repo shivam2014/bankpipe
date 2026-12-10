@@ -14,10 +14,8 @@
 // Two-digit years 00-79 are 2000-2079 and 80-99 are 1980-1999, the same rule
 // bond labels already use.
 
-const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
-  jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
-const MIN_YEAR = 1900;
-const MAX_YEAR = 2100;
+import { parseDateDetail } from "./dates.js";
+
 // A cell that says "no value" rather than holding an unreadable one. These are
 // the markers a report prints for a closed position or an empty term.
 const BLANK_VALUES = /^(?:[-–—]+|n\/?a|na|nil|none)$/i;
@@ -162,114 +160,6 @@ export function parseAmount(value) {
 export function parseMoney(value) {
   const amount = parseAmount(value);
   return amount === null ? null : Math.round(amount * 100);
-}
-
-// --- dates ------------------------------------------------------------------
-
-function growYear(raw) {
-  const s = String(raw ?? "");
-  if (s.length === 3) return NaN;
-  if (s.length === 4) return Number(s);
-  if (s.length !== 2) return NaN;
-  const n = Number(s);
-  return n <= 79 ? 2000 + n : 1900 + n;
-}
-
-function saneDate(year, month, day) {
-  const y = growYear(year);
-  const m = Number(month);
-  const d = Number(day);
-  if (!Number.isFinite(y) || y < MIN_YEAR || y > MAX_YEAR) return "";
-  if (!(m >= 1 && m <= 12) || !(d >= 1 && d <= 31)) return "";
-  const date = new Date(Date.UTC(y, m - 1, d));
-  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1
-    || date.getUTCDate() !== d) return "";
-  return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-}
-
-const failed = () => ({ iso: "", ambiguous: false, order: "" });
-
-/**
- * One date cell, with the reading it took.
- * @returns {{iso: string, ambiguous: boolean, order: "iso"|"day-first"|"month-first"|"named"|"serial"|""}}
- */
-export function parseDateDetail(value) {
-  if (value instanceof Date) {
-    return Number.isNaN(value.getTime()) ? failed()
-      : { iso: value.toISOString().slice(0, 10), ambiguous: false, order: "iso" };
-  }
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) return failed();
-    // Excel stores dates as days since 1899-12-30. A bare five-digit number in
-    // a date column is almost always a serial, not a year or an amount.
-    if (value >= 20000 && value <= 60000) {
-      const date = new Date(Date.UTC(1899, 11, 30) + value * 86400000);
-      return { iso: date.toISOString().slice(0, 10), ambiguous: false, order: "serial" };
-    }
-    return failed();
-  }
-  let s = text(value);
-  if (!s) return failed();
-  s = s.replace(/[.,;:]+$/, "").trim().replace(/[\[\]]/g, "").trim()
-    .replace(/^[.\s]+/, "").replace(/\.\./g, ".");
-  const tail = s.match(/^(\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4})-\d+$/);
-  if (tail) s = tail[1];
-
-  // A four-digit year cannot be a day, so ISO is read before anything else.
-  let m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s][\s\S]*)?$/);
-  if (m) {
-    const iso = saneDate(m[1], m[2], m[3]);
-    return iso ? { iso, ambiguous: false, order: "iso" } : failed();
-  }
-  // 20240401, or the Indian 01042024 form.
-  if (/^\d{8}$/.test(s)) {
-    const iso = saneDate(s.slice(0, 4), s.slice(4, 6), s.slice(6, 8));
-    if (iso) return { iso, ambiguous: false, order: "iso" };
-    const indian = saneDate(s.slice(4, 8), s.slice(2, 4), s.slice(0, 2));
-    if (indian) return { iso: indian, ambiguous: false, order: "day-first" };
-  }
-  if (/^\d{5}$/.test(s)) {
-    const n = Number(s);
-    if (n >= 20000 && n <= 60000) {
-      const date = new Date(Date.UTC(1899, 11, 30) + n * 86400000);
-      return { iso: date.toISOString().slice(0, 10), ambiguous: false, order: "serial" };
-    }
-  }
-  if ((m = s.match(/^([A-Za-z]{3,})\s+(\d{1,2}),?\s+(\d{2,4})$/))) {
-    const month = MONTHS[m[1].slice(0, 3).toLowerCase()];
-    const iso = month ? saneDate(m[3], month, m[2]) : "";
-    if (iso) return { iso, ambiguous: false, order: "named" };
-    return failed();
-  }
-  if ((m = s.match(/^(\d{1,2})[\s\-/]([A-Za-z]{3,})[\s\-/](\d{2,4})$/))) {
-    const month = MONTHS[m[2].slice(0, 3).toLowerCase()];
-    const iso = month ? saneDate(m[3], month, m[1]) : "";
-    if (iso) return { iso, ambiguous: false, order: "named" };
-    return failed();
-  }
-  if ((m = s.match(/^(\d{1,2})[\/.\-,](\d{1,2})[\/.\-,](\d{2,4})$/))) {
-    const a = Number(m[1]);
-    const b = Number(m[2]);
-    if (a > 12 && b > 12) return failed();
-    // A part above 12 settles the order. When both fit a month, the Indian
-    // day-first reading wins and the result says it was ambiguous.
-    const dayFirst = a > 12 || b <= 12;
-    const iso = dayFirst ? saneDate(m[3], b, a) : saneDate(m[3], a, b);
-    if (!iso) return failed();
-    const ambiguous = a <= 12 && b <= 12 && a !== b;
-    return { iso, ambiguous, order: dayFirst ? "day-first" : "month-first" };
-  }
-  if ((m = s.match(/^(\d{1,2})[\/.\-](\d{4})$/))) {
-    const month = Number(m[1]);
-    const iso = month >= 1 && month <= 12 ? saneDate(m[2], month, 1) : "";
-    return iso ? { iso, ambiguous: false, order: "named" } : failed();
-  }
-  return failed();
-}
-
-/** The stored form of one date cell, or "" when it cannot be read. */
-export function parseDate(value) {
-  return parseDateDetail(value).iso;
 }
 
 // --- header resolution ------------------------------------------------------

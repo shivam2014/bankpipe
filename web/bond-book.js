@@ -6,9 +6,7 @@ import { bondAnalytics, bondInputsMissing, bondMaturity, bondTermGaps,
   parseBondLabel, bondRatingChange, bondRatingRank, soldGain, storedCoupon,
   termSourceKind, valueKindOf, BOND_RATINGS, couponMonths } from "./bonds.js";
 import { escapeHtml as esc, jsArg } from "./escape.js";
-
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
-  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+import { dayLabel, isoDay, todayIso } from "./dates.js";
 
 // A blank field is absent, not a zero. Use this before every Number() that
 // reads a stored money, rate or date figure.
@@ -91,9 +89,7 @@ export function moneyText(paise, currency = DEFAULT_CURRENCY) {
 }
 
 export function bondDateLabel(value) {
-  const m = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (!m) return String(value || "");
-  return `${m[3]} ${MONTHS[Number(m[2]) - 1]} ${m[1]}`;
+  return dayLabel(value, true) || String(value || "");
 }
 
 // The plain source line under a stored term. An old row with no provenance
@@ -106,7 +102,7 @@ export function bondTermSourceText(source, asOf = "") {
   const line = kind === "manual" ? "entered by hand"
     : name.toLowerCase() === "cas" ? "from the CAS"
       : `from ${name}`;
-  const day = String(asOf || "").slice(0, 10);
+  const day = isoDay(asOf);
   return day ? `${line} · ${bondDateLabel(day)}` : line;
 }
 
@@ -123,7 +119,7 @@ function bondSourceName(source) {
 }
 
 function bondSourceDay(value) {
-  const day = String(value || "").slice(0, 10);
+  const day = isoDay(value);
   return day ? bondDateLabel(day) : "";
 }
 
@@ -236,7 +232,7 @@ export function bondRowView(h) {
   const returned = ba ? (ba.returned || 0)
     : (h.returned_paise === null || h.returned_paise === undefined
       ? 0 : Number(h.returned_paise) || 0);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIso();
   const pastReturn = String(h.redemption_dates || h.principal_dates || "")
     .split(",").map((d) => d.trim()).filter((d) => d && d <= today).sort().pop() || "";
   return {
@@ -252,7 +248,7 @@ export function bondRowView(h) {
         && couponFromLabel !== null,
     maturity: terms.maturity || (ba ? ba.maturity : ""),
     maturitySource: terms.source,
-    maturityAsOf: String(h.maturityAsOf ?? h.maturity_as_of ?? "").slice(0, 10),
+    maturityAsOf: isoDay(h.maturityAsOf ?? h.maturity_as_of),
     maturityGuessed: terms.guessed,
     maturityUnread: !terms.maturity && !!(parsed?.dateUnread),
     yieldPct: yieldBps !== null ? yieldBps / 100 : (ba ? ba.ytm : null),
@@ -289,7 +285,7 @@ export function bondRowView(h) {
     couponLost: ba?.couponLost ?? null,
     faceAtIssue: ba?.purchaseFaceTotal ?? null,
     faceSource: String(h.face_source || "").trim(),
-    faceAsOf: String(h.face_as_of || "").slice(0, 10),
+    faceAsOf: isoDay(h.face_as_of),
     principalLeft: ba?.faceTotal ?? null,
     marketPerUnit: marketValue !== null && Number(h.quantity) > 0
       ? marketValue / Number(h.quantity) : null,
@@ -297,7 +293,7 @@ export function bondRowView(h) {
     // for a statement figure, even when the row also has a cost.
     marketPrice: marketValue !== null && ba?.faceTotal > 0
       ? (marketValue / ba.faceTotal) * 100 : null,
-    valueAsOf: String(h.as_of || "").slice(0, 10),
+    valueAsOf: isoDay(h.as_of),
     accrued: ba?.accrued ?? null,
     accruedFrom: ba?.accruedFrom || "",
     accruedTo: ba?.accruedTo || "",

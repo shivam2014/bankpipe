@@ -1,13 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  parseDay, yearsBetween, fdMaturityValue, fdAccruedInterest, bondTotalInterest,
+  yearsBetween, fdMaturityValue, fdAccruedInterest, bondTotalInterest,
   assetMetrics,
 } from "./finance.js";
+import { dayValue } from "./dates.js";
 
 test("dates are parsed as UTC days, not local time", () => {
-  assert.equal(parseDay("2024-04-01"), Date.UTC(2024, 3, 1));
-  assert.equal(parseDay("nope"), null);
+  assert.equal(dayValue("2024-04-01"), Date.UTC(2024, 3, 1));
+  assert.equal(dayValue("nope"), null);
   assert.ok(Math.abs(yearsBetween("2024-01-01", "2025-01-01") - 1) < 0.01);
 });
 

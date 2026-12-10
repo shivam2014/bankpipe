@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
-import { parseDate } from "./parse.js";
+import { parseDate } from "./dates.js";
 import { parseTransactions } from "./workbook.js";
 
 const require = createRequire(import.meta.url);

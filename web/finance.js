@@ -10,16 +10,12 @@
 //   - Insurance: premiums paid are the investment. The cover/maturity value is
 //     reported separately and is not added to net worth.
 
+import { dayValue, isoDay, todayIso } from "./dates.js";
+
 const DAY = 86_400_000;
 
-export function parseDay(value) {
-  const m = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (!m) return null;
-  return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-}
-
 export function yearsBetween(from, to) {
-  const a = parseDay(from), b = parseDay(to);
+  const a = dayValue(from), b = dayValue(to);
   if (a === null || b === null) return null;
   return (b - a) / (365.25 * DAY);
 }
@@ -27,7 +23,7 @@ export function yearsBetween(from, to) {
 // Calendar months, not day fractions: an FD from 1 Jan to 1 Jan is exactly one
 // year even when the span contains a leap day.
 export function monthsBetween(from, to) {
-  const a = parseDay(from), b = parseDay(to);
+  const a = dayValue(from), b = dayValue(to);
   if (a === null || b === null) return null;
   const da = new Date(a), db = new Date(b);
   const months = (db.getUTCFullYear() - da.getUTCFullYear()) * 12
@@ -36,27 +32,22 @@ export function monthsBetween(from, to) {
 }
 
 export function addMonths(iso, months) {
-  const t = parseDay(iso);
+  const t = dayValue(iso);
   if (t === null) return null;
   const d = new Date(t);
   d.setUTCMonth(d.getUTCMonth() + months);
-  return d.toISOString().slice(0, 10);
+  return isoDay(d);
 }
 
 const pct = (gain, invested) =>
   invested ? Math.round((gain * 10000) / invested) / 100 : null;
-
-const isoDay = (value) => value instanceof Date
-  ? value.toISOString().slice(0, 10)
-  : String(value || "").slice(0, 10);
 
 // A deposit is matured once its maturity date is behind us. Maturity is not
 // payment, so this only labels the section; the value stays in net worth until
 // a bank credit is matched.
 export function fdMatured(fd, today) {
   const maturity = isoDay(fd?.maturity_date);
-  return !!(maturity && maturity < (isoDay(today)
-    || new Date().toISOString().slice(0, 10)));
+  return !!(maturity && maturity < (isoDay(today) || todayIso()));
 }
 
 export function fdMaturityValue(principal, rateBps, start, maturity) {
@@ -69,7 +60,7 @@ export function fdMaturityValue(principal, rateBps, start, maturity) {
 
 export function fdAccruedInterest(principal, rateBps, start, asOf, maturity) {
   if (!principal || !rateBps || !start || !asOf) return null;
-  const end = maturity && parseDay(asOf) > parseDay(maturity) ? maturity : asOf;
+  const end = maturity && dayValue(asOf) > dayValue(maturity) ? maturity : asOf;
   const months = monthsBetween(start, end);
   if (months === null || months <= 0) return 0;
   const r = rateBps / 10000;
@@ -94,7 +85,7 @@ function metaOf(asset) {
 
 // One shape for every asset row, so the page and the dashboard cannot disagree.
 export function assetMetrics(asset, category, today = new Date()) {
-  const asOf = today.toISOString().slice(0, 10);
+  const asOf = todayIso(today);
   const meta = metaOf(asset);
   const manual = n(asset?.value_paise);
   const facts = Number(asset?.facts || 0);

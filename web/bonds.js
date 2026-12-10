@@ -5,19 +5,12 @@
 
 import { yearsBetween } from "./finance.js";
 import { boId } from "./bo-id.js";
-
-const MONTHS = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6,
-  JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12 };
+import { isoDay, isoFromParts, parseDate, todayIso } from "./dates.js";
 
 // A disposal is history. Only a live bond participates in a link, a reconcile
 // or a cost calculation.
 export const isLiveBondRow = (row) => !row?.disposed_at
   && String(row?.category || "").toLowerCase() === "bond";
-
-const isoDay = (value) => {
-  const m = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
-  return m ? `${m[1]}-${m[2]}-${m[3]}` : "";
-};
 
 // Where a stored term came from, ranked. A report or a person outranks a
 // lookup, and the label is the last resort. A value with no source is treated
@@ -45,7 +38,7 @@ export function termSourceRank(source) {
 export function storedCoupon(row) {
   const raw = row?.couponPct ?? row?.coupon_pct;
   const source = String(row?.couponSource ?? row?.coupon_source ?? "").trim();
-  const asOf = String(row?.couponAsOf ?? row?.coupon_as_of ?? "").slice(0, 10);
+  const asOf = isoDay(row?.couponAsOf ?? row?.coupon_as_of ?? "");
   if (raw === null || raw === undefined || String(raw).trim() === "") {
     return { value: null, source, asOf, stored: false };
   }
@@ -152,7 +145,7 @@ const lotValue = (row) => {
  * @returns {{current: Array<object>, matured: Array<object>, disposed: Array<object>,
  *   maturedValue: number, maturedGuessed: number}}
  */
-export function splitMatured(rows = [], today = new Date().toISOString().slice(0, 10)) {
+export function splitMatured(rows = [], today = todayIso()) {
   const current = [], matured = [], disposed = [];
   for (const row of rows || []) {
     if (isDisposed(row)) { disposed.push(row); continue; }
@@ -261,28 +254,9 @@ const FACES = [1000, 5000, 10000, 25000, 50000, 100000, 200000, 500000, 1000000]
 const DASHED_LABEL_DATE = /(\d+(?:\.\d+)?)\s*%\s*-\s*(\d{1,2})\s*-\s*(\d{1,2})\s*-\s*(\d{4}|\d{2})(?=-|$|[^0-9])/g;
 const DASHED_DATE_SHAPE = /\d+(?:\.\d+)?\s*%\s*-\s*\d{1,2}\s*-\s*\d{1,2}\s*-\s*\d{1,4}(?!\d)/;
 
-// An unqualified year in a bond name is the maturity's last two digits. Years
-// 00-79 are 2000-2079; 80-99 are 1980-1999, so an older matured lot still reads
-// correctly. Four-digit years must already be in 1900-2099.
-function dashedYear(value) {
-  const year = Number(value);
-  if (String(value).length === 4) return year;
-  return year <= 79 ? 2000 + year : 1900 + year;
-}
-
-function dashedIso(dayText, monthText, yearText) {
-  const day = Number(dayText);
-  const month = Number(monthText);
-  const year = dashedYear(yearText);
-  if (!(year >= 1900 && year <= 2099)) return "";
-  if (!(month >= 1 && month <= 12)) return "";
-  if (!(day >= 1 && day <= 31)) return "";
-  const date = new Date(Date.UTC(year, month - 1, day));
-  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1
-    || date.getUTCDate() !== day) return "";
-  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-}
-
+// An unqualified year in a bond name is the maturity's last two digits, read
+// through the shared two-digit-year rule. Four-digit years must already be in
+// 1900-2099.
 export function parseBondLabel(label) {
   const text = String(label || "");
   const coupon = text.match(/(\d+(?:\.\d+)?)\s*%/);
@@ -292,16 +266,16 @@ export function parseBondLabel(label) {
   // same month; three letters are enough.
   let maturity = "";
   for (const match of text.matchAll(/(\d{1,2})\s+([A-Za-z]{3})[A-Za-z]*\s+(\d{4})/g)) {
-    const month = MONTHS[match[2].toUpperCase().slice(0, 3)];
-    if (!month) continue;
-    const iso = `${match[3]}-${String(month).padStart(2, "0")}-${String(match[1]).padStart(2, "0")}`;
-    if (!maturity || iso > maturity) maturity = iso;
+    const iso = parseDate(match[0]);
+    if (iso && (!maturity || iso > maturity)) maturity = iso;
   }
   // Motilal and its peers can print the same terms as NAME-<rate>%-<d>-<m>-<yy>
   // instead of a month word. The rate is part of the shape, so a bare code like
   // SERIES-3-12-26 is not a date.
   for (const match of text.matchAll(DASHED_LABEL_DATE)) {
-    const iso = dashedIso(match[2], match[3], match[4]);
+    // This family prints day-month-year, so the order is explicit here rather
+    // than guessed: 3-13-27 is not 13 March, it is a bad day.
+    const iso = isoFromParts(match[4], match[3], match[2]);
     if (iso && (!maturity || iso > maturity)) maturity = iso;
   }
   const couponPct = coupon ? Number(coupon[1]) : null;
@@ -352,9 +326,9 @@ export function couponMonths(frequency) {
 }
 
 export function accruedInterest(annualCouponPaise, frequency, interestDate,
-  today = new Date().toISOString().slice(0, 10)) {
+  today = todayIso()) {
   const months = couponMonths(frequency);
-  const to = String(interestDate || "").slice(0, 10);
+  const to = isoDay(interestDate);
   const coupon = Number(annualCouponPaise);
   if (!months || !to || !Number.isFinite(coupon) || coupon <= 0) {
     return { accrued: null, from: "", to };
@@ -362,11 +336,11 @@ export function accruedInterest(annualCouponPaise, frequency, interestDate,
   const next = new Date(to + "T00:00:00Z");
   const last = new Date(next);
   last.setUTCMonth(last.getUTCMonth() - months);
-  const day = new Date(String(today).slice(0, 10) + "T00:00:00Z");
+  const day = new Date(`${isoDay(today)}T00:00:00Z`);
   if (!(day >= last && day < next)) return { accrued: null, from: "", to };
   const days = Math.round((day - last) / 86400000);
   return { accrued: Math.round(coupon * (days / 365)),
-    from: last.toISOString().slice(0, 10), to };
+    from: isoDay(last), to };
 }
 
 // How many coupons still land between today and maturity. A monthly bond with
@@ -374,9 +348,9 @@ export function accruedInterest(annualCouponPaise, frequency, interestDate,
 // has eight. The walk is bounded so a bad frequency cannot spin.
 function futureCouponCount(interestDate, frequency, maturity, today) {
   const months = couponMonths(frequency);
-  const start = String(interestDate || "").slice(0, 10);
-  const end = String(maturity || "").slice(0, 10);
-  const from = String(today || "").slice(0, 10);
+  const start = isoDay(interestDate);
+  const end = isoDay(maturity);
+  const from = isoDay(today);
   if (!months || !start || !end || !from) return null;
   const d = new Date(start + "T00:00:00Z");
   const stop = new Date(end + "T00:00:00Z");
@@ -390,7 +364,7 @@ function futureCouponCount(interestDate, frequency, maturity, today) {
   return count;
 }
 
-export function bondAnalytics(h, today = new Date().toISOString().slice(0, 10)) {
+export function bondAnalytics(h, today = todayIso()) {
   const parsedLabel = parseBondLabel(h?.label);
   const terms = bondMaturity(h);
   // A coupon the statement or the broker prints is a fact. The label is only a
@@ -413,7 +387,7 @@ export function bondAnalytics(h, today = new Date().toISOString().slice(0, 10)) 
     couponGuessed: couponCleared ? false
       : (!hasStoredCoupon || termSourceKind(couponSource) === "label"),
     maturity: terms.maturity, maturitySource: terms.source,
-    maturityAsOf: String(h?.maturityAsOf ?? h?.maturity_as_of ?? "").slice(0, 10),
+    maturityAsOf: isoDay(h?.maturityAsOf ?? h?.maturity_as_of ?? ""),
     maturityGuessed: terms.guessed,
     dateUnread: terms.maturity ? false : !!parsedLabel?.dateUnread,
     name: String(h?.label || "") };
@@ -673,7 +647,7 @@ export function bondRatingChange(atPurchase, current) {
 // proposed — a rating or a payment frequency already on the row is a fact the
 // user chose, and a bulk fetch must not rewrite it. The value is clinical:
 // face × units × price, and only when the price and the units are both known.
-export function bondFillPlan(row, fetched, today = new Date().toISOString().slice(0, 10)) {
+export function bondFillPlan(row, fetched, today = todayIso()) {
   const details = fetched?.details || null;
   const market = fetched?.market || null;
   const units = Number(row.quantity) || 0;
@@ -766,7 +740,7 @@ export function bondFillPlan(row, fetched, today = new Date().toISOString().slic
       patch.value_paise = Math.round(face * units * ltp);
       // The value is a quote, not today's guess: carry the trade date so the
       // card can say when the mark was taken.
-      if (market?.date) patch.as_of = String(market.date).slice(0, 10);
+      if (market?.date) patch.as_of = isoDay(market.date);
       patch.value_source = "BSE";
     }
   }

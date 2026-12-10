@@ -5,6 +5,7 @@
 
 import { boId } from "./bo-id.js";
 import { assetMetrics, fdMatured } from "./finance.js";
+import { isoDay } from "./dates.js";
 
 export const CATEGORIES = [
   { id: "bank", label: "Bank accounts", types: ["savings", "current"] },
@@ -179,7 +180,7 @@ export function categoryLabel(id) {
 // account shares it, otherwise the first and last with the word "to". The
 // formatter is passed in so the page keeps its own dateLabel spelling.
 export function holdingsDateLabel(dates, formatDay = (day) => String(day || "")) {
-  const days = [...new Set((dates || []).map((day) => String(day || "").slice(0, 10))
+  const days = [...new Set((dates || []).map((day) => isoDay(day))
     .filter(Boolean))].sort();
   if (!days.length) return "";
   if (days.length === 1) return `holdings ${formatDay(days[0])}`;

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseSmest, smestFrequency, isoDate, bondNameOnly, bondPrefill } from "./bond-source.js";
+import { parseSmest, smestFrequency, bondNameOnly, bondPrefill } from "./bond-source.js";
+import { parseDate } from "./dates.js";
 
 // Shaped like the real blob, trimmed to the fields we read.
 const blob = (bond) => `<html><body><script id="__NEXT_DATA__" type="application/json">${
@@ -90,11 +91,11 @@ test("SMEST payment wording becomes one of the app's five options", () => {
 });
 
 test("dates arrive in both the ISO and the Indian forms", () => {
-  assert.equal(isoDate("2024-01-12"), "2024-01-12");
-  assert.equal(isoDate("24/12/2024"), "2024-12-24");
-  assert.equal(isoDate("4/12/2024"), "2024-12-04");
-  assert.equal(isoDate(""), "");
-  assert.equal(isoDate(null), "");
+  assert.equal(parseDate("2024-01-12"), "2024-01-12");
+  assert.equal(parseDate("24/12/2024"), "2024-12-24");
+  assert.equal(parseDate("4/12/2024"), "2024-12-04");
+  assert.equal(parseDate(""), "");
+  assert.equal(parseDate(null), "");
 });
 
 test("the coupon and the maturity are cut out of the name", () => {

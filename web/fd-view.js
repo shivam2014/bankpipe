@@ -4,18 +4,12 @@
 // orderAccountsByFdTotal is the one exception: the FD-only view asks for that
 // order explicitly, and the Everything view keeps using the sort bar's.
 
+import { isoDay, todayIso } from "./dates.js";
 import { assetMetrics, fdMatured } from "./finance.js";
 
 export { fdMatured } from "./finance.js";
 
-const isoDay = (v) => v instanceof Date
-  ? v.toISOString().slice(0, 10)
-  : String(v || "").slice(0, 10);
-
-const asOfDate = (today) => {
-  const d = new Date(`${isoDay(today) || new Date().toISOString().slice(0, 10)}T00:00:00Z`);
-  return isNaN(d.getTime()) ? new Date() : d;
-};
+const asOfDate = (today) => todayIso(today || new Date());
 
 // A matured FD has no current value, so the page shows what it was worth at
 // maturity instead of a dash. Same fallback as the account page and demo view.
@@ -85,14 +79,14 @@ export function orderAccountsByFdTotal(accounts, fds, links, today) {
 
 export function buildFdGroups({ accounts, fds, links, today } = {}) {
   const asOf = asOfDate(today);
-  const todayIso = asOf.toISOString().slice(0, 10);
+  const asOfDay = isoDay(asOf);
   const accountList = (accounts || []).filter((acc) => acc && acc.id);
   const byAccount = new Map(accountList.map((acc) => [acc.id, []]));
   const unlinked = [];
   const matured = [];
   for (const fd of (fds || [])) {
     if (!fd) continue;
-    if (fdMatured(fd, todayIso)) { matured.push(fd); continue; }
+    if (fdMatured(fd, asOfDay)) { matured.push(fd); continue; }
     const linked = linkOf(fd, links);
     // A link to an account that no longer exists is not a group: the deposit
     // stays visible under "without a linked account".

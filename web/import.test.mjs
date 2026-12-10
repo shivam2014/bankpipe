@@ -7,9 +7,10 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  parseStatement, chronological, auditStatement, rowsFromCsv, parseDate,
+  parseStatement, chronological, auditStatement, rowsFromCsv,
   parseMoney, scanPreamble, guessAccount,
 } from "./parse.js";
+import { parseDate } from "./dates.js";
 import { makeStore } from "./db.js";
 import { reorderByChain } from "./ledger.js";
 import { isEncryptedOffice, decryptOffice } from "./office-crypto.js";

@@ -9,6 +9,7 @@
 
 import { bondLabelText } from "./bond-holding.js";
 import { bondDateLabel } from "./bond-book.js";
+import { isoDay, parseDate, todayIso } from "./dates.js";
 
 export const BOND_FORM_FREQUENCIES = Object.freeze(
   ["Monthly", "Quarterly", "Half-yearly", "Yearly", "At maturity", "Other"]);
@@ -18,8 +19,7 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 export function validBondDay(value) {
   const text = String(value || "").trim();
   if (!DAY.test(text)) return false;
-  const day = new Date(text + "T00:00:00Z");
-  return !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === text;
+  return parseDate(text) === text;
 }
 
 const numberOrNull = (value) => {
@@ -39,7 +39,7 @@ const numberOrNull = (value) => {
 export function bondFormLabel({ name = "", coupon = null, maturity = "" } = {}) {
   const clean = String(name || "").trim();
   const rate = numberOrNull(coupon);
-  const day = String(maturity || "").slice(0, 10);
+  const day = isoDay(maturity);
   if (rate !== null && rate > 0 && validBondDay(day)) {
     return bondLabelText(clean, rate, day);
   }
@@ -95,7 +95,7 @@ export function bondFactChanged({ kind = "text", value = null, original = "",
  * @param {string} [today]
  * @returns {{errors: string[], holding: object, name: string}}
  */
-export function bondFormPlan(input = {}, today = new Date().toISOString().slice(0, 10)) {
+export function bondFormPlan(input = {}, today = todayIso()) {
   const errors = [];
   const name = String(input.name || "").trim();
   if (!name) errors.push("Give the bond a name.");
@@ -108,9 +108,9 @@ export function bondFormPlan(input = {}, today = new Date().toISOString().slice(
   if (coupon !== null && (coupon <= 0 || coupon > 100)) {
     errors.push("The coupon should be a percentage between 0 and 100.");
   }
-  const maturity = String(input.maturity || "").trim().slice(0, 10);
+  const maturity = isoDay(String(input.maturity || "").trim());
   if (maturity && !validBondDay(maturity)) errors.push("Pick a real maturity date.");
-  const buyDate = String(input.buyDate || "").trim().slice(0, 10);
+  const buyDate = isoDay(String(input.buyDate || "").trim());
   if (buyDate && !validBondDay(buyDate)) errors.push("Pick a real buy date.");
   if (maturity && buyDate && maturity <= buyDate) {
     errors.push("Maturity must be after the buy date.");
@@ -147,7 +147,7 @@ export function bondFormPlan(input = {}, today = new Date().toISOString().slice(
  * @param {string} [today]
  * @returns {object|null}
  */
-export function bondFactPatch(field, value, today = new Date().toISOString().slice(0, 10)) {
+export function bondFactPatch(field, value, today = todayIso()) {
   const clear = value === null || value === undefined || value === "";
   switch (field) {
     case "label":
@@ -166,7 +166,7 @@ export function bondFactPatch(field, value, today = new Date().toISOString().sli
         : { face_paise: Math.round(Number(value)), face_source: "Manual",
           face_as_of: today };
     case "purchase_date":
-      return { purchase_date: clear ? "" : String(value).slice(0, 10) };
+      return { purchase_date: clear ? "" : isoDay(value) };
     case "rating":
       return { rating: String(value || "").trim() };
     case "frequency":
@@ -178,7 +178,7 @@ export function bondFactPatch(field, value, today = new Date().toISOString().sli
     case "maturity":
       return clear
         ? { maturity: "", maturity_source: "cleared", maturity_as_of: today }
-        : { maturity: String(value).slice(0, 10), maturity_source: "Manual",
+        : { maturity: isoDay(value), maturity_source: "Manual",
           maturity_as_of: today };
     case "value_paise":
       return clear

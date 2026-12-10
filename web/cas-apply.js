@@ -10,6 +10,7 @@ import { bondHomeOf, bondMaturity, carryBrokerFields, isLiveBondRow } from "./bo
 import { boId } from "./bo-id.js";
 import { folioKey, normalizeFolio } from "./folio.js";
 import { compareAsOf, provisionalMeta } from "./import-flow.js";
+import { isoDay, todayIso } from "./dates.js";
 
 // The month words a bond label can already carry. `en-IN` prints September as
 // "Sept", four letters, so the old three-letter guard missed it and appended
@@ -51,8 +52,8 @@ export const CAS_CREDIT_REFUSAL =
   "a credit with no purchase or transfer-in wording is not added";
 const tidyText = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 const laterDate = (a, b) => {
-  const one = String(a || "").slice(0, 10);
-  const two = String(b || "").slice(0, 10);
+  const one = isoDay(a);
+  const two = isoDay(b);
   return one > two ? one : two;
 };
 
@@ -77,7 +78,7 @@ function fnv1a(text) {
  */
 export function casEventKey(event, scope = "") {
   const isin = String(event?.isin || "").toUpperCase().replace(/\s+/g, "");
-  const date = String(event?.date || "").slice(0, 10);
+  const date = isoDay(event?.date);
   const type = tidyText(event?.type || "").toLowerCase();
   const quantity = Number(event?.quantity) || 0;
   // The printed balances separate two genuine same-day trades with the same
@@ -100,7 +101,7 @@ export function casEventKey(event, scope = "") {
  */
 export function casLegacyEventKey(event, scope = "") {
   const isin = String(event?.isin || "").toUpperCase().replace(/\s+/g, "");
-  const date = String(event?.date || "").slice(0, 10);
+  const date = isoDay(event?.date);
   const type = tidyText(event?.type || "").toLowerCase();
   const quantity = Number(event?.quantity) || 0;
   const hash = fnv1a(tidyText(event?.description || event?.type || "").toLowerCase());
@@ -116,7 +117,7 @@ export function casLegacyEventKey(event, scope = "") {
  * @param {string} [importDay] ISO day of the import
  * @returns {boolean}
  */
-export function casClosedRow(holding, importDay = new Date().toISOString().slice(0, 10)) {
+export function casClosedRow(holding, importDay = todayIso()) {
   if (!(holding?.quantity !== null && holding?.quantity !== undefined
     && Number.isFinite(Number(holding.quantity)) && Number(holding.quantity) <= 0
     && !(Number(holding.valuePaise) > 0))) return false;
@@ -270,7 +271,7 @@ export function casFolioHoldings(holdings = []) {
  * @returns {Map<string, Array<object>>}
  */
 export function casGroupByAsset({ holdings = [], groups = [],
-  importDay = new Date().toISOString().slice(0, 10), picked = null } = {}) {
+  importDay = todayIso(), picked = null } = {}) {
   const out = new Map();
   for (const holding of holdings || []) {
     if (casClosedRow(holding, importDay)) continue;
@@ -337,7 +338,7 @@ export function casDematRows(holdings = [], bo = "") {
  * @param {string} [importDay]
  * @returns {Array<object>}
  */
-export function casWritableHoldings(holdings, importDay = new Date().toISOString().slice(0, 10)) {
+export function casWritableHoldings(holdings, importDay = todayIso()) {
   return (holdings || []).filter((holding) => !casClosedRow(holding, importDay));
 }
 
@@ -353,7 +354,7 @@ export function casWritableHoldings(holdings, importDay = new Date().toISOString
  * @returns {Array<object>}
  */
 export function casManualTargetRows(holdings,
-  importDay = new Date().toISOString().slice(0, 10)) {
+  importDay = todayIso()) {
   return casWritableHoldings(holdings, importDay).filter((holding) =>
     !(holding.kind === "mf" && Number(holding.quantity) > 0));
 }
@@ -418,7 +419,7 @@ function isinOf(row) {
 // the same cost. A missing date or cost is not proof, so the write keeps both
 // rather than merge two records it cannot show are the same purchase.
 function sameLotIdentity(a, b) {
-  const day = (row) => String(row?.purchase_date || "").slice(0, 10);
+  const day = (row) => isoDay(row?.purchase_date);
   const cost = (row) => row?.cost_paise;
   const when = day(a);
   if (!when || when !== day(b)) return false;
@@ -453,10 +454,10 @@ function disposalRow(base, event, cls, { key, costPaise, source, asOf, quantity 
     cost_paise: 0,
     value_paise: 0,
     value_source: "CAS",
-    as_of: String(event.date || asOf || "").slice(0, 10),
+    as_of: isoDay(event.date || asOf),
     source: row.source || "report",
     txn_key: key,
-    disposed_at: String(event.date || "").slice(0, 10),
+    disposed_at: isoDay(event.date),
     disposed_quantity: Number(quantity) || 0,
     disposed_type: cls.kind,
     disposed_source: source,
@@ -491,8 +492,8 @@ function rebuyRow(prior, event, { key, quantity, asOf }) {
     returned_at: "",
     returned_record_date: "",
     returned_source: "",
-    purchase_date: String(event.date || "").slice(0, 10),
-    as_of: String(event.date || asOf || "").slice(0, 10),
+    purchase_date: isoDay(event.date),
+    as_of: isoDay(event.date || asOf),
     txn_key: key,
     disposed_at: "",
     disposed_quantity: null,
@@ -565,11 +566,11 @@ export function applyCasEvents(rows, events, { asOf = "", source = "CAS", assetI
     // on the sum of the live lots, not on the largest one alone.
     let current = live.reduce((sum, row) => sum + (Number(row.quantity) || 0), 0);
     const rowAsOf = live.reduce((latest, row) => {
-      const when = String(row.as_of || "").slice(0, 10);
+      const when = isoDay(row.as_of);
       return when > latest ? when : latest;
     }, "");
     const startQty = current;
-    const lastDate = String(group[group.length - 1]?.event?.date || "").slice(0, 10);
+    const lastDate = isoDay(group[group.length - 1]?.event?.date);
     const lastClosing = (() => {
       for (let i = group.length - 1; i >= 0; i -= 1) {
         const value = group[i].event?.closingPaise;
@@ -668,7 +669,7 @@ export function applyCasEvents(rows, events, { asOf = "", source = "CAS", assetI
       // row when this plan does not own the snapshot. Record it as history and
       // keep the conflict; never subtract it from the newer units.
       const reflectedByRow = !snapshotOwned && !!rowAsOf && !!event.date
-        && String(event.date).slice(0, 10) <= rowAsOf;
+        && isoDay(event.date) <= rowAsOf;
       const included = reflectedByRow || matchesFinal
         || (closing === null && !!rowAsOf && !!event.date && event.date <= rowAsOf)
         || (!!rowAsOf && !!event.date && event.date <= rowAsOf && !postAll);
@@ -906,7 +907,7 @@ export function casApplyRows({ existing = [], holdings = [], asOf = "",
   }
   const priced = (row) => !!row && row.cost_paise !== null
     && row.cost_paise !== undefined;
-  const dateOf = (row) => String(row?.purchase_date || "").slice(0, 10);
+  const dateOf = (row) => isoDay(row?.purchase_date);
   const rows = [];
   const stamped = new Set();
   // One file row cannot be split across two lots. A collision is kept whole
@@ -1078,7 +1079,7 @@ export function casApplyRows({ existing = [], holdings = [], asOf = "",
  * @returns {string}
  */
 export function casAccountAsOf(meta = {}) {
-  return provisionalMeta(meta) ? "" : String(meta.holdings_as_of || "").slice(0, 10);
+  return provisionalMeta(meta) ? "" : isoDay(meta.holdings_as_of);
 }
 
 /**
@@ -1100,7 +1101,7 @@ export function casAccountAsOf(meta = {}) {
  */
 export function casNextAccountMeta(meta = {}, { asOf = "", owns = false,
   provisional = false, depository = "" } = {}) {
-  const day = String(asOf || "").slice(0, 10);
+  const day = isoDay(asOf);
   const writesSnapshot = owns || provisional;
   const next = { ...meta,
     identity_source: "cas",
@@ -1125,7 +1126,7 @@ export function casNextAccountMeta(meta = {}, { asOf = "", owns = false,
  * @returns {string}
  */
 export function casRowStampDate(parsed = {}) {
-  return String(parsed?.asOf || "").slice(0, 10);
+  return isoDay(parsed?.asOf);
 }
 
 /**

@@ -7,6 +7,7 @@
 // against a saved blob.
 
 import { bondLabelName } from "./bonds.js";
+import { isoDay, parseDate } from "./dates.js";
 
 const NEXT_DATA = /<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/;
 
@@ -18,14 +19,8 @@ function firstAmount(text) {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-// SMEST mixes ISO ("2024-01-12") and Indian ("24/12/2024") dates.
-export function isoDate(text) {
-  const s = String(text ?? "").trim();
-  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
-  const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (!m) return "";
-  return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
-}
+// SMEST mixes ISO ("2024-01-12") and Indian ("24/12/2024") dates; the shared
+// parser reads both. A full timestamp keeps its day.
 
 // The app's payment-frequency options are these five; SMEST is free text.
 export function smestFrequency(text) {
@@ -46,7 +41,7 @@ function ratingsOf(b) {
     const agency = String(r?.organization?.name || "").trim();
     return {
       agency, value,
-      date: isoDate(r?.ratingDate) || String(inner?.insertedAt || "").slice(0, 10),
+      date: parseDate(r?.ratingDate) || isoDay(inner?.insertedAt),
       text: [agency, value].filter(Boolean).join(" "),
     };
   }).filter((r) => r.value);
@@ -61,7 +56,7 @@ export function parseSmest(html) {
   if (!b || !b.isin) return null;
 
   // Older bonds redeem in parts; the last date is the real maturity.
-  const redemptionDates = (b.maturities || []).map((x) => isoDate(x?.date)).filter(Boolean).sort();
+  const redemptionDates = (b.maturities || []).map((x) => parseDate(x?.date)).filter(Boolean).sort();
   const ratingList = ratingsOf(b);
   // Ratings are issuer-level: several agencies may cover the same paper. The
   // newest one is the one a buyer checks first.
@@ -75,12 +70,12 @@ export function parseSmest(html) {
     coupon: Number.isFinite(couponRate) && couponRate > 0
       ? Math.round(couponRate * 100) / 100 : firstAmount(b.securityName),
     face: firstAmount(b.faceValue),
-    maturity: isoDate(b.maturityDate)
+    maturity: parseDate(b.maturityDate)
       || (redemptionDates.length ? redemptionDates[redemptionDates.length - 1] : ""),
-    allotment: isoDate(b.issueDate),
+    allotment: parseDate(b.issueDate),
     frequency: smestFrequency(b.frequencyOfInterest),
-    nextInterest: isoDate(b.nextIPDate),
-    lastInterest: isoDate(b.lastIPDate),
+    nextInterest: parseDate(b.nextIPDate),
+    lastInterest: parseDate(b.lastIPDate),
     rating: rating ? { ...rating, others: ratingList.filter((r) => r !== rating) } : null,
     secured: String(b.securedOrUnsecured || "").trim(),
     guarantee: String(b.guaranteeType || "").trim(),

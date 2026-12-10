@@ -10,8 +10,10 @@ import { parseCsv, cleanCell, parseNumber, parseMoney, parsePayouts, parseCashfl
   from "./digifinn.js";
 import { parseBondLabel, inferFace } from "./bonds.js";
 import { findHeaderRow, headerKey, headerMessage, cellText, readDate,
-  readNumber, readMoney, refusalResult, refusalOf, tableWhere, parseDate,
-  parseDateDetail, looksLikeIsin } from "./table-schema.js";
+  readNumber, readMoney, refusalResult, refusalOf, tableWhere,
+  looksLikeIsin } from "./table-schema.js";
+import { parseDate, parseDateDetail, growYear, isoFromParts, todayIso }
+  from "./dates.js";
 
 const norm = (s) => cleanCell(s).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
@@ -183,12 +185,9 @@ function portalDate(row, cols, field, options) {
   if (!match) return parsed;
   const month = Number(match[1]);
   const day = Number(match[2]);
-  const year = Number(match[3]) <= 79 ? 2000 + Number(match[3]) : 1900 + Number(match[3]);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1
-    || date.getUTCDate() !== day) return parsed;
-  return { ...parsed, ambiguous: false,
-    iso: `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}` };
+  const iso = isoFromParts(growYear(match[3]), month, day);
+  if (!iso) return parsed;
+  return { ...parsed, ambiguous: false, iso };
 }
 
 function portfolioFromRows(matrix, fileName = "", sheet = "") {
@@ -422,7 +421,7 @@ export function looksLikeDigiFinnUpcomingCashflowMatrix(matrix) {
  * `today` keeps a stale export from promising a payout already made.
  */
 export function parseUpcomingCashflowMatrix(matrix, fileName = "",
-  today = new Date().toISOString().slice(0, 10)) {
+  today = todayIso()) {
   const rows = cleanRows(matrix);
   const header = rows.findIndex((row) => blockStarts(row, UPCOMING_BLOCK).length);
   if (header < 1) return null;
@@ -657,7 +656,7 @@ function existingLookup(rows, isin, quantity, purchaseDate) {
 }
 
 export function buildBondSync({ portfolio, investment, payouts, existing = [],
-  today = new Date().toISOString().slice(0, 10), mode = "replace" } = {}) {
+  today = todayIso(), mode = "replace" } = {}) {
   if (!portfolio || !portfolio.rows.length) {
     return { holdings: [], matured: [], added: 0, updated: 0, removed: 0,
       current: 0, total: 0, matched: 0, demat: portfolio?.demat || "",

@@ -5,7 +5,8 @@
 // Header words are read locally, from the workbook in this browser, only to
 // tell a debit column from a credit or balance column. They never leave.
 
-import { parseDate, parseDateInText, parseMoney } from "./parse.js";
+import { parseDate, parseDateInText } from "./dates.js";
+import { parseMoney } from "./parse.js";
 
 export function colIndex(letter) {
   const s = String(letter || "").toUpperCase().replace(/[^A-Z]/g, "");

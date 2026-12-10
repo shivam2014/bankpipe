@@ -10,8 +10,9 @@
 // refusal, never a silently empty import.
 
 import { findHeaderRow, headerMessage, cellText, readNumber,
-  refusalOf, refusalResult, parseDate, tableWhere, looksLikeIsin }
+  refusalOf, refusalResult, tableWhere, looksLikeIsin }
   from "./table-schema.js";
+import { parseDate } from "./dates.js";
 import { isImportAccount } from "./assets.js";
 
 const text = (v) => String(v ?? "").replace(/\s+/g, " ").trim();

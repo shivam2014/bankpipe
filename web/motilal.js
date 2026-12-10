@@ -11,7 +11,8 @@
 // band between two anchors. Header cells are stitched by x overlap, which keeps
 // the parser working when a section prints a different set of columns.
 
-import { parseDate as parseAnyDate, parseMoney, parseNumber } from "./holding-import.js";
+import { parseMoney, parseNumber } from "./holding-import.js";
+import { parseDate as parseAnyDate, dayLabel } from "./dates.js";
 import { tableWhere } from "./table-schema.js";
 import { parseBondLabel, bondLabelName } from "./bonds.js";
 
@@ -240,14 +241,8 @@ function numberIn(value) {
   return match ? parseNumber(match[0]) : null;
 }
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
-  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
 function labelDate(value) {
-  const match = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (!match) return "";
-  const month = MONTHS[Number(match[2]) - 1];
-  return month ? `${match[3]} ${month} ${match[1]}` : "";
+  return dayLabel(value, true);
 }
 
 // What the report can add to a holding already in the ledger. Cost and purchase

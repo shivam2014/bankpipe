@@ -4,8 +4,9 @@
 // and column, rather than importing a partial ledger. Pure functions: the
 // caller owns the file, the preview and the database write.
 
-import { resolveColumns, readNumber, parseAmount, parseDate,
-  refusalResult } from "./table-schema.js";
+import { parseAmount, resolveColumns, readNumber, refusalResult }
+  from "./table-schema.js";
+import { parseDate } from "./dates.js";
 
 // Every spelling a holdings table may print for a field. `loose` accepts a
 // header that starts or ends with the alias, for "Quantity (Units)" and
@@ -37,8 +38,6 @@ export const HOLDINGS_SCHEMA = {
   payout: { label: "Next payout", loose: true,
     aliases: ["next payout amount", "payout amount", "coupon amount", "payout"] },
 };
-
-export { parseDate };
 
 export function parseHoldingsMatrix(matrix, source = {}) {
   const rows = Array.isArray(matrix) ? matrix : [];

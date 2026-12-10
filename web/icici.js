@@ -12,14 +12,14 @@
 // unknown type is a refusal naming the file, the column and the row.
 
 import { findHeaderRow, headerMessage, cellText, readNumber, readMoney,
-  refusalResult, refuse, tableWhere, parseDate } from "./table-schema.js";
+  refusalResult, refuse, tableWhere } from "./table-schema.js";
+import { parseDate, todayIso } from "./dates.js";
 
 const text = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
 const ISIN = /^IN[A-Z0-9]{10}$/;
 // Company ISINs start INE (the old series) or IN9 (the newer one). Government
 // and fund issuers print different prefixes and do not belong in this reader.
 const COMPANY_ISIN = /^IN[E9]/;
-const isoToday = () => new Date().toISOString().slice(0, 10);
 
 // The Indian security-type table. The same code can mean something else under
 // another issuer prefix, which is why the prefix is checked first.
@@ -108,7 +108,7 @@ export function iciciCategory(isin) {
 export function parseIciciHoldings(matrix, source = {}) {
   const rows = Array.isArray(matrix) ? matrix : [];
   const where = { file: source.file || "", table: "Holdings" };
-  const asOf = parseDate(source.asOf || "") || isoToday();
+  const asOf = parseDate(source.asOf || "") || todayIso();
   const result = { rows: [], asOf, asOfSource: "download", skipped: 0,
     headerRow: -1, error: null, refusal: null };
   const header = findHeaderRow(rows, ICICI_HOLDINGS_SCHEMA);

@@ -5,7 +5,8 @@
 // A "shape" replaces every letter with A and every digit with 9, and collapses runs
 // of four or more into 9{n} / A{n}. So "01/04/2024" becomes "99/99/9{4}" and
 // "1250.00" becomes "9{4}.99": the format survives, the content does not.
-import { mapHeader, parseDate } from "./parse.js";
+import { mapHeader } from "./parse.js";
+import { parseDate, todayIso } from "./dates.js";
 
 export function shape(value) {
   const out = [];
@@ -128,5 +129,5 @@ export function buildReport(meta, sheets) {
 }
 
 export function diagnosticsFileName(date = new Date()) {
-  return `bankpipe-diagnostics-${date.toISOString().slice(0, 10)}.txt`;
+  return `bankpipe-diagnostics-${todayIso(date)}.txt`;
 }
