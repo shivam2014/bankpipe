@@ -191,6 +191,20 @@ export function parseMoney(v) {
   if (paise === null) return null;
   return paise === 0 ? 0 : (neg ? -paise : paise);
 }
+
+const MONEY_TEXT = new Intl.NumberFormat("en-IN", {
+  minimumFractionDigits: 2, maximumFractionDigits: 2,
+});
+
+// The one sentence both bank readers use when a dated line carries money but
+// no words. Such a line is a summary or total, not a transaction.
+export function narrationWarning(row) {
+  const amount = `${row.amount < 0 ? "-" : ""}₹ ${
+    MONEY_TEXT.format(Math.abs(row.amount) / 100)}`;
+  const where = `Row ${row.source_row} dated ${row.date}`;
+  return `${where} for ${amount} has no readable narration; it was skipped.`;
+}
+
 export function stripRows(rows) {
   return rows.map(r => (r || []).map(v => (v === null || v === undefined) ? "" : String(v)));
 }
@@ -224,6 +238,9 @@ export function parseStatement(rows) {
       && map.debit === undefined && map.credit === undefined && map.amount === undefined) {
     return { rows: [], error: "no amount column" };
   }
+  // Every transaction row carries a narration. A table with none cannot tell a
+  // transaction from a total, so refuse it instead of dropping every row.
+  if (map.description === undefined) return { rows: [], error: "no description column" };
   const out = []; let skipped = 0; let footerRow = null;
   for (let r = idx + 1; r < rows.length; r++) {
     const row = rows[r];
@@ -256,10 +273,18 @@ export function parseStatement(rows) {
   // it rather than land a partial ledger. Footers have no date and do not count.
   const noAmount = out.filter((r) => r.date && r.balance !== null && r.amount === null).length;
   if (noAmount) return { rows: [], error: `${noAmount} rows have no amount` };
+  // Drop a dated money row with no narration. It is a summary or total line,
+  // and importing it would store a transaction with an empty description.
+  const warnings = [];
+  const kept = out.filter((row) => {
+    if (!row.date || row.amount === null || row.description) return true;
+    warnings.push(narrationWarning(row));
+    return false;
+  });
   // Statement exports arrive either oldest-first or newest-first. The order
   // decides which row holds the closing balance, so report it and let the
   // import put rows in date order.
-  const datedRows = out.filter((r) => r.date);
+  const datedRows = kept.filter((r) => r.date);
   let order = "";
   if (datedRows.length > 1) {
     const first = datedRows[0].date, last = datedRows[datedRows.length - 1].date;
@@ -275,8 +300,8 @@ export function parseStatement(rows) {
       Math.abs(datedRows[i + 1].balance - (r.balance - r.amount)) <= 1);
     if (newestFirst) order = "desc";
   }
-  return { rows: out, skipped, header: idx + 1, mapping: Object.keys(map), order,
-           footer_row: footerRow };
+  return { rows: kept, skipped, header: idx + 1, mapping: Object.keys(map), order,
+           footer_row: footerRow, warnings };
 }
 
 export function chronological(parsed) {

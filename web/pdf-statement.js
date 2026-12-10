@@ -10,7 +10,7 @@
 
 import * as pdfjs from "./vendor/pdfjs/pdf.min.mjs";
 import { parsePastDate } from "./dates.js";
-import { parseMoney } from "./parse.js";
+import { parseMoney, narrationWarning } from "./parse.js";
 
 pdfjs.GlobalWorkerOptions.workerSrc =
   new URL("./vendor/pdfjs/pdf.worker.min.mjs", import.meta.url).href;
@@ -564,6 +564,13 @@ export function pdfToStatement(pages) {
   const accounts = [];
   for (const block of blocks) {
     const label = `Block ${summaries.length + 1}`;
+    // A bank transaction always carries a narration. A dated row with money
+    // and no words is a summary or total line, and importing it would land a
+    // transaction with an empty description. Drop it after continuation lines
+    // have had their chance to attach one, and name it for the person.
+    const narrationless = block.rows.filter((row) => !row.description);
+    for (const row of narrationless) warnings.push(narrationWarning(row));
+    if (narrationless.length) block.rows = block.rows.filter((row) => row.description);
     const hasData = block.rows.length > 0 || block.opening !== null || block.closing !== null;
     const emptyShell = block.rows.length === 0 && block.opening === 0 && block.closing === 0;
     if (!hasData || emptyShell) continue;
