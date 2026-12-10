@@ -8362,7 +8362,7 @@ function bpImportPayoutPlan(group, bundle) {
     warnings.push(`${count} bond${count === 1 ? " is" : "s are"} in this file but not `
       + `held here; ${count === 1 ? "its" : "their"} schedule is not saved.`);
   }
-  for (const item of applied.refused || []) warnings.push(item.message);
+  for (const item of applied?.refused || []) warnings.push(item.message);
   bundle.noWork = false;
   return {
     key: group.key,
@@ -11656,7 +11656,7 @@ async function bpImportFinishPayout(plan, applied, receiptFiles, opts = {}) {
         + "schedule was not saved."]
       : []),
     ...(applied.refused || []).map((item) => item.message),
-  ].slice(0, 3);
+  ];
   const at = new Date().toISOString();
   state.receipts = state.receipts || [];
   receiptFiles.forEach((name, index) => {
@@ -12843,6 +12843,10 @@ window.bpCashflowFile = async (file, opts = {}) => {
         preview.matched === 1 ? "" : "s"} match · ${preview.frequency} take a frequency ·
         ${preview.next} a next interest${preview.schedule
           ? ` · ${preview.schedule} a full schedule` : ""}.</div>
+      ${preview.refused.length
+        ? `<div class="muted payout-preview">${
+          preview.refused.map((item) => esc(item.message)).join(" ")}</div>`
+        : ""}
       <button class="btn primary" style="margin-top:10px"
         onclick="bpCashflowApply()">Apply payouts to ${preview.matched} bond${
         preview.matched === 1 ? "" : "s"}</button>

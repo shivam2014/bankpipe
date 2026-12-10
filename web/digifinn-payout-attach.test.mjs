@@ -440,6 +440,27 @@ test("the inbox keeps every block of one ISIN so each lot gets its own", () => {
     "the distinct ISIN count is one, not the block count");
 });
 
+test("two payout files merge by lot instead of stacking duplicate blocks", () => {
+  const [first, second] = cashflowLots();
+  const file = (name, groups) => ({ kind: "digifinn-cashflow", name,
+    accountKey: "", accountKind: "", rows: [], trades: [], parsed: { groups } });
+  const duplicate = groupBundles([
+    file("a-upcoming.xlsx", [first, second]),
+    file("b-upcoming.xlsx", [{ ...first, amount_paise: 90000 },
+      { ...second, amount_paise: 210000 }]),
+  ]);
+  assert.equal(duplicate.length, 1);
+  assert.equal(duplicate[0].payout.groups.length, 2, "the same two lots stay two");
+  assert.equal(duplicate[0].payout.groups[0].amount_paise, 90000,
+    "the last block for a lot wins");
+  const complementary = groupBundles([
+    file("a-upcoming.xlsx", [first]),
+    file("b-upcoming.xlsx", [second]),
+  ]);
+  assert.equal(complementary[0].payout.groups.length, 2,
+    "different lots from different files both stay");
+});
+
 test("the account-page preview counts two lots as the save writes them", () => {
   const groups = cashflowLots();
   const positions = [
@@ -528,6 +549,65 @@ test("the account page counts its payout preview through the writer", () => {
     "the preview no longer counts the map's last block");
   assert.doesNotMatch(preview, /category \|\| ""\) === "bond"/,
     "the preview uses the same holdings the save does");
+});
+
+test("an unplaced or tied payout file builds its plan without a preview", () => {
+  const planSource = [
+    between("function bpImportPlanFiles", "function bpImportBundleEntryIds"),
+    between("function bpImportPayoutPlan", "function bpImportPlanForBundles"),
+  ].join("\n");
+  const { bpImportPayoutPlan } = new Function(`${planSource}
+    return { bpImportPayoutPlan };`)();
+  const statusSource = between("function bpImportPlanStatus",
+    "function bpImportCasCreateTargets");
+  const { bpImportPlanStatus } = new Function(`${statusSource}
+    return { bpImportPlanStatus };`)();
+  const group = { key: "payout-plan", accounts: [] };
+  const base = { key: "digifinn:optional:upcoming-cashflows.xlsx", files: [],
+    payoutPreview: null, targetId: "", needsChoice: false };
+  const unplaced = bpImportPayoutPlan(group, { ...base,
+    match: { matches: [], plausible: [], tie: false } });
+  assert.equal(unplaced.ready, false);
+  assert.equal(bpImportPlanStatus(unplaced).label, "Unplaced");
+  const tied = bpImportPayoutPlan(group, { ...base,
+    match: { matches: [{ id: "a" }, { id: "b" }],
+      plausible: [{ id: "a" }, { id: "b" }], tie: true } });
+  const tiedStatus = bpImportPlanStatus(tied);
+  assert.equal(tied.ready, false);
+  assert.equal(tiedStatus.label, "Needs an account");
+  assert.match(tiedStatus.noteDetail, /2 accounts share these ISINs/);
+});
+
+test("the account card names a skipped lot before the press", () => {
+  const card = between("window.bpCashflowFile = async",
+    "window.bpCashflowApply = async");
+  const refusedAt = card.indexOf("preview.refused");
+  const pressAt = card.indexOf("Apply payouts to");
+  assert.ok(refusedAt >= 0, "the card reads the preview's refusals");
+  assert.ok(pressAt > refusedAt, "the skip is above the press");
+  assert.match(card, /preview\.refused\.map\(\(item\) => esc\(item\.message\)\)/);
+});
+
+test("the payout receipt names every skipped lot past the third", async () => {
+  const source = between("async function bpImportFinishPayout",
+    "window.bpImportApplyPlan = async");
+  const state = { entries: [], choices: {}, acceptAsk: {}, receipts: [] };
+  const finish = new Function("bpImportInboxState", "bpImportInboxPrepare",
+    "bpImportInboxStatus", `${source}
+    return bpImportFinishPayout;`)(
+    () => state, async () => {}, () => {});
+  const refused = [1, 2, 3, 4].map((n) => ({
+    isin: `INE00000000${n}`,
+    message: `INE00000000${n}: LOT ${n} (10 units) was skipped; `
+      + "no payout block matched its invested amount or units.",
+  }));
+  await finish({ key: "payout-plan", files: [], bundles: [] },
+    { matched: 4, changed: 4, accountLabel: "Demat", unheld: [], refused },
+    ["upcoming-cashflows.xlsx"], { silent: true });
+  assert.equal(state.receipts.length, 1);
+  assert.equal(state.receipts[0].facts.length, 4,
+    "every skipped lot is named, not only the first three");
+  assert.equal(state.receipts[0].facts[3], refused[3].message);
 });
 
 test("the payout consequence counts lots, not distinct ISINs", () => {
