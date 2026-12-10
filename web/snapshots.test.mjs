@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { KEEP_DEFAULT, clampKeep, readKeep, keysToPrune, selectedKeys,
-  allSelected, toggleKey, deletableKeys } from "./snapshots.js";
+import { KEEP_DEFAULT, clampKeep, readKeep, keysToPrune, keysToPruneAfterWrite,
+  selectedKeys, allSelected, toggleKey, deletableKeys } from "./snapshots.js";
 
 const list = [{ key: "s4" }, { key: "s3" }, { key: "s2" }, { key: "s1" }];
 
@@ -80,6 +80,20 @@ test("a selection with nothing in it deletes nothing", () => {
   const res = deletableKeys(list, new Set());
   assert.deepEqual(res.keys, []);
   assert.equal(res.kept, "");
+});
+
+test("the snapshot just written is never pruned, even when its clock sorts it last", () => {
+  const rows = [{ key: "future-4" }, { key: "future-3" }, { key: "future-2" },
+    { key: "future-1" }, { key: "rolled-back-new" }];
+  const prune = keysToPruneAfterWrite(rows, "rolled-back-new", 4);
+  assert.deepEqual(prune, ["future-1"],
+    "the new key plus the newest three survive");
+  assert.equal(prune.includes("rolled-back-new"), false);
+});
+
+test("the smallest limit keeps the new snapshot and the newest two", () => {
+  const rows = [{ key: "old-3" }, { key: "old-2" }, { key: "old-1" }, { key: "new" }];
+  assert.deepEqual(keysToPruneAfterWrite(rows, "new", 3), ["old-1"]);
 });
 
 // The live database and the versions live in the same object store, so the only

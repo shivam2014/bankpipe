@@ -10,8 +10,9 @@ import { assetShortIdentity } from "./asset-identity.js";
 import { boId } from "./bo-id.js";
 import { reconPositions, reconSummary } from "./recon.js";
 import { reconInputs } from "./recon-diagnostics.js";
-import { KEEP_KEY, KEEP_DEFAULT, clampKeep, keysToPrune, deletableKeys }
-  from "./snapshots.js";
+import { KEEP_KEY, KEEP_DEFAULT, clampKeep, keysToPrune, keysToPruneAfterWrite,
+  deletableKeys } from "./snapshots.js";
+import { RestorePointError } from "./restore-point.js";
 import { bondHomeResult, isLiveBondRow } from "./bonds.js";
 
 const DB_KEY = "bankpipe.db.v1";
@@ -295,6 +296,22 @@ export function onDbSaved(fn) {
   return () => saveHooks.delete(fn);
 }
 
+// One snapshot write, including the prune. The new key is never a prune
+// candidate, and the read after the prune proves it survived a clock rollback.
+async function writeSnapshot(label, data) {
+  const at = new Date().toISOString();
+  const key = `${SNAPSHOT_PREFIX}${at.replace(/[:.]/g, "-")}-${Math.random()
+    .toString(36).slice(2, 6)}`;
+  await idbPut(key, { at, label: String(label || ""), data });
+  const all = await listDbSnapshots();
+  for (const old of keysToPruneAfterWrite(all, key, keepLimit())) await idbDelete(old);
+  const written = await idbGet(key);
+  if (!written || !written.data) {
+    throw new Error("the snapshot was not saved on this device");
+  }
+  return { key, at, bytes: data.byteLength || 0 };
+}
+
 export async function snapshotDb(label = "") {
   refuseOnDemo();
   if (!db) await openDb();
@@ -302,13 +319,21 @@ export async function snapshotDb(label = "") {
   await persist();
   const saved = await idbGet(DB_KEY);
   if (!saved) throw new Error("no database on this device");
-  const at = new Date().toISOString();
-  const key = `${SNAPSHOT_PREFIX}${at.replace(/[:.]/g, "-")}-${Math.random()
-    .toString(36).slice(2, 6)}`;
-  await idbPut(key, { at, label: String(label || ""), data: saved });
-  const all = await listDbSnapshots();
-  for (const old of all.slice(keepLimit())) await idbDelete(old.key);
-  return { key, at, bytes: saved.byteLength };
+  return writeSnapshot(label, saved);
+}
+
+// Copies the sealed database at rest. It needs no open database and no
+// passphrase, so it also covers a real database hidden behind sample data.
+// Returns null on a device that has no database yet.
+export async function snapshotStoredDb(label = "") {
+  const saved = await idbGet(DB_KEY);
+  if (!saved) return null;
+  return writeSnapshot(label, saved);
+}
+
+export async function sealedDbInfo() {
+  const saved = await idbGet(DB_KEY);
+  return { present: !!saved, bytes: saved?.byteLength || saved?.length || 0 };
 }
 
 export async function listDbSnapshots() {
@@ -1341,6 +1366,15 @@ export async function importSealedDb(bytes, passphrase) {
     throw new Error("the database file is not a readable SQLite database");
   } finally {
     if (probe) probe.close();
+  }
+  // The file replaces whatever sealed database is on this device, including
+  // one hidden behind sample data. That copy is the restore point, and a
+  // failure to write it refuses the import before the overwrite.
+  try {
+    await snapshotStoredDb("Before importing an encrypted database");
+  } catch (error) {
+    throw new RestorePointError(String(error?.message || error || "unknown error"),
+      { label: "Before importing an encrypted database", action: "replaced" });
   }
   await idbPut(DB_KEY, b.buffer);
   noteData(true);

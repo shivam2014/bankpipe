@@ -7,7 +7,8 @@ import { makeStore } from "./db.js";
 import { RestorePointError, isRestorePointError, restorePointMessage,
   deleteAccountSafely, deleteHoldingSafely, deleteTransactionSafely,
   deleteTransactionsSafely, deleteAccountTransactionsSafely, deleteLockerSafely,
-  clearDatabaseSafely, replaceHoldingsSafely } from "./restore-point.js";
+  clearDatabaseSafely, replaceHoldingsSafely, mergeDuplicateFactsSafely,
+  sealedImportNotice, importSavedMessage } from "./restore-point.js";
 
 const require = createRequire(import.meta.url);
 const initSqlJs = require("./vendor/sql-wasm.js");
@@ -214,6 +215,32 @@ test("clearing the database is refused without a restore point", async () => {
   assert.equal(store.listHoldings("demat-1").length, 0);
 });
 
+test("the duplicates merge is refused without a restore point and saves one before the rows", async () => {
+  async function withDuplicate() {
+    const store = await seeded();
+    store.raw().run("INSERT INTO fact(account_id,txn_date,amount_paise,balance_paise,"
+      + " narration) VALUES(?,?,?,?,?)", ["bank-1", "2024-04-02", 100000, 1100000,
+      "SALARY CR"]);
+    return store;
+  }
+  const count = (store) => store.raw().exec(
+    "SELECT COUNT(*) FROM fact WHERE account_id='bank-1'")[0].values[0][0];
+
+  const blocked = failSnapshot(await withDuplicate());
+  const error = await refusal(
+    mergeDuplicateFactsSafely(blocked, "bank-1", "Before removing duplicates"));
+  assert.ok(isRestorePointError(error));
+  assert.equal(count(blocked), 3, "no duplicate row was removed");
+
+  const store = await withDuplicate();
+  const calls = recordSnapshot(store);
+  recordMethod(store, "mergeDuplicateFacts", calls);
+  await mergeDuplicateFactsSafely(store, "bank-1", "Before removing duplicates");
+  assert.deepEqual(calls, ["snapshot Before removing duplicates",
+    "mergeDuplicateFacts bank-1"]);
+  assert.equal(count(store), 2, "the extra copy was removed");
+});
+
 test("a holdings replace is refused without a restore point", async () => {
   const blocked = failSnapshot(await seeded());
   const error = await refusal(replaceHoldingsSafely(blocked, { assetId: "demat-1",
@@ -271,6 +298,7 @@ test("every page delete goes through a guarded writer and says why it stopped", 
     ["bpFactDeleteAll", "deleteAccountTransactionsSafely"],
     ["bpLockerDelete", "deleteLockerSafely"],
     ["bpClear", "clearDatabaseSafely"],
+    ["bpDuplicatesRemove", "mergeDuplicateFactsSafely"],
   ];
   for (const [name, writer] of pairs) {
     const body = handler(name);
@@ -307,4 +335,69 @@ test("the import replace paths take the restore point before the first write", (
     "both holdings-file paths take a restore point");
   const bondCsv = fn("window.bpBondCsvApply = async");
   assert.match(bondCsv, /requireSnapshot\(store, "Before bond CSV import"/);
+});
+
+test("the dead duplicate handler is gone and the live one is guarded", () => {
+  assert.equal(html.includes("bpAccountDedupe"), false,
+    "the unreferenced handler is deleted");
+  assert.doesNotMatch(html, /store\.mergeDuplicateFacts\(/,
+    "the merge is only reachable through the guarded writer");
+  const dup = handler("bpDuplicatesRemove");
+  assert.match(dup, /bpGuardSample\("Removing duplicates"\)/);
+  assert.match(dup, /mergeDuplicateFactsSafely\(/);
+});
+
+test("the encrypted import snapshots the database it replaces before the overwrite", () => {
+  const db = readFileSync(new URL("./db.js", import.meta.url), "utf8");
+  const fnStart = db.indexOf("export async function importSealedDb");
+  const replace = db.indexOf("await idbPut(DB_KEY, b.buffer)", fnStart);
+  const snapshot = db.indexOf('snapshotStoredDb("Before importing an encrypted database")',
+    fnStart);
+  assert.ok(snapshot >= 0, "the import takes a snapshot of the replaced database");
+  assert.ok(snapshot < replace, "the snapshot comes before the blob is overwritten");
+
+  const confirm = handler("bpConfirmImportDb");
+  assert.match(confirm, /isRestorePointError\(e\)/);
+  assert.match(confirm, /restorePointMessage\(e, "replaced"\)/);
+  const file = handler("bpImportSealedDb");
+  assert.match(file, /sealedDbInfo\(\)/,
+    "the dialog reads which database would be replaced");
+});
+
+test("the encrypted import names the real database hidden behind the sample", () => {
+  assert.equal(sealedImportNotice({ demo: true, present: true, bytes: 2048 }),
+    "The sample portfolio is only a view. This file replaces the real database "
+    + "stored in this browser (2 KB). A snapshot of it is saved first, so you can "
+    + "restore it from Settings.");
+  assert.equal(sealedImportNotice({ demo: true, present: false }),
+    "The sample portfolio is only a view. There is no real database on this device "
+    + "yet, so this file becomes it.");
+  assert.equal(sealedImportNotice({ present: true, bytes: 4096 }),
+    "This replaces the database in this browser (4 KB). A snapshot of it is saved "
+    + "first, so you can restore it from Settings.");
+  assert.equal(sealedImportNotice({ demo: false, present: false }),
+    "There is no database on this device yet. This file becomes it.");
+});
+
+test("the snapshot promise in Settings is the one the code keeps", () => {
+  const from = html.indexOf("A daily snapshot is saved on");
+  const settings = html.slice(from, html.indexOf("</p>", from));
+  assert.match(settings, /when there is room/);
+  assert.match(settings, /that\s+action stops and says so/);
+  assert.doesNotMatch(settings, /plus one before imports, restores and deletes/);
+});
+
+test("a blocked consolidation after an import says the import is saved", () => {
+  const consolidate = fn("window.bpConsolidate = async");
+  assert.match(consolidate, /restorePointError: e\.reason/);
+  assert.match(consolidate, /if \(ask \|\| sourceId\) alert/,
+    "only a person-initiated run claims nothing changed");
+  const cas = fn("window.bpCasImport = async");
+  assert.match(cas, /auto\?\.restorePointError/);
+  assert.match(cas, /importSavedMessage\(auto\.restorePointError\)/);
+  assert.match(cas, /auto\?\.attached/);
+  assert.equal(importSavedMessage("QuotaExceededError"),
+    "The import is saved. The cost records were not consolidated: the restore "
+    + "point could not be saved: QuotaExceededError. Free up space in this browser "
+    + "or allow storage for this site, then choose Consolidate across demats again.");
 });

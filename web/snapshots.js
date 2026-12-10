@@ -29,6 +29,20 @@ export function keysToPrune(list, keep) {
   return (list || []).slice(n).map((x) => x?.key).filter(Boolean);
 }
 
+/**
+ * Keys to delete after writing `newKey`. The new snapshot is never in the
+ * result, even when a clock rollback sorts it below the cut. The caller keeps
+ * the new key plus the newest `keep - 1` others, so a failed clock cannot
+ * delete the version the write just reported.
+ */
+export function keysToPruneAfterWrite(list, newKey, keep) {
+  const n = clampKeep(keep);
+  return (list || [])
+    .filter((x) => x?.key && x.key !== newKey)
+    .slice(Math.max(0, n - 1))
+    .map((x) => x.key);
+}
+
 /** Every key in a selection that still exists. A stale key must not be deleted. */
 export function selectedKeys(list, selected) {
   const have = new Set((list || []).map((x) => x?.key).filter(Boolean));

@@ -78,6 +78,11 @@ export function deleteLockerSafely(store, id, label) {
   return withRestorePoint(store, label, () => store.deleteLocker(id), "deleted");
 }
 
+export function mergeDuplicateFactsSafely(store, accountId, label) {
+  return withRestorePoint(store, label,
+    () => store.mergeDuplicateFacts(accountId), "deleted");
+}
+
 export function clearDatabaseSafely(store, label) {
   return withRestorePoint(store, label, () => store.clearAll(), "cleared");
 }
@@ -85,4 +90,38 @@ export function clearDatabaseSafely(store, label) {
 export function replaceHoldingsSafely(store, { assetId, rows, asOf = "", opts = {}, label }) {
   return withRestorePoint(store, label,
     () => store.replaceHoldings(assetId, rows, asOf, opts), "replaced");
+}
+
+function fileSize(bytes) {
+  const n = Number(bytes) || 0;
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${n} bytes`;
+}
+
+// What the encrypted-import dialog says it will replace. Sample data is only a
+// view, so naming the hidden real database is the difference between a
+// considered replacement and an accident.
+export function sealedImportNotice({ demo = false, present = false, bytes = 0 } = {}) {
+  if (demo && present) {
+    return "The sample portfolio is only a view. This file replaces the real "
+      + `database stored in this browser (${fileSize(bytes)}). A snapshot of it `
+      + "is saved first, so you can restore it from Settings.";
+  }
+  if (demo) {
+    return "The sample portfolio is only a view. There is no real database on "
+      + "this device yet, so this file becomes it.";
+  }
+  if (!present) return "There is no database on this device yet. This file becomes it.";
+  return `This replaces the database in this browser (${fileSize(bytes)}). `
+    + "A snapshot of it is saved first, so you can restore it from Settings.";
+}
+
+// The receipt after an import whose automatic consolidation was blocked. The
+// import is on disk; only the cost merge is missing.
+export function importSavedMessage(reason = "") {
+  return "The import is saved. The cost records were not consolidated: the "
+    + `restore point could not be saved${reason ? `: ${reason}` : ""}. `
+    + "Free up space in this browser or allow storage for this site, then choose "
+    + "Consolidate across demats again.";
 }

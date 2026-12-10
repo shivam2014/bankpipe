@@ -1537,9 +1537,10 @@ try {
 <dialog id="import-db-dialog" onclose="bpImportDbClosed()">
   <div class="dialog-body">
     <h2 style="margin-top:0">Import encrypted database</h2>
-    <p class="muted dialog-note">This replaces the database in this browser.
-    Enter the passphrase that was used when <b id="import-db-name">this file</b> was
-    downloaded. A file from another device may use a different passphrase.</p>
+    <p class="muted dialog-note" id="import-db-note">This replaces the database in this browser.</p>
+    <p class="muted dialog-note">Enter the passphrase that was used when
+    <b id="import-db-name">this file</b> was downloaded. A file from another device may use a
+    different passphrase.</p>
     <label class="field">Database passphrase
       <input id="import-db-pass" type="password" autocomplete="current-password"
         onkeydown="if(event.key==='Enter'){event.preventDefault();bpConfirmImportDb();}"></label>
@@ -1899,8 +1900,9 @@ import { selectionSummary, bulkDeleteBarText, bulkDeleteConfirmText,
   bulkDeleteFacts, bulkDeleteAssets } from "./asset-selection.js";
 import { deleteAccountSafely, deleteHoldingSafely, deleteTransactionSafely,
   deleteTransactionsSafely, deleteAccountTransactionsSafely, deleteLockerSafely,
-  clearDatabaseSafely, replaceHoldingsSafely, requireSnapshot, isRestorePointError,
-  restorePointMessage } from "./restore-point.js";
+  clearDatabaseSafely, replaceHoldingsSafely, mergeDuplicateFactsSafely,
+  requireSnapshot, isRestorePointError, restorePointMessage, sealedImportNotice,
+  importSavedMessage } from "./restore-point.js";
 import { profileFor, parseSheet, classifyRegisterCategory, applyAssetPlan, safeId } from "./workbook.js";
 import { countRows, receiptFrom, receiptTotals } from "./receipt.js";
 import { sheetAccountLabel } from "./receipt-label.js";
@@ -2858,11 +2860,16 @@ window.bpDownloadSealedDb = async () => {
       : "Cannot export: " + message);
   }
 };
-window.bpAskImportDbPassphrase = (bytes, name) => new Promise((resolve, reject) => {
+window.bpAskImportDbPassphrase = (bytes, name, info = {}) => new Promise((resolve, reject) => {
   const dialog = document.getElementById("import-db-dialog");
   if (!dialog) { reject(new Error("the import dialog is unavailable")); return; }
   window.bpPendingImportDb = { bytes, name, resolve, reject };
   document.getElementById("import-db-name").textContent = name || "this file";
+  const note = document.getElementById("import-db-note");
+  if (note) {
+    note.textContent = sealedImportNotice({ demo: window.bp.demo,
+      present: !!info.present, bytes: Number(info.bytes) || 0 });
+  }
   document.getElementById("import-db-pass").value = "";
   document.getElementById("import-db-err").textContent = "";
   document.getElementById("import-db-btn").disabled = false;
@@ -2892,9 +2899,11 @@ window.bpConfirmImportDb = async () => {
     pending.resolve(pass);
   } catch (e) {
     const code = e && e.code;
-    err.textContent = code === "bad_passphrase" || code === "corrupt"
-      ? "That passphrase did not open this file. Nothing was changed."
-      : String((e && e.message) || e);
+    err.textContent = isRestorePointError(e)
+      ? restorePointMessage(e, "replaced")
+      : code === "bad_passphrase" || code === "corrupt"
+        ? "That passphrase did not open this file. Nothing was changed."
+        : String((e && e.message) || e);
     btn.disabled = false;
   }
 };
@@ -2909,8 +2918,9 @@ window.bpImportSealedDb = async (file) => {
   if (!file) return;
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const pass = await window.bpAskImportDbPassphrase(bytes, file.name);
     const store = await import("./db.js");
+    const info = await store.sealedDbInfo().catch(() => ({ present: false, bytes: 0 }));
+    const pass = await window.bpAskImportDbPassphrase(bytes, file.name, info);
     localStorage.setItem("bp.mode", "real");
     window.bp.demo = false;
     const banner = document.getElementById("sample-banner");
@@ -6568,8 +6578,10 @@ function renderSettings() {
     <div id="snapshots-section" style="border-top:1px solid var(--line);margin-top:14px;padding-top:12px">
       <div style="font-weight:600;font-size:13.5px">Snapshots in this browser</div>
       <p class="muted" style="font-size:12.5px;margin:4px 0 8px">A daily snapshot is saved on
-      Home, plus one before imports, restores and deletes. Each snapshot is the whole
-      database, so the newest few are kept: each can be restored or downloaded.</p>
+      Home when there is room. A snapshot is also saved first when an import replaces or a
+      delete removes data, and before a snapshot is restored. If it cannot be saved, that
+      action stops and says so. Each snapshot is the whole database, so the newest few are
+      kept: each can be restored or downloaded.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <button class="btn" onclick="bpSnapshotNow()">Save a snapshot in this browser</button>
         <label class="muted" style="font-size:12px;display:flex;gap:6px;align-items:center">Keep
@@ -13668,8 +13680,12 @@ window.bpConsolidate = async ({ ask = false, sourceId = "", targetId = "" } = {}
         ? "Before attaching a cost record" : "Before merging bond portfolios", "changed");
     } catch (e) {
       if (!isRestorePointError(e)) throw e;
-      alert(restorePointMessage(e, "changed"));
-      return null;
+      // A person who pressed Consolidate or Attach reads that nothing changed.
+      // The automatic pass after an import stays silent: its caller's receipt
+      // says the import is saved and only the cost merge is not.
+      if (ask || sourceId) alert(restorePointMessage(e, "changed"));
+      return { attached: 0, portfolios: 0, orphans: 0, added: 0, absorbed: 0,
+        restorePointError: e.reason };
     }
     for (const demat of dematRows) {
       const mine = plan.updates.filter((u) => u.assetId === demat.id);
@@ -14526,7 +14542,9 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
       linkedSold ? ` ${linkedSold} of them also reduced in the linked cost portfolio.` : ""}${
       skipped ? ` ${skipped} had no matching account and were not written.` : ""}${
       conflictMessages.length ? ` ${conflictMessages.join(" ")}` : ""}${
-      auto.attached ? ` Cost and purchase dates attached to ${auto.attached} bond${
+      auto?.restorePointError
+        ? ` ${importSavedMessage(auto.restorePointError)}`
+        : auto?.attached ? ` Cost and purchase dates attached to ${auto.attached} bond${
         auto.attached === 1 ? "" : "s"} from ${auto.portfolios} portfolio${
         auto.portfolios === 1 ? "" : "s"}.${auto.absorbed
         ? ` ${auto.absorbed} portfolio${auto.absorbed === 1 ? " is" : "s are"} now part
@@ -17996,8 +18014,16 @@ window.bpDuplicates = (id) => {
   go("duplicates");
 };
 window.bpDuplicatesRemove = async (id) => {
+  if (bpGuardSample("Removing duplicates")) return;
   const store = await import("./db.js");
-  await store.mergeDuplicateFacts(id);
+  try {
+    await mergeDuplicateFactsSafely(store, id,
+      "Before removing duplicate transactions");
+  } catch (e) {
+    if (!isRestorePointError(e)) throw e;
+    alert(restorePointMessage(e, "deleted"));
+    return;
+  }
   go("account", id);
 };
 function renderDuplicates() {
@@ -18028,7 +18054,8 @@ function renderDuplicates() {
       <div class="card pad">
         <div class="muted" style="font-size:12.5px">Two rows count as the same transaction only
         when the date, the amount, the description <b>and the running balance</b> agree. One copy
-        is kept; re-import the statement afterwards to correct its balance and position.</div>
+        is kept; re-import the statement afterwards to correct its balance and position.
+        A snapshot of the database is saved first, so this can be restored from Settings.</div>
         ${exact.map((g) => `<div class="dup-group">
           <div class="dup-title">${dateLabel(g.date)} · ${esc(g.description || "no description")}</div>
           ${[g.keep, ...g.drop].map((r, i) => `<div class="dup-row">
@@ -18062,16 +18089,6 @@ function renderDuplicates() {
   })();
   return `<h1>Duplicate transactions</h1><div class="card pad">loading…</div>`;
 }
-window.bpAccountDedupe = async (id) => {
-  const store = await import("./db.js");
-  const drop = await store.duplicateFacts(id);
-  if (!drop.length) { alert("No duplicate transactions found in this account."); return; }
-  if (!confirm(`Remove ${drop.length} duplicate transaction${drop.length === 1 ? "" : "s"}? `
-    + "They are rows with the same date, amount and description. The first copy is kept; "
-    + "re-import the statement afterwards to correct its running balance.")) return;
-  await store.mergeDuplicateFacts(id);
-  go("account", id);
-};
 window.bpAccountImport = (id) => {
   // Carry the account into the import page so the file must match its number.
   window.bpImportTarget = String(id);
