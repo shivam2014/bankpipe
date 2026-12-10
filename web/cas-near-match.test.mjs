@@ -13,7 +13,7 @@ import { folioAdoptionPlan, folioKey, folioTail, isFolioAccount, normalizeFolio 
   from "./folio.js";
 import { casSoldLines } from "./sold-view.js";
 import { escapeHtml as esc, jsArg } from "./escape.js";
-import { createProposal, tail } from "./import-queue.js";
+import { createLine, createProposal, matchLine, tail } from "./import-queue.js";
 import { categoryOf, isDepositoryAccount } from "./assets.js";
 import { todayIso } from "./dates.js";
 
@@ -59,8 +59,8 @@ function pageHarness(state) {
     "linkedCostPortfolios", "planLinkedSales", "casPreviewAccounts",
     "movementAccountGap", "casSafety", "isFolioAccount", "isDepositoryAccount",
     "normalizeFolio", "folioTail", "esc", "jsArg", "money", "casSoldLines",
-    "casHoldingLabel", "boId", "createProposal", "tail", "casAccountAsOf", "metaOf",
-    "categoryOf", "todayIso",
+    "casHoldingLabel", "boId", "createLine", "createProposal", "matchLine", "tail",
+    "casAccountAsOf", "metaOf", "categoryOf", "todayIso",
     `${source}
      return { bpImportResolveCas, bpImportCasRow, bpImportCasAccountsHtml };`,
   )(accountMatches, planMerge, accountFieldState,
@@ -69,8 +69,8 @@ function pageHarness(state) {
     casWritableHoldings, casReplacePlan, linkedCostPortfolios, planLinkedSales,
     casPreviewAccounts, movementAccountGap, casSafety, isFolioAccount,
     isDepositoryAccount, normalizeFolio, folioTail, esc, jsArg, money, casSoldLines,
-    casHoldingLabel, boId, createProposal, tail, casAccountAsOf, metaOf, categoryOf,
-    todayIso);
+    casHoldingLabel, boId, createLine, createProposal, matchLine, tail, casAccountAsOf,
+    metaOf, categoryOf, todayIso);
   return page;
 }
 

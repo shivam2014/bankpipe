@@ -1270,7 +1270,7 @@ export function accountMatches(file, accounts = [], { forCas = false } = {}) {
         if (!isDepositoryAccount(raw) || isFolioAccount(raw)) continue;
         if (hit === "demat") {
           identityKind = "BO ID";
-        } else if (!keys.demat && !keys.ucid && !keys.clientId
+        } else if (!keys.demat && !keys.ucid && !keys.clientId && !keys.legacy
           && !account.folios.length && brokerToken && brokerNamed(raw)) {
           // The account exists but has no key yet: a report built it before it
           // printed a demat. It is the honest home for this demat; overlap is

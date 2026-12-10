@@ -234,7 +234,7 @@ function migrate(conn) {
       const source = String(meta.identity_source || "").toLowerCase();
       const field = source === "motilal" ? "ucid"
         : source === "zerodha" ? "clientKey"
-          : /^\d{6,10}$/.test(raw) ? "ucid"
+          : /^\d{6,15}$/.test(raw) ? "ucid"
             : /^[A-Za-z][A-Za-z0-9]{2,14}$/.test(raw) ? "clientKey" : "";
       if (!field) continue;
       if (!meta[field]) meta[field] = raw;

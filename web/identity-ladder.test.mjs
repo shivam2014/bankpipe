@@ -17,10 +17,11 @@ test("an account carries a demat, a UCID and a client code as separate keys", ()
   assert.deepEqual(accountIdentity({
     number: "IN99990001344321",
     meta: meta({ ucid: "9990001", client_id: "TEST500" }),
-  }), { demat: "IN99990001344321", ucid: "9990001", clientId: "TEST500" });
+  }), { demat: "IN99990001344321", ucid: "9990001", clientId: "TEST500",
+    legacy: "" });
   assert.deepEqual(accountIdentity({ number: "1200 0000 0000 0001" }).demat, DEMAT);
   assert.deepEqual(accountIdentity({ number: "9990001" }),
-    { demat: "", ucid: "", clientId: "" },
+    { demat: "", ucid: "", clientId: "", legacy: "" },
     "a short client code is not a demat");
 });
 
@@ -40,6 +41,32 @@ test("a UCID and a client code are identity evidence of their own kind", () => {
   const client = printedIdentity({ accountKey: "TEST500", accountKind: "client" });
   assert.equal(identityMatch(client, { meta: meta({ client_id: "TEST500" }) }),
     "client");
+});
+
+test("a printed key matches a value filed under another kind", () => {
+  const ucid = printedIdentity({ accountKey: "9990001", accountKind: "ucid" });
+  const client = printedIdentity({ accountKey: "TEST500", accountKind: "client" });
+  assert.equal(identityMatch(ucid, { meta: meta({ demat: "9990001" }) }), "ucid",
+    "a UCID left in the demat field still names the account");
+  assert.equal(identityMatch(client, { meta: meta({ demat: "TEST500" }) }), "client",
+    "a client key left in the demat field still names the account");
+  assert.equal(identityMatch(ucid, { meta: meta({ clientKey: "9990001" }) }), "ucid",
+    "the printed kind is the reason, not the stored field");
+  assert.equal(identityMatch(client, { meta: meta({ ucid: "TEST500" }) }), "client");
+});
+
+test("a real demat still leads a key on the same account", () => {
+  assert.equal(identityMatch({ demat: DEMAT, ucid: "9990001" },
+    { number: DEMAT, meta: meta({ ucid: "9990001" }) }), "demat",
+    "the demat is compared before any key");
+});
+
+test("a key left in the demat field reads as a legacy value", () => {
+  const keys = accountIdentity({ meta: meta({ demat: "9990001" }) });
+  assert.equal(keys.demat, "", "a short key is not a demat");
+  assert.equal(keys.legacy, "9990001");
+  assert.equal(accountIdentity({ meta: meta({ demat: DEMAT }) }).legacy, "",
+    "a real BO ID is not a legacy key");
 });
 
 test("a parsed report names its demat first, then a BO ID, then a UCID", () => {
@@ -75,11 +102,11 @@ test("a UCID stored by kind reads back as a UCID, never a demat", () => {
   const ucid = { id: "digifinn-1", category: "demat", number: "",
     meta: meta({ ucid: "9990001" }) };
   assert.deepEqual(accountIdentity(ucid),
-    { demat: "", ucid: "9990001", clientId: "" });
+    { demat: "", ucid: "9990001", clientId: "", legacy: "" });
   const client = { id: "zerodha-1", category: "demat", number: "",
     meta: meta({ clientKey: "TEST500" }) };
   assert.deepEqual(accountIdentity(client),
-    { demat: "", ucid: "", clientId: "TEST500" });
+    { demat: "", ucid: "", clientId: "TEST500", legacy: "" });
   const boId = { id: "digifinn-2", category: "demat", number: "",
     meta: meta({ boId: "IN99990000123456" }) };
   assert.equal(accountIdentity(boId).demat, "IN99990000123456",

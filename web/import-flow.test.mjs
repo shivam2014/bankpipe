@@ -331,6 +331,18 @@ test("matches by UCID, BO ID and ISIN overlap, best first", () => {
   assert.equal(cdsl.of, 17);
 });
 
+test("a printed UCID finds a key left in the demat field", () => {
+  const account = { id: "legacy-motilal", label: "Demat · Motilal Oswal",
+    category: "demat", subtype: "equity", number: "",
+    meta: meta({ broker_only: "1", identity_source: "motilal", demat: "9990001" }),
+    holdings: [] };
+  const result = accountMatches({ accountKey: "9990001", accountKind: "ucid",
+    family: "motilal", rows: [] }, [account]);
+  assert.equal(result.attachId, "legacy-motilal",
+    "the account is found before the on-open repair moves the key");
+  assert.equal(result.matches[0].identityKind, "UCID");
+});
+
 test("an account with no overlapping ISIN still appears when the file names it", () => {
   const file = { accountKey: "1200000012345678", accountKind: "bo", rows: [] };
   const result = accountMatches(file, accountsForMatch);

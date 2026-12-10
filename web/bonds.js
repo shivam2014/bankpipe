@@ -5,7 +5,7 @@
 
 import { yearsBetween } from "./finance.js";
 import { boId } from "./bo-id.js";
-import { accountIdentity } from "./identity-ladder.js";
+import { accountIdentity, accountKeys } from "./identity-ladder.js";
 import { isoDay, isoFromParts, parseDate, todayIso } from "./dates.js";
 
 // A disposal is history. Only a live bond participates in a link, a reconcile
@@ -227,16 +227,17 @@ export function bondHomeResult(lots, asset, demats, positionsOf) {
     const isin = String(row.security_id || "").toUpperCase();
     return isins.has(isin) && hasUnits(row);
   });
-  // A UCID and a client code are both client keys, in that order. A key that
-  // matches one demat is the home only when that demat shares at least one
-  // live bond; an account with the key but none of the bonds is a question.
-  // A key no demat carries falls through to the next key, then says which key
-  // was missing. The printed demat above keeps its precedence.
+  // A UCID and a client code are both client keys, in that order. A key names
+  // the client whatever field the account stores it under, so a legacy demat
+  // field cannot hide it. A key that matches one demat is the home only when
+  // that demat shares at least one live bond; an account with the key but none
+  // of the bonds is a question. A key no demat carries falls through to the
+  // next key, then says which key was missing. The printed demat above keeps
+  // its precedence.
   let missing = "";
   for (const key of ["ucid", "clientId"]) {
     if (!printed[key]) continue;
-    const hits = demats.filter((demat) => accountIdentity(demat)[key]
-      === printed[key]);
+    const hits = demats.filter((demat) => accountKeys(demat).has(printed[key]));
     if (hits.length > 1) return { id: "", reason: "ambiguous" };
     if (hits.length === 1) {
       return holdsAny(hits[0])

@@ -55,21 +55,37 @@ export function identityNumber(kind, value) {
 /**
  * The keys one stored account carries. A demat is only a real BO ID; a broker
  * UCID or client code is a separate key and never masquerades as a demat.
- * A BO ID stored on its own still reads as the demat it is.
+ * A BO ID stored on its own still reads as the demat it is. A key the old
+ * parser left in the demat field stays readable as a legacy value.
  * @param {object} account
- * @returns {{demat: string, ucid: string, clientId: string}}
+ * @returns {{demat: string, ucid: string, clientId: string, legacy: string}}
  */
 export function accountIdentity(account = {}) {
   const meta = metaOf(account);
   const raw = account?.bo_id || account?.number || meta?.bo_id || meta?.boId
     || meta?.demat || "";
   const id = boId(raw);
+  const dematField = normalizeDemat(meta?.demat || "");
+  const legacy = dematField && boId(dematField).kind !== "bo" ? dematField : "";
   return {
     demat: id.kind === "bo" ? id.boId : "",
     ucid: upper(meta?.ucid || account?.ucid || ""),
     clientId: upper(meta?.clientKey || account?.clientKey
       || meta?.client_id || ""),
+    legacy,
   };
+}
+
+/**
+ * Every value an account can answer a printed key with. A key names the
+ * client, not the field the old parser filed it under.
+ * @param {object} account
+ * @returns {Set<string>}
+ */
+export function accountKeys(account = {}) {
+  const keys = accountIdentity(account);
+  return new Set([keys.demat, keys.ucid, keys.clientId, keys.legacy]
+    .filter(Boolean));
 }
 
 /**
@@ -93,7 +109,9 @@ export function printedIdentity(file = {}) {
 
 /**
  * Which key names this account. A demat is the strongest evidence, then a
- * UCID, then a broker client code. Empty when nothing matches.
+ * UCID, then a broker client code. A printed key matches any field the account
+ * stores it under, so a wrong-kind guess cannot miss. Empty when nothing
+ * matches.
  * @param {{demat?: string, ucid?: string, clientId?: string}} printed
  * @param {object} account
  * @returns {"demat"|"ucid"|"client"|""}
@@ -101,8 +119,9 @@ export function printedIdentity(file = {}) {
 export function identityMatch(printed = {}, account = {}) {
   const keys = accountIdentity(account);
   if (printed.demat && keys.demat && printed.demat === keys.demat) return "demat";
-  if (printed.ucid && keys.ucid && printed.ucid === keys.ucid) return "ucid";
-  if (printed.clientId && keys.clientId && printed.clientId === keys.clientId) return "client";
+  const stored = accountKeys(account);
+  if (printed.ucid && stored.has(printed.ucid)) return "ucid";
+  if (printed.clientId && stored.has(printed.clientId)) return "client";
   return "";
 }
 

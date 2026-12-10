@@ -504,9 +504,11 @@ test("a reopen moves a UCID out of the demat field", async () => {
     meta: JSON.stringify({ broker_only: "1", identity_source: "motilal",
       demat: "9990001" }) });
   const old = store.query("SELECT * FROM account WHERE id='motilal-legacy'")[0];
-  assert.equal(accountMatches({ accountKey: "9990001", accountKind: "ucid",
-    family: "motilal", rows: [] }, [old]).matches.length, 0,
-    "a UCID in the demat field is not readable as a UCID before the repair");
+  const before = accountMatches({ accountKey: "9990001", accountKind: "ucid",
+    family: "motilal", rows: [] }, [old]);
+  assert.equal(before.attachId, "motilal-legacy",
+    "a UCID in the demat field is readable before the repair");
+  assert.equal(before.matches[0].identityKind, "UCID");
 
   const reopened = makeStore(SQL, null);
   await reopened.open(store.exportBytes());
@@ -537,6 +539,44 @@ test("a reopen reads an alphanumeric UCID by the family that wrote it", async ()
   assert.equal(meta.demat, undefined);
   assert.equal(accountMatches({ accountKey: "TEST0001", accountKind: "ucid",
     family: "motilal", rows: [] }, [row]).attachId, "motilal-word");
+});
+
+test("a reopen leaves a real BO ID in the demat field", async () => {
+  for (const bo of ["IN99990001344321", "9999000012345678"]) {
+    const store = makeStore(SQL, null);
+    await store.open();
+    store.createAccount({ id: `demat-bo-${bo.slice(-4)}`, label: "Demat · Motilal Oswal",
+      category: "demat", subtype: "equity", number: bo,
+      meta: JSON.stringify({ broker_only: "1", identity_source: "motilal",
+        demat: bo }) });
+    const reopened = makeStore(SQL, null);
+    await reopened.open(store.exportBytes());
+    const row = reopened.query("SELECT * FROM account WHERE id=?",
+      [`demat-bo-${bo.slice(-4)}`])[0];
+    const meta = JSON.parse(row.meta);
+    assert.equal(meta.demat, bo, "a real BO ID stays in the demat field");
+    assert.equal(meta.ucid, undefined, "a demat is not moved to a key field");
+    assert.equal(row.number, bo, "the account number is untouched");
+    assert.equal(accountMatches({ accountKey: bo, accountKind: "bo", rows: [] },
+      [row]).attachId, row.id, "the account still matches its demat");
+  }
+});
+
+test("a reopen moves an 11 to 15 digit key out of the demat field", async () => {
+  for (const key of ["99990000123", "9999000012345", "999900001234567"]) {
+    const store = makeStore(SQL, null);
+    await store.open();
+    store.createAccount({ id: `long-key-${key.length}`, label: "Demat · Motilal Oswal",
+      category: "demat", subtype: "equity", number: "",
+      meta: JSON.stringify({ broker_only: "1", demat: key }) });
+    const reopened = makeStore(SQL, null);
+    await reopened.open(store.exportBytes());
+    const row = reopened.query("SELECT * FROM account WHERE id=?",
+      [`long-key-${key.length}`])[0];
+    const meta = JSON.parse(row.meta);
+    assert.equal(meta.ucid, key, `${key.length} digits get a named field`);
+    assert.equal(meta.demat, undefined, `${key.length} digits leave the demat field`);
+  }
 });
 
 test("a restore repairs depository ids on every depository spelling", async () => {

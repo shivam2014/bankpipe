@@ -768,6 +768,18 @@ test("a UCID the demat carries outranks a larger overlap", () => {
   "the client key names the account even though another demat holds more bonds");
 });
 
+test("a printed UCID finds a key left in the demat field", () => {
+  const demats = [
+    { id: "d1", category: "demat", number: "",
+      meta: JSON.stringify({ demat: "9990001" }) },
+  ];
+  const positionsOf = new Map([["d1", [{ security_id: "INE00000001" }]]]);
+  assert.deepEqual(bondHomeResult([{ security_id: "INE00000001" }],
+    { id: "p1", meta: JSON.stringify({ ucid: "9990001" }) }, demats, positionsOf),
+  { id: "d1", reason: "client" },
+  "the stored field does not decide whether the key matches");
+});
+
 test("a UCID with no shared bond asks instead of attaching", () => {
   const demats = [
     { id: "d1", category: "demat", number: "IN99990001344321",
