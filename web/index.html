@@ -12881,7 +12881,7 @@ window.bpCashflowApply = async () => {
       today: new Date().toISOString().slice(0, 10),
     });
     if (!applied.matched) {
-      alert(applied.refused?.[0]?.message
+      alert((applied.refused || []).map((item) => item.message).join("\n")
         || "No ISIN in this payout report matches a bond in this account.");
       return;
     }

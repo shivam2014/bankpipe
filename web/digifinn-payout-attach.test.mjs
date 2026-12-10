@@ -507,6 +507,53 @@ test("a cashflow CSV and a payouts CSV name both files when they conflict", () =
       + "a-cashflow.csv and its units are in b-payouts.csv, which are different blocks.");
 });
 
+test("a later file replaces one prior slot at most once", () => {
+  const [first] = cashflowLots();
+  const file = (name, groups) => ({ kind: "digifinn-cashflow", name,
+    accountKey: "", accountKind: "", rows: [], trades: [], parsed: { groups } });
+  const bundles = groupBundles([
+    file("a-upcoming.xlsx", [{ ...first }]),
+    file("b-upcoming.xlsx", [{ ...first }, { ...first }]),
+  ]);
+  assert.equal(bundles.length, 1);
+  const payout = bundles[0].payout;
+  assert.equal(payout.groups.length, 2, "one B block replaces A, the second stays");
+  assert.equal(payout.fileName, "b-upcoming.xlsx", "the surviving file is named");
+  const positions = [
+    { security_id: first.isin, label: "LOT A", category: "bond",
+      quantity: 10, cost_paise: 10000000 },
+    { security_id: first.isin, label: "LOT B", category: "bond",
+      quantity: 10, cost_paise: 10000000 },
+  ];
+  const applied = applyPayoutSchedule({
+    positions, groups: payout.groups, fileName: payout.fileName,
+    source: payout.source, today: TODAY,
+  });
+  assert.equal(applied.matched, 0, "the writer refuses the indistinguishable pair");
+  assert.equal(applied.refused.length, 2);
+  assert.equal(applied.meta.payout_file, "b-upcoming.xlsx");
+});
+
+test("blocks that differ only in yield or row frequency stay apart", () => {
+  const [first] = cashflowLots();
+  const file = (name, groups) => ({ kind: "digifinn-cashflow", name,
+    accountKey: "", accountKind: "", rows: [], trades: [], parsed: { groups } });
+  const byYield = groupBundles([
+    file("a.xlsx", [{ ...first, yield_pct: 8.5 }]),
+    file("b.xlsx", [{ ...first, yield_pct: 9.5 }]),
+  ]);
+  assert.equal(byYield[0].payout.groups.length, 2, "yield is part of the snapshot");
+  const withRow = { ...first,
+    rows: [{ date: "2026-12-01", amount_paise: 80000, frequency: "Monthly Payout" }] };
+  const byRowFrequency = groupBundles([
+    file("a.xlsx", [{ ...withRow }]),
+    file("b.xlsx", [{ ...withRow, rows: [{ ...withRow.rows[0],
+      frequency: "Quarterly Payout" }] }]),
+  ]);
+  assert.equal(byRowFrequency[0].payout.groups.length, 2,
+    "a row frequency is part of the schedule");
+});
+
 test("the account-page preview counts two lots as the save writes them", () => {
   const groups = cashflowLots();
   const positions = [
@@ -655,6 +702,15 @@ test("a skipped lot with angle brackets is escaped on the fail path", () => {
   const card = between("window.bpCashflowFile = async",
     "window.bpCashflowApply = async");
   assert.match(card, /fail\(bpPayoutRefusalHtml\(preview\)\)/);
+});
+
+test("the matched-0 apply alert names every skipped lot", () => {
+  const apply = between("window.bpCashflowApply = async", "window.bpCashflowCancel");
+  const at = apply.indexOf("if (!applied.matched)");
+  assert.ok(at >= 0, "the apply path has a zero-match branch");
+  const branch = apply.slice(at, apply.indexOf("return;", at));
+  assert.match(branch,
+    /\(applied\.refused \|\| \[\]\)\.map\(\(item\) => item\.message\)\.join/);
 });
 
 test("the payout receipt names every skipped lot past the third", async () => {

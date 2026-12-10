@@ -553,18 +553,19 @@ function bundleAccountKey(family, file) {
 }
 
 // The identity of one snapshot of a lot. Two files that carry the same units,
-// money, date and schedule are the same snapshot; anything less is two blocks
-// the writer should judge. The schedule keeps two equal-cost lots apart.
+// money, date, yield and schedule are the same snapshot; anything less is two
+// blocks the writer should judge. The schedule keeps two equal-cost lots apart.
 function payoutBlockKey(block) {
   const dates = Array.isArray(block?.principal_dates)
     ? block.principal_dates.join(",")
     : String(block?.principal_dates || "");
   const schedule = (block?.rows || [])
-    .map((row) => `${row?.date || ""}:${row?.amount_paise ?? ""}`).join(",");
+    .map((row) => `${row?.date || ""}:${row?.amount_paise ?? ""}:`
+      + `${row?.frequency || ""}`).join(",");
   return [
     upper(block?.isin), block?.units ?? "", block?.investment_paise ?? "",
     block?.investment_date || "", block?.amount_paise ?? "",
-    block?.interest_date || "", block?.frequency || "",
+    block?.interest_date || "", block?.frequency || "", block?.yield_pct ?? "",
     block?.future_interest_paise ?? "", block?.future_principal_paise ?? "",
     dates, schedule,
   ].join("|");
@@ -592,14 +593,20 @@ function payoutBundleFor(files, base) {
   const groups = [];
   for (const file of list) {
     const fresh = [];
+    const replaced = new Set();
     for (const group of file.parsed?.groups || []) {
       const isin = upper(group?.isin);
       if (!ISIN_RE.test(isin)) continue;
       const block = { ...group, isin, sourceName: file.name || "" };
       const key = payoutBlockKey(block);
-      const at = groups.findIndex((seen) => payoutBlockKey(seen) === key);
-      if (at >= 0) groups[at] = block;
-      else fresh.push(block);
+      const at = groups.findIndex((seen, index) =>
+        !replaced.has(index) && payoutBlockKey(seen) === key);
+      if (at >= 0) {
+        groups[at] = block;
+        replaced.add(at);
+      } else {
+        fresh.push(block);
+      }
     }
     groups.push(...fresh);
   }
@@ -608,7 +615,7 @@ function payoutBundleFor(files, base) {
     groups,
     isins: payoutFileIsins(groups),
     source: list.some((file) => file.kind === "digifinn-cashflow") ? "cashflow" : "payouts",
-    fileName: list[0].name || "",
+    fileName: groups[groups.length - 1]?.sourceName || list[0]?.name || "",
     files: list,
   };
 }
