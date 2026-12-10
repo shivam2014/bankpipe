@@ -128,6 +128,13 @@ function migrate(conn) {
   for (const [name, type] of add) {
     if (!have.has(name)) conn.run(`ALTER TABLE account ADD COLUMN ${name} ${type}`);
   }
+  // A category or type written with stray spaces is the same class. Trim both
+  // once here, before the category fill reads type, so every later raw read
+  // sees the canonical spelling and categoryOf's trim has nothing left to do.
+  conn.run("UPDATE account SET category = TRIM(category)"
+    + " WHERE category IS NOT NULL AND category <> TRIM(category)");
+  conn.run("UPDATE account SET type = TRIM(type)"
+    + " WHERE type IS NOT NULL AND type <> TRIM(type)");
   conn.run(`UPDATE account SET category = CASE
       WHEN type IN ('savings','current') OR type IS NULL OR type = '' THEN 'bank'
       WHEN type = 'fd' THEN 'fd'
@@ -160,14 +167,17 @@ function migrate(conn) {
     }
   } catch {}
   // A depository account's identity is the BO ID the depository prints, not the
-  // string a person typed. Fill it once, after the category fill, for demat and
-  // bonds only. A bank's 16-digit number only has the same shape, and a client
-  // code stays unset rather than becoming an identity.
+  // string a person typed. Fill it once, after the category fill, for depository
+  // accounts only. A bank's 16-digit number only has the same shape, and a
+  // client code stays unset rather than becoming an identity. The category is
+  // read through the app's own rule, so a padded or legacy spelling qualifies.
   try {
     const rows = conn.exec(
-      "SELECT id, number FROM account WHERE category IN ('demat','bonds')"
-      + " AND (bo_id IS NULL OR bo_id = '')");
-    for (const [id, number] of (rows[0]?.values || [])) {
+      "SELECT id, number, category, type FROM account"
+      + " WHERE bo_id IS NULL OR bo_id = ''");
+    for (const [id, number, category, type] of (rows[0]?.values || [])) {
+      const effective = categoryOf({ category, type });
+      if (effective !== "demat" && effective !== "bonds") continue;
       const idn = boId(number);
       if (idn.kind === "bo") {
         conn.run("UPDATE account SET bo_id=?, dp_id=?, client_id=? WHERE id=?",
@@ -583,10 +593,11 @@ export function makeStore(SQLlib, save) {
     if (fields && fields.number !== undefined) {
       const idn = boId(fields.number);
       if (idn.kind === "bo") {
-        const stored = all("SELECT category FROM account WHERE id=?", [id])[0] || {};
+        const stored = all("SELECT category, type FROM account WHERE id=?", [id])[0] || {};
         const category = fields.category === undefined
           ? stored.category : fields.category;
-        if (["demat", "bonds"].includes(category)) {
+        const type = fields.type === undefined ? stored.type : fields.type;
+        if (["demat", "bonds"].includes(categoryOf({ category, type }))) {
           fields = { ...fields, bo_id: idn.boId, dp_id: idn.dpId,
             client_id: idn.clientId };
         }
@@ -1785,7 +1796,7 @@ export async function listHoldings(assetId) {
 function reconMeta(asset) {
   try { return JSON.parse(asset?.meta || "{}") || {}; } catch (e) { return {}; }
 }
-const isFundDemat = (asset) => String(asset?.category || "") === "demat"
+const isFundDemat = (asset) => categoryOf(asset) === "demat"
   && /mutual\s*fund|^mf$/i.test(String(asset?.subtype || ""));
 const isoDay = (value) => {
   const match = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -1800,7 +1811,7 @@ export async function reconFor(assetId, today = new Date().toISOString().slice(0
   const assets = await listAccounts();
   const me = assets.find((a) => a.id === assetId);
   if (!me) return null;
-  const cat = String(me.category || "");
+  const cat = categoryOf(me);
   const isBondPortfolio = cat === "bonds";
   const isDemat = cat === "demat" && !isFundDemat(me);
   const hidden = (reason) => ({ asset: me, seller: null, custodian: null, reason,
@@ -1810,7 +1821,7 @@ export async function reconFor(assetId, today = new Date().toISOString().slice(0
   const myBonds = (await listHoldings(me.id)).filter(isLiveBondRow);
   if (isDemat && !myBonds.length) return hidden("no-bond-holdings");
 
-  const demats = assets.filter((a) => String(a.category || "") === "demat" && !isFundDemat(a));
+  const demats = assets.filter((a) => categoryOf(a) === "demat" && !isFundDemat(a));
   const positionsOf = new Map();
   for (const demat of demats) {
     positionsOf.set(demat.id, (await listHoldings(demat.id)).filter(isLiveBondRow));
@@ -1838,7 +1849,7 @@ export async function reconFor(assetId, today = new Date().toISOString().slice(0
   }
 
   const linked = [];
-  for (const seller of assets.filter((a) => String(a.category || "") === "bonds")) {
+  for (const seller of assets.filter((a) => categoryOf(a) === "bonds")) {
     const lots = (await listHoldings(seller.id)).filter(isLiveBondRow);
     if (!lots.length) continue;
     if (bondHomeResult(lots, seller, demats, positionsOf).id === me.id) {

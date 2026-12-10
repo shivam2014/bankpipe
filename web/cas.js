@@ -29,6 +29,7 @@
 // DOM, no storage, no network.
 
 import { boId } from "./bo-id.js";
+import { categoryOf } from "./assets.js";
 import { folioAdoptedHome, folioOwnership, isFolioAccount,
   normalizeFolio } from "./folio.js";
 
@@ -1246,7 +1247,7 @@ export function casRoute(parsed, assets = [], { adopt = {} } = {}) {
     const id = boId(account.boId || "");
     const key = id.kind === "bo" ? id.boId : "";
     const asset = key
-      ? (assets || []).find((a) => String(a.category || "") === "demat"
+      ? (assets || []).find((a) => categoryOf(a) === "demat"
         && !isFolioAccount(a)
         && boId(a.number).boId === key) || null
       : null;

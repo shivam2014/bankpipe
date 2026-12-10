@@ -6,6 +6,7 @@
 // clean report, it is a missing statement.
 
 import { jsArg } from "./escape.js";
+import { categoryOf } from "./assets.js";
 
 const escape = (value) => String(value ?? "")
   .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -20,7 +21,7 @@ export function reconDismissKey(assetId) {
 
 /** Does this account have a bond reconcile at all? */
 export function reconEligible(asset, holdings = []) {
-  const cat = String(asset?.category || "").toLowerCase();
+  const cat = categoryOf(asset);
   if (cat === "bonds") return true;
   if (cat !== "demat") return false;
   if (FUND_ACCOUNT.test(String(asset?.subtype || ""))) return false;

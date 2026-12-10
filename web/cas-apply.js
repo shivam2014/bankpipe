@@ -5,6 +5,7 @@
 // does not name. Nothing here touches the DOM or the database.
 
 import { casTotals } from "./cas.js";
+import { categoryOf } from "./assets.js";
 import { bondHomeOf, bondMaturity, carryBrokerFields, isLiveBondRow } from "./bonds.js";
 import { boId } from "./bo-id.js";
 import { folioKey, normalizeFolio } from "./folio.js";
@@ -170,7 +171,7 @@ export function casMovementAccountBos({ accounts = [], routeAccounts = [], movem
     .map((event) => boId(event?.account || "").boId).filter(Boolean));
   for (const account of accounts || []) {
     if (!movementBos.size) break;
-    if (String(account.category || "") !== "demat") continue;
+    if (categoryOf(account) !== "demat") continue;
     add(account.id, boId(account.number || account.bo_id || "").boId);
   }
   return out;
@@ -192,7 +193,7 @@ export function casPreviewAccounts({ accounts = [], routeAccounts = [], movement
   for (const bo of movementBos) {
     if (seen.has(bo)) continue;
     const asset = (accounts || []).find((account) =>
-      String(account.category || "") === "demat"
+      categoryOf(account) === "demat"
       && boId(account.number || account.bo_id || "").boId === bo);
     if (!asset) continue;
     out.push({ boId: bo, dpName: "", assetId: asset.id, synthetic: true });
@@ -1388,9 +1389,9 @@ export function casCostedImportHoldings({ holdings = [], targets = [] } = {}) {
  */
 export function linkedCostPortfolios(dematId, accounts = [], holdingsOf = () => []) {
   const demat = accounts.find((account) => account.id === dematId);
-  if (!demat || String(demat.category || "") !== "demat"
+  if (!demat || categoryOf(demat) !== "demat"
     || /mutual\s*fund|^mf$/i.test(String(demat.subtype || ""))) return [];
-  const demats = accounts.filter((account) => String(account.category || "") === "demat"
+  const demats = accounts.filter((account) => categoryOf(account) === "demat"
     && !/mutual\s*fund|^mf$/i.test(String(account.subtype || "")));
   const liveLots = (id) => (holdingsOf(id) || []).filter(isLiveBondRow)
     .filter((row) => row.quantity === null || row.quantity === undefined
@@ -1399,7 +1400,7 @@ export function linkedCostPortfolios(dematId, accounts = [], holdingsOf = () => 
   for (const account of demats) {
     positionsOf.set(account.id, liveLots(account.id));
   }
-  return accounts.filter((account) => String(account.category || "") === "bonds")
+  return accounts.filter((account) => categoryOf(account) === "bonds")
     .filter((account) => liveLots(account.id).length > 0)
     .filter((account) => bondHomeOf(liveLots(account.id), account, demats,
       positionsOf) === dematId);
