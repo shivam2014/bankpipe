@@ -18433,23 +18433,32 @@ window.bpAssetSave = async (id) => {
   }
 
   const store = await import("./db.js");
+  const fields = { label: name, bank: val("s-inst"),
+    number, holder: val("s-owner"), city: val("s-city"), type: subtype,
+    category, subtype, value_paise: value, value_date: valueDate,
+    principal_paise: principal, rate_bps: rate, start_date: start,
+    maturity_date: maturity, interest_paid_paise: received,
+    meta: Object.keys(meta).length ? JSON.stringify(meta) : "",
+    ifsc: val("s-ifsc").toUpperCase(), branch: val("s-branch"),
+    address: val("s-address"), state: val("s-state"), notes: val("s-notes") };
   let assetId = id;
-  if (!assetId) {
+  if (assetId) {
+    // The form is a partial view of the row. Send only what the person
+    // changed, so a column the form cannot show keeps its stored value.
+    const prior = (window.bpAssetsForFocus || []).find((x) => x.id === id) || {};
+    const patch = Object.fromEntries(Object.entries(fields)
+      .filter(([key, value]) => !(prior[key] === value
+        || (prior[key] == null && value === ""))));
+    await store.updateAccount(id, patch);
+  } else {
     const digits = number.replace(/\D/g, "");
     const base = slug(name) + (digits ? "-" + digits.slice(-4) : "");
     const existing = await store.listAccounts();
     assetId = base;
     let n = 2;
     while (existing.some((a) => a.id === assetId)) assetId = `${base}-${n++}`;
+    await store.createAccount({ id: assetId, ...fields });
   }
-  await store.createAccount({ id: assetId, label: name, bank: val("s-inst"),
-    number, holder: val("s-owner"), city: val("s-city"), type: subtype,
-    category, subtype, value_paise: value, value_date: valueDate,
-    principal_paise: principal, rate_bps: rate, start_date: start,
-    maturity_date: maturity, interest_paid_paise: received,
-    meta: Object.keys(meta).length ? meta : "",
-    ifsc: val("s-ifsc").toUpperCase(), branch: val("s-branch"),
-    address: val("s-address"), state: val("s-state"), notes: val("s-notes") });
   const fromAccount = !id && category === "fd"
     ? String(meta.linked_account_id || "")
     : (window.bpNewPrefill?.accountId || "");
