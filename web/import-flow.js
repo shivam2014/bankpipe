@@ -21,6 +21,8 @@ import { PAYOUTS_DETECTION_SCHEMA } from "./digifinn.js";
 import { PORTFOLIO_DETECTION_SCHEMA, INVESTMENT_SCHEMA,
   TRANSACTIONS_DETECTION_SCHEMA, looksLikeDigiFinnPortfolioMatrix,
   looksLikeDigiFinnUpcomingCashflowMatrix } from "./digifinn-reports.js";
+import { accountIdentity, identityMatch, normalizeDemat, printedIdentity }
+  from "./identity-ladder.js";
 
 const norm = (value) => String(value ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const text = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
@@ -1211,6 +1213,11 @@ export const ACCOUNT_OVERLAP_BAR = 0.8;
 export function accountMatches(file, accounts = [], { forCas = false } = {}) {
   const identity = identityFor(file);
   const dematIdentity = !!identity && (identity.kind === "bo" || identity.kind === "demat");
+  // The printed spelling is normalised once for the card and comparison. A
+  // malformed number still shows on the create option; it just cannot match.
+  const printedDemat = dematIdentity ? normalizeDemat(identity.value) : "";
+  const printed = printedIdentity({ accountKey: identity?.value || "",
+    accountKind: identity?.kind || "" });
   // A row is one fact to place: its ISIN when it has one, else the bond name
   // and terms. Dedupe by that same key, so two lots of one ISIN are one
   // overlap, as before, and a label-only row is one bond.
@@ -1242,6 +1249,8 @@ export function accountMatches(file, accounts = [], { forCas = false } = {}) {
     if (!isImportAccount(raw)) continue;
     if (forCas && !isDepositoryAccount(raw)) continue;
     const account = normalizeAccount(raw, raw?.holdings || []);
+    const keys = accountIdentity(raw);
+    const hit = identityMatch(printed, raw);
     let identityKind = "";
     let identityFill = false;
     if (identity) {
@@ -1258,10 +1267,9 @@ export function accountMatches(file, accounts = [], { forCas = false } = {}) {
         // page shows the mismatch beside its overlap; only an identity hit or
         // a no-identity fill may become the automatic target.
         if (!isDepositoryAccount(raw) || isFolioAccount(raw)) continue;
-        const wanted = boId(identity.value).boId;
-        if (wanted && account.boId === wanted) {
+        if (hit === "demat") {
           identityKind = "BO ID";
-        } else if (!account.boId && !account.ucid && !account.clientId
+        } else if (!keys.demat && !keys.ucid && !keys.clientId
           && !account.folios.length && brokerToken && brokerNamed(raw)) {
           // The account exists but has no key yet: a report built it before it
           // printed a demat. It is the honest home for this demat; overlap is
@@ -1272,9 +1280,11 @@ export function accountMatches(file, accounts = [], { forCas = false } = {}) {
         // A UCID or client ID is a broker key, not a demat. It reaches only a
         // custody account, never a fund folio.
         if (isFolioAccount(raw)) continue;
-        if (identity.kind === "ucid" && account.ucid === identity.value) identityKind = "UCID";
-        else if (identity.kind === "client" && account.clientId === identity.value) identityKind = "client ID";
-        else if (identity.kind === "client" && upper(account.number) === identity.value) identityKind = "client ID";
+        if (hit === "ucid") identityKind = "UCID";
+        else if (hit === "client"
+          || (identity.kind === "client" && upper(account.number) === identity.value)) {
+          identityKind = "client ID";
+        }
       }
     } else if (forCas && isFolioAccount(raw)) {
       // A statement with no readable account number cannot prove that a fund
@@ -1293,6 +1303,7 @@ export function accountMatches(file, accounts = [], { forCas = false } = {}) {
     matches.push({
       id: account.id, label: account.label, identity: !!identityKind, identityKind,
       identityFill,
+      printedDemat,
       amcMatch: !!wantedAmc && account.amc === wantedAmc,
       hits, isinHits, bondHits, basis: isinHits ? "isin" : bondHits ? "bond" : "",
       of: wantedRows.length, isins: account.isins, brokerOnly: account.brokerOnly,
@@ -1325,6 +1336,11 @@ export function accountMatches(file, accounts = [], { forCas = false } = {}) {
   // contradict the demat and is filed under the same broker. Two such accounts
   // are a question.
   const identityFills = matches.filter((match) => match.identityFill);
+  // A demat that is not on file is the one case that offers Create. It is not
+  // a licence to use the closest overlap instead; the file named an account,
+  // and the honest answer is that the account is missing.
+  const createDemat = dematIdentity && !identityHits.length && !identityFills.length
+    ? printedDemat : "";
   let attachId = "";
   if (!tie && top) {
     if (top.identity) attachId = top.id;
@@ -1334,11 +1350,15 @@ export function accountMatches(file, accounts = [], { forCas = false } = {}) {
     } else if (top.hits > 0 && enough) attachId = top.id;
   }
   return {
-    matches, total: wantedRows.length, tie,
+    matches, total: wantedRows.length, tie, printedDemat,
+    dematMissing: dematIdentity && !identityHits.length && !identityFills.length,
+    createDemat,
     // The recommendation is an account with positive evidence, never the first
     // zero-overlap account a broker filing happened to add. A tie recommends
-    // nobody.
-    bestId: !tie && top && (top.identity || top.hits > 0) ? top.id : "",
+    // nobody. A printed demat that matches nothing recommends Create, not the
+    // nearest overlap.
+    bestId: !tie && top && (top.identity || (!dematIdentity && top.hits > 0))
+      ? top.id : "",
     attachId,
     identityId: top && top.identity && !dematTie ? top.id : "",
   };

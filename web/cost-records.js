@@ -6,9 +6,10 @@
 //
 // Pure: the page passes the accounts and their rows; nothing here reads storage.
 
-import { bondHomeOf } from "./bonds.js";
+import { bondHomeResult } from "./bonds.js";
 import { categoryOf, isFundAccount } from "./assets.js";
 import { boId } from "./bo-id.js";
+import { accountIdentity, identityMatch } from "./identity-ladder.js";
 
 export const NO_DEMAT_SENTENCE = "No demat account holds its bonds.";
 
@@ -78,10 +79,11 @@ function heldCount(dematId, isins, positionsOf) {
 /**
  * One task per unattached cost record, in the order the page lists them.
  * `target` is the live demat the record's bonds sit in, found the way the rest
- * of the app finds it: the stored link, then the demat number, then a majority
- * of the ISINs. It is null when the link is weak or two demats are plausible.
- * `targets` lists every demat that holds at least one lot, so the page can ask
- * the person instead of guessing; it is empty when none does.
+ * of the app finds it: the stored link, the demat number, a UCID or client code
+ * a demat carries, then a majority of the ISINs. It is null when the link is
+ * weak or two demats are plausible. `targets` lists every demat that holds at
+ * least one lot or carries the record's client key, so the page can ask the
+ * person instead of guessing; it is empty when none does.
  *
  * @param {{assets?: Array<object>,
  *   lots?: Map<string, Array<object>>|object,
@@ -104,15 +106,21 @@ export function costRecordTasks({ assets = [], lots = new Map(),
   return unattachedCostRecords(assets).map((record) => {
     const rows = rowsOf(lots, record.id);
     const isins = liveIsins(rows);
-    const home = bondHomeOf(rows, record, demats, positionsOf);
-    let target = demats.find((demat) => demat.id === home) || null;
+    const home = bondHomeResult(rows, record, demats, positionsOf);
+    const printed = accountIdentity(record);
+    const clientKey = printed.ucid || printed.clientId;
+    let target = demats.find((demat) => demat.id === home.id) || null;
     // A printed demat number can name an account that holds none of the
-    // record's bonds. That is the no-account case, not an attach.
-    if (target && heldCount(target.id, isins, positionsOf) === 0) target = null;
+    // record's bonds. That is the no-account case, not an attach. A UCID or
+    // client code is a different fact: it is the same client, so it stands
+    // even before the first holdings report fills that demat.
+    if (target && home.reason !== "client"
+      && heldCount(target.id, isins, positionsOf) === 0) target = null;
     const targets = demats
-      .map((demat) => ({ demat, hits: heldCount(demat.id, isins, positionsOf) }))
-      .filter((row) => row.hits > 0)
-      .sort((a, b) => b.hits - a.hits)
+      .map((demat) => ({ demat, hits: heldCount(demat.id, isins, positionsOf),
+        identity: !!clientKey && !!identityMatch(printed, demat) }))
+      .filter((row) => row.hits > 0 || row.identity)
+      .sort((a, b) => Number(b.identity) - Number(a.identity) || b.hits - a.hits)
       .map((row) => row.demat);
     return { record, target, targets };
   });

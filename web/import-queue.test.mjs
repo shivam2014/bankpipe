@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { typeLabel, tail, sourceName, consequence, netConsequence, matchLine,
-  createProposal, importButtonLabel, waitingText, lockedAccountLine,
+  createLine, createProposal, importButtonLabel, waitingText, lockedAccountLine,
   passwordHint } from "./import-queue.js";
 
 test("a file is named by what it is, not by its extension", () => {
@@ -49,10 +49,22 @@ test("the consequence follows the chosen account, not the file alone", () => {
 });
 
 test("a match says how it was found, and a partial match says the score", () => {
-  assert.equal(matchLine({ identityKind: "BO ID" }), "BO ID match");
-  assert.equal(matchLine({ hits: 17, of: 17 }), "17 of 17 ISINs match");
-  assert.equal(matchLine({ hits: 1, of: 500 }), "1 of 500 ISINs match");
+  assert.equal(matchLine({ identityKind: "BO ID", printedDemat: "1200000000000001" }),
+    "This file names demat …0001, which is this account");
+  assert.equal(matchLine({ identityKind: "UCID", printedDemat: "" }), "UCID match");
+  assert.equal(matchLine({ hits: 17, of: 17 }), "No demat printed; 17 of 17 ISINs match");
+  assert.equal(matchLine({ hits: 1, of: 500 }), "No demat printed; 1 of 500 ISINs match");
+  assert.equal(matchLine({ hits: 5, of: 5, printedDemat: "9999000000000907" }),
+    "This file names demat …0907, which is not this account");
+  assert.equal(matchLine({ hits: 2, of: 5, basis: "bond" }),
+    "No demat printed; 2 of 5 bond names match");
   assert.equal(matchLine(null), "");
+});
+
+test("a demat that is not on file is named on the create option", () => {
+  assert.equal(createLine("9999000000000907"),
+    "This file names demat …0907, which is not on file");
+  assert.equal(createLine(""), "");
 });
 
 test("a proposed account is named by its source and its number", () => {

@@ -14,6 +14,7 @@ import { findHeaderRow, headerKey, headerMessage, cellText, readDate,
   looksLikeIsin } from "./table-schema.js";
 import { parseDate, parseDateDetail, parsePastDateDetail, pastPivot, growYear, isoFromParts, todayIso }
   from "./dates.js";
+import { normalizeDemat } from "./identity-ladder.js";
 
 const norm = (s) => cleanCell(s).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
@@ -127,8 +128,11 @@ function dematFrom(rows, header) {
   return "";
 }
 
-const IDENTITY_LABELS = { "name": "name", "pan": "pan", "phone": "phone",
-  "phone no": "phone", "email": "email", "demat account no": "demat" };
+const IDENTITY_LABELS = { "name": "name", "holder name": "name", "pan": "pan",
+  "phone": "phone", "phone no": "phone", "email": "email",
+  "demat account no": "demat", "demat account number": "demat",
+  "bo id": "boId", "bo id no": "boId", "client id": "clientId",
+  "client code": "clientId", "ucid": "ucid", "ucc": "ucid" };
 // The report preamble carries the holder's identity. It is kept in the encrypted
 // database so the portfolio is complete, and never shown in logs or diagnostics.
 function identityFrom(rows, header) {
@@ -145,6 +149,18 @@ function identityFrom(rows, header) {
     }
   }
   return out;
+}
+
+// One identity block for every report family: what the preamble prints, the
+// date it says, and the comparison key for the demat. The printed spelling is
+// kept so the create form shows the number as the holder saw it.
+function reportIdentity(rows, header, asOf, demat = "") {
+  const identity = identityFrom(rows, header);
+  if (demat) identity.demat = identity.demat || demat;
+  identity.asOf = asOf || "";
+  identity.holder = identity.name || "";
+  if (identity.demat) identity.dematKey = normalizeDemat(identity.demat);
+  return identity;
 }
 
 function metaDate(rows, header, label) {
@@ -265,9 +281,13 @@ function portfolioFromRows(matrix, fileName = "", sheet = "") {
     return { kind: "portfolio", fileName, rows: [], skipped, ambiguousDates, unreadable,
       error: `${tableWhere(where)}: no holdings were read.${detail}` };
   }
-  return { kind: "portfolio", fileName, demat: dematFrom(rows, header.index),
-    identity: identityFrom(rows, header.index),
-    asOf: metaDate(rows, header.index, "as of"),
+  const demat = dematFrom(rows, header.index);
+  const asOf = metaDate(rows, header.index, "as of")
+    || metaDate(rows, header.index, "as of date");
+  const identity = reportIdentity(rows, header.index, asOf, demat);
+  return { kind: "portfolio", fileName, demat,
+    identity, holder: identity.holder,
+    asOf,
     generated: metaDate(rows, header.index, "report generation date"),
     rows: out, skipped, ambiguousDates, unreadable, error: null };
 }
@@ -337,8 +357,10 @@ export function parseInvestmentReport(text, fileName = "") {
   } catch (error) {
     return { kind: "investment", fileName, rows: [], ...refusalResult(error) };
   }
-  return { kind: "investment", fileName, asOf: asOfFrom(rows, header.index),
-    identity: identityFrom(rows, header.index),
+  const asOf = asOfFrom(rows, header.index);
+  const identity = reportIdentity(rows, header.index, asOf);
+  return { kind: "investment", fileName, asOf,
+    identity, holder: identity.holder,
     rows: out, ambiguousDates, error: null };
 }
 
@@ -619,11 +641,13 @@ export function parseTransactionReport(text, fileName = "") {
       error: `${tableWhere(where)}: ${unidentified} row${unidentified === 1 ? " has" : "s have"} `
         + "no readable ISIN or transaction type, so no trade could be identified." };
   }
+  const demat = dematFrom(rows, header.index);
+  const identity = reportIdentity(rows, header.index, "", demat);
   return { kind: "transactions", fileName,
     // The demat is printed in the preamble, above the table. It is the account
     // the settled trades belong to, so the import can place the file without a
     // second report naming it.
-    demat: dematFrom(rows, header.index),
+    demat, identity, holder: identity.holder,
     rows: out, skipped, cancelled, ambiguousDates, error: null };
 }
 

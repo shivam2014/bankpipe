@@ -751,6 +751,37 @@ test("a cost portfolio resolves to its demat by link, number, then ISIN overlap"
     demats, positionsOf), "");
 });
 
+test("a UCID the demat carries outranks a larger overlap", () => {
+  const demats = [
+    { id: "d1", category: "demat", number: "IN99990001344321",
+      meta: JSON.stringify({ ucid: "9990001" }) },
+    { id: "d2", category: "demat", number: "IN99990005344322" },
+  ];
+  const positionsOf = new Map([
+    ["d1", []],
+    ["d2", [1, 2, 3, 4, 5].map((n) => ({ security_id: `INE0000000${n}` }))],
+  ]);
+  const lots = [1, 2, 3, 4, 5].map((n) => ({ security_id: `INE0000000${n}` }));
+  assert.deepEqual(bondHomeResult(lots,
+    { id: "p1", meta: JSON.stringify({ ucid: "9990001" }) }, demats, positionsOf),
+  { id: "d1", reason: "client" },
+  "the client key names the account even though another demat holds the bonds");
+});
+
+test("a UCID carried by two demats is a choice, not a home", () => {
+  const demats = [
+    { id: "d1", category: "demat", number: "IN99990001344321",
+      meta: JSON.stringify({ ucid: "9990001" }) },
+    { id: "d2", category: "demat", number: "IN99990005344322",
+      meta: JSON.stringify({ ucid: "9990001" }) },
+  ];
+  const positionsOf = new Map([["d1", []], ["d2", []]]);
+  assert.deepEqual(bondHomeResult([], { id: "p1",
+    meta: JSON.stringify({ ucid: "9990001" }) }, demats, positionsOf),
+  { id: "", reason: "ambiguous" },
+  "one client can own several demats, so the app asks");
+});
+
 test("one shared bond in a larger portfolio is not a home", () => {
   const isin = (n) => `INE0000000${String(n).padStart(2, "0")}`;
   const demats = [{ id: "d1", category: "demat", number: "IN99990001344321" },

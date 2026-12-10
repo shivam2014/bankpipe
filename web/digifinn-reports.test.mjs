@@ -89,6 +89,31 @@ test("portfolio identity is read from the preamble", () => {
   assert.equal(p.identity.phone, "9999999999");
   assert.equal(p.identity.email, "test@example.com");
   assert.equal(p.identity.demat, "1201000000000000");
+  assert.equal(p.identity.asOf, "2026-10-26");
+  assert.equal(p.identity.dematKey, "1201000000000000");
+  assert.equal(p.holder, "TEST USER");
+});
+
+test("the preamble identity keeps every account key it prints", () => {
+  const text = `"DIGIFINN - HOLDINGS REPORT"
+"Name","TEST HOLDER ONE"
+"Demat Account No.","1200 0000 0000 0001"
+"BO ID","IN99990000123456"
+"UCID","9990001"
+"PAN","ABCDE1234F"
+"As Of","26 Oct 2026"
+"ISIN","Bond Name","Purchase date","Qty","Investment Value (₹)"
+"INE000000001","10.00% TEST BOND A 31 DEC 2030","23-Oct-2026","10","100000.00"
+`;
+  const p = parsePortfolioReport(text);
+  assert.equal(p.identity.demat, "1200 0000 0000 0001",
+    "the printed spelling stays for the account form");
+  assert.equal(p.identity.dematKey, "1200000000000001",
+    "comparison reads the letters and digits alone");
+  assert.equal(p.identity.boId, "IN99990000123456");
+  assert.equal(p.identity.ucid, "9990001");
+  assert.equal(p.identity.asOf, "2026-10-26");
+  assert.equal(p.identity.holder, "TEST HOLDER ONE");
 });
 
 test("portfolio parser reads only the table and keeps the demat number", () => {

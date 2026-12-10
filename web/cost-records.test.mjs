@@ -149,6 +149,39 @@ test("the demat holding most of the record's ISINs is the target", () => {
   assert.equal(tasks[0].target.id, "demat-two");
 });
 
+test("a UCID the demat carries is the target, not the larger ISIN overlap", () => {
+  const ucid = "9990001";
+  const called = { ...dematOne, meta: meta({ ucid }) };
+  const orphan = record("cost-ucid", { meta: { ucid } });
+  const tasks = costRecordTasks({
+    assets: [called, dematTwo, orphan],
+    lots: new Map([["cost-ucid",
+      [lot("INE999900001"), lot("INE999900002"), lot("INE999900003")]]]),
+    positions: positions([
+      ["demat-one", []],
+      ["demat-two", [lot("INE999900001"), lot("INE999900002"),
+        lot("INE999900003")]],
+    ]),
+  });
+  assert.equal(tasks[0].target.id, "demat-one");
+  assert.equal(tasks[0].target, called);
+});
+
+test("two demats carrying one UCID are a choice, not a chosen home", () => {
+  const ucid = "9990001";
+  const one = { ...dematOne, meta: meta({ ucid }) };
+  const two = { ...dematTwo, meta: meta({ ucid }) };
+  const orphan = record("cost-ucid-split", { meta: { ucid } });
+  const tasks = costRecordTasks({
+    assets: [one, two, orphan],
+    lots: new Map([["cost-ucid-split", [lot("INE999900001")]]]),
+    positions: positions([["demat-one", []], ["demat-two", []]]),
+  });
+  assert.equal(tasks[0].target, null);
+  assert.deepEqual(tasks[0].targets.map((demat) => demat.id),
+    ["demat-one", "demat-two"]);
+});
+
 test("a zero-unit or disposed row does not make a demat a home", () => {
   const orphan = record("cost-closed");
   const tasks = costRecordTasks({

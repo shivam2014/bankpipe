@@ -7,12 +7,13 @@ import { detectImportFile, snapshotAsOf, compareAsOf, parseTradebook,
   planImportChains, movementGate, statementAccounts, movementAccountGap,
   importWarningDigest, dedupeImportFiles, duplicateFileLabel, brokerDematAccounts,
   importNoWorkCopy, nextAccountMeta, importAccountSummary, planNetChange,
-  applyBrokerStatement } from "./import-flow.js";
+  applyBrokerStatement, matchPayoutAccount } from "./import-flow.js";
 import { casReplacePlan } from "./cas-apply.js";
 import { casRoute } from "./cas.js";
 import { parseZerodhaHoldings } from "./zerodha.js";
 import { rowsFromCsv, parseStatement } from "./parse.js";
 import { parsePortfolioReport, parseTransactionReport } from "./digifinn-reports.js";
+import { matchLine, createProposal } from "./import-queue.js";
 
 // Synthetic identifiers only. The real files are never committed.
 const isin = (n) => `INE${String(n).padStart(9, "0")}`;
@@ -385,11 +386,12 @@ test("an identity match names the account even with no overlapping ISIN", () => 
   assert.equal(accountMatches(file, accounts).attachId, "demat-1");
 });
 
-test("a printed demat leaves an overlapping account as a candidate to choose", () => {
+test("a printed demat leaves an overlapping account as a candidate, not a answer", () => {
   // A holdings file prints demat …0907, and every one of its 16 ISINs sits on a
   // Motilal account whose only key is UCID 9990001. The UCID names the client,
   // not this demat, so the overlap is not an identity. The demat is evidence on
-  // the option: it blocks the silent target, never the candidacy.
+  // the option: it blocks the silent target, and the file names an account that
+  // is not on file instead of recommending the closest one.
   const demat = "9999000000000907";
   const rows = Array.from({ length: 16 }, (_, i) => ({ isin: other(i + 1) }));
   const motilal = { id: "motilal-1", label: "Demat · Motilal Oswal · UCID 9990001",
@@ -403,7 +405,8 @@ test("a printed demat leaves an overlapping account as a candidate to choose", (
   assert.equal(result.matches[0].id, "motilal-1");
   assert.equal(result.matches[0].hits, 16);
   assert.equal(result.matches[0].identity, false);
-  assert.equal(result.bestId, "motilal-1", "the best overlap is recommended");
+  assert.equal(result.bestId, "", "the best overlap is not the account the file names");
+  assert.equal(result.createDemat, demat, "Create is offered with the printed demat");
   assert.equal(result.attachId, "", "a different demat never becomes the automatic target");
   assert.equal(result.identityId, "");
 });
@@ -426,6 +429,60 @@ test("a matching demat is recommended over a larger overlap", () => {
   assert.equal(result.bestId, "demat-0907");
   assert.ok(result.matches.some((match) => match.id === "demat-other"
     && match.hits === 16), "the larger overlap stays visible beside the identity");
+});
+
+// The two demats hold the same five bonds. The file names the first, which has
+// only three of them. The second holds all five and must not win.
+const SAME_FIVE = () => Array.from({ length: 5 }, (_, i) => ({ isin: other(i + 1) }));
+const bondDemat = (id, number, rows) => ({ id, label: `Demat · ${id} · …${number.slice(-4)}`,
+  category: "demat", subtype: "equity", number,
+  holdings: rows.map((row) => ({ security_id: row.isin })) });
+
+test("a printed demat wins over the same bonds on another demat", () => {
+  const rows = SAME_FIVE();
+  const printed = "1200000000000001";
+  const named = bondDemat("demat-a", printed, rows.slice(0, 3));
+  const larger = bondDemat("demat-b", "1200000000000002", rows);
+  const result = accountMatches({ accountKey: printed, accountKind: "bo",
+    family: "digifinn", rows }, [larger, named]);
+  assert.equal(result.attachId, "demat-a");
+  assert.equal(result.bestId, "demat-a");
+  assert.equal(result.matches[0].identityKind, "BO ID");
+  assert.equal(result.matches[0].printedDemat, printed);
+  assert.equal(matchLine(result.matches[0]),
+    "This file names demat …0001, which is this account");
+  assert.ok(result.matches.some((match) => match.id === "demat-b"
+    && match.hits === 5), "the larger overlap stays a candidate");
+});
+
+test("a file with no demat ranks by overlap and says so", () => {
+  const rows = SAME_FIVE();
+  const all = bondDemat("demat-all", "1200000000000002", rows);
+  const partial = bondDemat("demat-partial", "1200000000000001", rows.slice(0, 1));
+  const result = accountMatches({ family: "digifinn", rows }, [partial, all]);
+  assert.equal(result.attachId, "demat-all");
+  assert.equal(result.bestId, "demat-all");
+  assert.equal(result.matches[0].printedDemat, "");
+  assert.equal(matchLine(result.matches[0]),
+    "No demat printed; 5 of 5 ISINs match");
+});
+
+test("a demat not on file offers Create and never recommends an overlap", () => {
+  const rows = SAME_FIVE();
+  const printed = "9999000000000907";
+  const overlap = bondDemat("demat-other", "1200000000000002", rows);
+  const result = accountMatches({ accountKey: printed, accountKind: "bo",
+    family: "digifinn", rows }, [overlap]);
+  assert.equal(result.attachId, "");
+  assert.equal(result.bestId, "", "the overlap is not the account the file names");
+  assert.equal(result.identityId, "");
+  assert.equal(result.createDemat, printed);
+  assert.equal(result.matches[0].id, "demat-other",
+    "the overlap stays visible as a candidate");
+  assert.equal(matchLine(result.matches[0]),
+    "This file names demat …0907, which is not this account");
+  assert.equal(createProposal({ family: "digifinn", key: result.createDemat }),
+    "Create DigiFinn demat …0907");
 });
 
 test("a keyless file recommends its largest overlap without attaching a weak one", () => {
@@ -538,6 +595,7 @@ const bundleFile = (kind, extra = {}) => ({
   kind, name: extra.name || `${kind}.csv`, accountKey: extra.accountKey || "",
   accountKind: extra.accountKind || "", asOf: extra.asOf || "2026-10-26",
   rows: extra.rows || [], trades: extra.trades || [], base: extra.base,
+  parsed: extra.parsed || null,
   firstBuyByIsin: extra.firstBuyByIsin || {},
   firstBuyBySymbol: extra.firstBuyBySymbol || {},
   termsByIsin: extra.termsByIsin || [], termsByLabel: extra.termsByLabel || [],
@@ -627,6 +685,29 @@ test("optional files with no base warn instead of pretending to import", () => {
   assert.equal(bundles.length, 1);
   assert.equal(bundles[0].ready, false);
   assert.match(bundles[0].warnings.join(" "), /holdings report/i);
+});
+
+test("a cashflow file follows its holdings file, and ranks by ISIN when alone", () => {
+  const flow = (isin) => bundleFile("digifinn-cashflow", {
+    name: "cashflow.csv", asOf: "",
+    parsed: { groups: [{ isin, frequency: "Monthly", interest_date: "2026-11-18",
+      amount_paise: 100000, units: 10 }] },
+  });
+  const together = groupBundles([digiPortfolio(DEMAT_A, 1), flow(other(1))]);
+  assert.equal(together.length, 1);
+  assert.equal(together[0].accountKey, DEMAT_A,
+    "the file with no owner follows the holdings report beside it");
+  assert.equal(together[0].payout, null, "the schedule enriches the holding, not a second account");
+  const alone = groupBundles([flow(other(1))]);
+  assert.equal(alone.length, 1);
+  assert.equal(alone[0].accountKey, "", "a schedule alone names no account");
+  const match = matchPayoutAccount({
+    groups: alone[0].payout.groups,
+    accounts: [{ id: "demat-a", label: "Demat · A", category: "demat",
+      subtype: "equity", number: DEMAT_A,
+      holdings: [{ security_id: other(1), category: "bond", quantity: 10 }] }],
+  });
+  assert.equal(match.attachId, "demat-a", "with no owner the ISINs rank the account");
 });
 
 const DEMAT_A = "1200000000000001";

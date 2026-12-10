@@ -5,6 +5,7 @@
 
 import { yearsBetween } from "./finance.js";
 import { boId } from "./bo-id.js";
+import { accountIdentity } from "./identity-ladder.js";
 import { isoDay, isoFromParts, parseDate, todayIso } from "./dates.js";
 
 // A disposal is history. Only a live bond participates in a link, a reconcile
@@ -189,10 +190,12 @@ const hasUnits = (row) => row?.quantity === null || row?.quantity === undefined
 
 /**
  * The demat account a bond portfolio feeds. The explicit link wins, then the
- * demat number the portfolio names, then a demat that holds most of its ISINs.
- * A number the portfolio names is a declaration, not a hint: when it is not on
- * file the statement is missing, and an overlap with another demat must not
- * stand in for it, or that account's gap is reported on a stranger's page.
+ * demat number the portfolio names, then a UCID or client code a demat carries,
+ * then a demat that holds most of its ISINs. A number the portfolio names is a
+ * declaration, not a hint: when it is not on file the statement is missing, and
+ * an overlap with another demat must not stand in for it, or that account's gap
+ * is reported on a stranger's page. A UCID is a client key, so one demat
+ * carrying it is the home and two make it a question.
  * The overlap is counted over distinct ISINs, so a portfolio with several lots
  * of one bond cannot outvote two other bonds. An overlap is a home only when
  * one demat holds more than half of the portfolio's live ISINs; a single shared
@@ -202,17 +205,27 @@ const hasUnits = (row) => row?.quantity === null || row?.quantity === undefined
  * @param {object} asset a bond portfolio
  * @param {Array<object>} demats
  * @param {Map<string, Array<object>>} positionsOf
- * @returns {{id: string, reason: "linked"|"number"|"overlap"|"ambiguous"|"named-missing"|"none"}}
+ * @returns {{id: string, reason: "linked"|"number"|"client"|"overlap"|"ambiguous"|"named-missing"|"none"}}
  */
 export function bondHomeResult(lots, asset, demats, positionsOf) {
   const meta = assetMeta(asset);
   if (meta.linked_asset && demats.some((d) => d.id === meta.linked_asset)) {
     return { id: meta.linked_asset, reason: "linked" };
   }
-  const wanted = boId(meta.demat || asset?.number || "").boId;
-  if (wanted) {
-    const hit = demats.find((d) => boId(d.number).boId === wanted);
+  const printed = accountIdentity({ ...asset, meta });
+  if (printed.demat) {
+    const hit = demats.find((d) => accountIdentity(d).demat === printed.demat);
     return hit ? { id: hit.id, reason: "number" } : { id: "", reason: "named-missing" };
+  }
+  // A UCID or client code reaches only an account that carries the same key.
+  // One is the home; two are the same person's demats and the app asks.
+  const clientKey = printed.ucid ? "ucid" : printed.clientId ? "clientId" : "";
+  if (clientKey) {
+    const hits = demats.filter((demat) => accountIdentity(demat)[clientKey]
+      === printed[clientKey]);
+    if (hits.length === 1) return { id: hits[0].id, reason: "client" };
+    if (hits.length > 1) return { id: "", reason: "ambiguous" };
+    return { id: "", reason: "named-missing" };
   }
   const isins = new Set();
   for (const lot of lots || []) {

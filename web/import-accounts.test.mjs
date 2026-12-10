@@ -330,6 +330,20 @@ test("the CAS resolver asks the matcher for depository targets only", () => {
   assert.doesNotMatch(broker, /forCas/, "a broker file keeps the wider list");
 });
 
+test("the import card prints the shared identity line and create reason", () => {
+  const evidence = between("function bpImportChoiceEvidence",
+    "function bpImportSuggestedId");
+  assert.match(evidence, /matchLine\(match\)/,
+    "the card reads the same reason function the tests exercise");
+  const broker = between("function bpImportResolveBroker", "function bpImportResolveCas");
+  assert.match(broker, /bundle\.createNumber = bundle\.match\.createDemat/,
+    "the resolver carries the demat a missing account should be created with");
+  const radio = between("function bpImportAccountRadioRowHtml",
+    "function bpImportAccountRadioListHtml");
+  assert.match(radio, /createLine\(bundle\.createNumber\)/,
+    "the create row says the file names a demat not on file");
+});
+
 test("a broker file attaches or creates only on the shared match rule", () => {
   const broker = between("function bpImportResolveBroker", "function bpImportResolveCas");
   assert.match(broker, /bundle\.match\.attachId/, "the broker resolver uses the shared attach id");
@@ -883,15 +897,16 @@ test("the pending account chooser is a preselected radio list with one press", (
 });
 
 test("the radio row keeps identity and broker evidence", () => {
-  const evidence = between("function bpImportAccountRadioEvidence",
+  const radio = between("function bpImportAccountRadioEvidence",
     "function bpImportPendingTargetId");
-  assert.match(evidence, /if \(match\.identityKind\) return `\$\{match\.identityKind\} match`/,
+  assert.match(radio, /bpImportChoiceEvidence\(match\)/,
+    "the radio row reads the shared evidence line");
+  const evidence = between("function bpImportChoiceEvidence",
+    "function bpImportSuggestedId");
+  assert.match(evidence, /matchLine\(match\)/,
     "a client ID, BO ID or UCID match is named");
-  assert.match(evidence, /match\.brokerAccount && !match\.hits/,
+  assert.match(evidence, /Filed under this broker/,
     "a broker account with no overlap is named as such");
-  assert.match(evidence, /Filed under this broker/);
-  assert.match(evidence, /ISIN\$\{match\.of === 1 \? "" : "s"\} match/);
-  assert.match(evidence, /bond name\$\{match\.of === 1 \? "" : "s"\} match/);
   assert.match(evidence, /No ISINs or bond names match/);
 });
 

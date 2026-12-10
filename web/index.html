@@ -1889,6 +1889,7 @@ import { casAccountAsOf, casClosedRow, casCostedImportHoldings, casDematRows,
 import { casConfirmHtml } from "./cas-confirm.js";
 import { casSoldLines, soldHoldingsHtml, splitHoldings } from "./sold-view.js";
 import { boId } from "./bo-id.js";
+import { parsedFileIdentity } from "./identity-ladder.js";
 import { duplicateFundPositions, folioAdoptionPlan, folioKey, folioOwnership,
   folioTail, isFolioAccount, normalizeFolio } from "./folio.js";
 import { guessKind, sniffKind, IMPORT_KINDS, IMPORT_KIND_LABEL } from "./import-kind.js";
@@ -1907,7 +1908,8 @@ import { detectImportFile, groupBundles, groupResolvedPlans, accountMatches, pla
 import { applyHoldingsFile, holdingsKeptDetail } from "./holdings-file.js";
 import { offersPasswordRetry, passwordFailure, PDF_PASSWORD_WRONG }
   from "./import-password.js";
-import { typeLabel, tail, sourceName, consequence, matchLine, createProposal,
+import { typeLabel, tail, sourceName, consequence, matchLine, createLine,
+  createProposal,
   importButtonLabel, waitingText, lockedAccountLine, passwordHint, netConsequence }
   from "./import-queue.js";
 import { KEEP_OPTIONS, readKeep, selectedKeys, allSelected, toggleKey } from "./snapshots.js";
@@ -7818,6 +7820,7 @@ function bpImportResolveBroker(bundle) {
     accountKey: bundle.accountKey, accountKind: bundle.accountKind,
     family: bundle.family, rows: bundle.rows,
   }, accounts);
+  bundle.createNumber = bundle.match.createDemat || "";
   // A demat already filed under this broker is a candidate even when the file
   // carries no client ID and no ISIN it names is on that account. Creating a
   // broker-only account beside it is the duplicate this offer prevents. The
@@ -9493,6 +9496,15 @@ function bpImportAccountCandidates(bundle, { forCas = false, target = null } = {
   return out;
 }
 
+function bpImportChoiceEvidence(match) {
+  const line = matchLine(match);
+  if (line) return line;
+  const parts = [];
+  if (match.brokerAccount) parts.push("Filed under this broker");
+  else if (match.of) parts.push("No ISINs or bond names match");
+  else parts.push("No holdings to compare");
+  return parts.join(" · ");
+}
 // A create option never invents a depository participant. The chooser's New
 // account row names only what it would hold.
 function bpImportSuggestedId(bundle, { forCas = false, target = null } = {}) {
@@ -9559,16 +9571,7 @@ function bpImportAccountRadioChoice(bundle) {
 }
 
 function bpImportAccountRadioEvidence(match) {
-  if (match.identityKind) return `${match.identityKind} match`;
-  const parts = [];
-  if (match.brokerAccount && !match.hits) parts.push("Filed under this broker");
-  else if (match.hits && match.basis === "bond") {
-    parts.push(`${match.hits} of ${match.of} bond name${match.of === 1 ? "" : "s"} match`);
-  } else if (match.hits) {
-    parts.push(`${match.hits} of ${match.of} ISIN${match.of === 1 ? "" : "s"} match`);
-  } else if (match.of) parts.push("No ISINs or bond names match");
-  else parts.push("No holdings to compare");
-  return parts.join(" · ");
+  return bpImportChoiceEvidence(match);
 }
 
 // The radio list preselects one row. The person's pick survives a re-render;
@@ -9611,7 +9614,8 @@ function bpImportAccountRadioRowHtml({ bundle, planKey, choiceKey = bundle.key,
   const name = creating ? "New account"
     : (match.label || match.account?.label || "Account");
   const meta = creating
-    ? `${rowCount} holding${rowCount === 1 ? "" : "s"}`
+    ? [createLine(bundle.createNumber),
+      `${rowCount} holding${rowCount === 1 ? "" : "s"}`].filter(Boolean).join(" · ")
     : bpImportAccountRadioEvidence(match);
   const id = creating ? "__create__" : match.id;
   const pick = settled
@@ -10558,8 +10562,9 @@ async function bpImportInboxReadOne(entry) {
         entry.kind = detected.kind;
         entry.broker = "digifinn";
         entry.asOf = parsed.asOf;
-        entry.accountKey = parsed.demat || "";
-        entry.accountKind = parsed.demat ? "bo" : "";
+        const placed = parsedFileIdentity(parsed);
+        entry.accountKey = placed.accountKey;
+        entry.accountKind = placed.accountKind;
         entry.rows = bpImportDigiFinnRows(parsed);
       } else if (detected.kind === "digifinn-investment") {
         const parsed = parseInvestmentReport(body, entry.name);
@@ -10591,8 +10596,9 @@ async function bpImportInboxReadOne(entry) {
         entry.broker = "digifinn";
         // The preamble names the demat. The trades carry their own dates, so
         // this file can attach to its account without a portfolio beside it.
-        entry.accountKey = parsed.demat || "";
-        entry.accountKind = parsed.demat ? "bo" : "";
+        const placed = parsedFileIdentity(parsed);
+        entry.accountKey = placed.accountKey;
+        entry.accountKind = placed.accountKind;
         entry.trades = parsed.rows.map((row) => ({
           isin: row.isin, label: row.label, date: row.date, type: row.type,
           quantity: row.quantity, pricePaise: row.price_paise,
@@ -10701,8 +10707,9 @@ async function bpImportInboxReadOne(entry) {
         entry.kind = detected.kind;
         entry.broker = "digifinn";
         entry.asOf = parsed.asOf;
-        entry.accountKey = parsed.demat || "";
-        entry.accountKind = parsed.demat ? "bo" : "";
+        const placed = parsedFileIdentity(parsed);
+        entry.accountKey = placed.accountKey;
+        entry.accountKind = placed.accountKind;
         entry.rows = bpImportDigiFinnRows(parsed);
       } else if (detected.kind === "digifinn-cashflow") {
         const parsed = parseUpcomingCashflowMatrix(detectedSheet, entry.name);

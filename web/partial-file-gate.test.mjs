@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { parsePortfolioReport } from "./digifinn-reports.js";
 import { parseZerodhaHoldings, parseZerodhaHoldingsSheets } from "./zerodha.js";
 import { detectImportFile } from "./import-flow.js";
+import { parsedFileIdentity } from "./identity-ladder.js";
 import { KITE_CONSOLE_SHEETS } from "./fixtures/import/samples.mjs";
 
 const require = createRequire(import.meta.url);
@@ -63,7 +64,7 @@ async function runInboxRead(entry, state) {
   const factory = new Function(
     "bpImportInboxState", "bpImportInboxStatus", "detectImportFile",
     "parsePortfolioReport", "parseZerodhaHoldingsSheets", "passwordFailure",
-    "unreadableMessage", "XLSX",
+    "unreadableMessage", "parsedFileIdentity", "XLSX",
     `${sheet}\n${builders}\n${gate}\n${read}\nreturn bpImportInboxReadOne;`,
   );
   const readOne = factory(
@@ -74,6 +75,7 @@ async function runInboxRead(entry, state) {
     parseZerodhaHoldingsSheets,
     () => null,
     unreadableMessage,
+    parsedFileIdentity,
     XLSX,
   );
   await readOne(entry);

@@ -117,16 +117,35 @@ export function consequence({ kind = "", rows = [], parsed = null,
   return `${count.toLocaleString("en-IN")} holding${count === 1 ? "" : "s"}`;
 }
 
-// How the account was found. Only a real match gets this line; a target the
-// person chose or the account page supplied says "Goes to".
+// How the account was found. A printed demat is named as the account it was
+// compared with; a file with no demat says why the overlap is the evidence.
 export function matchLine(match, identityKind = "") {
   if (!match) return "";
   const kind = String(match.identityKind || identityKind || "");
+  const printed = String(match.printedDemat || "");
+  if (kind === "BO ID") {
+    return printed
+      ? `This file names demat ${tail(printed)}, which is this account`
+      : "BO ID match";
+  }
   if (kind) return `${kind} match`;
   const hits = Number(match.hits || 0);
   const of = Number(match.of || 0);
-  if (hits && of) return `${hits} of ${of} ISIN${of === 1 ? "" : "s"} match`;
+  if (hits && of) {
+    if (printed) {
+      return `This file names demat ${tail(printed)}, which is not this account`;
+    }
+    const noun = match.basis === "bond"
+      ? `bond name${of === 1 ? "" : "s"}` : `ISIN${of === 1 ? "" : "s"}`;
+    return `No demat printed; ${hits} of ${of} ${noun} match`;
+  }
   return "";
+}
+
+// A create option for a printed demat says why nothing on file could take it.
+export function createLine(demat = "") {
+  return demat
+    ? `This file names demat ${tail(demat)}, which is not on file` : "";
 }
 
 // The row's proposal when nothing on file is a match. The name is the broker or
