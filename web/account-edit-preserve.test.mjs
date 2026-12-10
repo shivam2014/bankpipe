@@ -417,6 +417,29 @@ test("a bank number that reads as a BO ID does not derive depository ids",
     assert.equal(row.client_id, "00001234");
   });
 
+test("a reopen does not give a bank a depository identity", async () => {
+  const old = new SQL.Database();
+  old.run("CREATE TABLE account(id TEXT PRIMARY KEY, label TEXT, bank TEXT,"
+    + " number TEXT, holder TEXT, city TEXT, type TEXT)");
+  old.run("INSERT INTO account(id,label,number,type)"
+    + " VALUES('bank-16','Bank','9999000000001234','savings')");
+  old.run("INSERT INTO account(id,label,number,type)"
+    + " VALUES('demat-16','Demat','IN30047612345678','demat')");
+
+  const store = makeStore(SQL, null);
+  await store.open(old.export());
+
+  const bank = store.query("SELECT * FROM account WHERE id='bank-16'")[0];
+  assert.equal(bank.bo_id, null, "a bank row keeps no BO ID");
+  assert.equal(bank.dp_id, null);
+  assert.equal(bank.client_id, null);
+
+  const demat = store.query("SELECT * FROM account WHERE id='demat-16'")[0];
+  assert.equal(demat.bo_id, "IN30047612345678", "a demat row still derives");
+  assert.equal(demat.dp_id, "IN300476");
+  assert.equal(demat.client_id, "12345678");
+});
+
 test("updateAccount leaves the columns it is not given alone", async () => {
   const store = makeStore(SQL, null);
   await store.open();

@@ -127,20 +127,6 @@ function migrate(conn) {
   for (const [name, type] of add) {
     if (!have.has(name)) conn.run(`ALTER TABLE account ADD COLUMN ${name} ${type}`);
   }
-  // A demat account's identity is the BO ID the depository prints, not the
-  // string a person typed. Fill it once from whatever number the account already
-  // holds; a client code stays unset rather than becoming an identity.
-  try {
-    const rows = conn.exec(
-      "SELECT id, number FROM account WHERE bo_id IS NULL OR bo_id = ''");
-    for (const [id, number] of (rows[0]?.values || [])) {
-      const idn = boId(number);
-      if (idn.kind === "bo") {
-        conn.run("UPDATE account SET bo_id=?, dp_id=?, client_id=? WHERE id=?",
-          [idn.boId, idn.dpId, idn.clientId, id]);
-      }
-    }
-  } catch {}
   conn.run(`UPDATE account SET category = CASE
       WHEN type IN ('savings','current') OR type IS NULL OR type = '' THEN 'bank'
       WHEN type = 'fd' THEN 'fd'
@@ -153,6 +139,22 @@ function migrate(conn) {
     WHERE category IS NULL OR category = ''`);
   conn.run(`UPDATE account SET subtype = type
     WHERE (subtype IS NULL OR subtype = '') AND type IS NOT NULL`);
+  // A depository account's identity is the BO ID the depository prints, not the
+  // string a person typed. Fill it once, after the category fill, for demat and
+  // bonds only. A bank's 16-digit number only has the same shape, and a client
+  // code stays unset rather than becoming an identity.
+  try {
+    const rows = conn.exec(
+      "SELECT id, number FROM account WHERE category IN ('demat','bonds')"
+      + " AND (bo_id IS NULL OR bo_id = '')");
+    for (const [id, number] of (rows[0]?.values || [])) {
+      const idn = boId(number);
+      if (idn.kind === "bo") {
+        conn.run("UPDATE account SET bo_id=?, dp_id=?, client_id=? WHERE id=?",
+          [idn.boId, idn.dpId, idn.clientId, id]);
+      }
+    }
+  } catch {}
 
   // Holdings gained rating, payout frequency and purchase yield so the bond
   // table can sort and explain the cashflow without a second lookup.
