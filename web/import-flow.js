@@ -1320,8 +1320,15 @@ export function accountMatches(file, accounts = [], { forCas = false } = {}) {
   // Two accounts carrying one printed demat are already a duplicate the person
   // has to resolve. Picking either would be a silent choice between them.
   const dematTie = dematIdentity && identityHits.length > 1;
-  const tie = dematTie || (matches.length > 1 && !matches[0].identity && !matches[1].identity
-    && matches[0].hits === matches[1].hits);
+  // A UCID or client key can name more than one account, and the same value
+  // can sit under different fields. More than one key match is a question too.
+  // A folio is different: its AMC breaks the tie, and the match already sorts
+  // the named AMC first.
+  const keyTie = !dematIdentity && identity?.kind !== "folio"
+    && identityHits.length > 1;
+  const tie = dematTie || keyTie
+    || (matches.length > 1 && !matches[0].identity && !matches[1].identity
+      && matches[0].hits === matches[1].hits);
   const top = matches[0] || null;
   const share = top && top.of ? top.hits / top.of : 0;
   // One attach rule for both report families. A file's BO ID, UCID or client ID
@@ -1351,7 +1358,7 @@ export function accountMatches(file, accounts = [], { forCas = false } = {}) {
     } else if (top.hits > 0 && enough) attachId = top.id;
   }
   return {
-    matches, total: wantedRows.length, tie, printedDemat,
+    matches, total: wantedRows.length, tie, keyTie, printedDemat,
     dematMissing: dematIdentity && !identityHits.length && !identityFills.length,
     createDemat,
     // The recommendation is an account with positive evidence, never the first
@@ -1361,7 +1368,7 @@ export function accountMatches(file, accounts = [], { forCas = false } = {}) {
     bestId: !tie && top && (top.identity || (!dematIdentity && top.hits > 0))
       ? top.id : "",
     attachId,
-    identityId: top && top.identity && !dematTie ? top.id : "",
+    identityId: top && top.identity && !tie ? top.id : "",
   };
 }
 

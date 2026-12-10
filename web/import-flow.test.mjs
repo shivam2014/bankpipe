@@ -343,6 +343,22 @@ test("a printed UCID finds a key left in the demat field", () => {
   assert.equal(result.matches[0].identityKind, "UCID");
 });
 
+test("two accounts matching one printed key are a tie, not a silent pick", () => {
+  const accounts = [
+    { id: "called", label: "Demat · Called", category: "demat", subtype: "equity",
+      number: "", meta: meta({ ucid: "TEST500" }), holdings: [] },
+    { id: "client", label: "Demat · Client", category: "demat", subtype: "equity",
+      number: "", meta: meta({ clientKey: "TEST500" }), holdings: [] },
+  ];
+  const result = accountMatches({ accountKey: "TEST500", accountKind: "ucid",
+    family: "motilal", rows: [] }, accounts);
+  assert.equal(result.matches.length, 2);
+  assert.equal(result.tie, true);
+  assert.equal(result.attachId, "", "neither account is the automatic target");
+  assert.equal(result.bestId, "", "neither account is the recommendation");
+  assert.equal(result.identityId, "", "neither account is the identity answer");
+});
+
 test("an account with no overlapping ISIN still appears when the file names it", () => {
   const file = { accountKey: "1200000012345678", accountKind: "bo", rows: [] };
   const result = accountMatches(file, accountsForMatch);

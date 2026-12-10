@@ -874,6 +874,45 @@ test("the pending chooser asks once, in body ink", () => {
   assert.match(html, /\.import-row-note\.prompt\{[^}]*color:var\(--ink\)/);
 });
 
+test("a key tie asks and preselects neither account", () => {
+  const source = between("function bpImportSuggestedId",
+    "function bpImportAccountMenuHtml");
+  const state = { pendingTargets: {} };
+  const matches = [
+    { id: "called", label: "Demat · Called", evidence: "UCID match", holdings: [] },
+    { id: "client", label: "Demat · Client", evidence: "UCID match", holdings: [] },
+  ];
+  const bundle = { key: "motilal:TEST500", family: "motilal", payout: false,
+    rows: [{ isin: isin(1) }], createOffered: true, targetId: "",
+    match: { attachId: "", bestId: "", keyTie: true, tie: true,
+      matches, total: 1 } };
+  const page = new Function("bpImportInboxState", "bpImportAccountCandidates",
+    "bpImportFileIsins", "esc", "jsArg", "matchLine", "createLine",
+    "bpImportAttachLabel", "bpImportAccountRow", "isDepositoryAccount",
+    "isFolioAccount", "bpImportChoiceEvidence",
+    `${source}
+     return { bpImportSuggestedId, bpImportPendingTargetId,
+       bpImportAccountRadioListHtml };`)(
+    () => state, () => matches, () => new Set([isin(1)]),
+    (value) => String(value), (value) => JSON.stringify(value), () => "",
+    () => "", (match) => match.label, () => null, () => true, () => false,
+    (match) => match.evidence || "");
+  assert.equal(page.bpImportSuggestedId(bundle), "",
+    "a key tie recommends nobody");
+  assert.equal(page.bpImportPendingTargetId(bundle, { matches }), "",
+    "a key tie preselects neither account");
+  const card = page.bpImportAccountRadioListHtml(bundle, "plan",
+    { matches, suggested: "", createOffered: false, rowCount: 0 });
+  assert.equal((card.match(/import-account-radio-row/g) || []).length, 2);
+  assert.equal((card.match(/ checked/g) || []).length, 0,
+    "neither account is preselected");
+  assert.doesNotMatch(card, /Recommended/);
+  assert.match(card, /Which account holds this file\?/,
+    "the card asks instead of naming a home");
+  assert.equal((card.match(/UCID match/g) || []).length, 2,
+    "both choices say why they match");
+});
+
 test("the pending account chooser is a preselected radio list with one press", () => {
   const list = between("function bpImportAccountRadioListHtml",
     "function bpImportAccountMenuHtml");

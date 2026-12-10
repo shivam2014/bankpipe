@@ -9515,6 +9515,9 @@ function bpImportSuggestedId(bundle, { forCas = false, target = null } = {}) {
   const match = forCas ? target?.match : bundle.match;
   const attach = match?.attachId || "";
   if (attach) return attach;
+  // More than one account answers the same non-demat key, so the card asks and
+  // recommends nobody. A single demat match remains the only silent winner.
+  if (!forCas && bundle.match?.keyTie) return "";
   // A keyless file still has a best overlap below the auto-attach bar. Name it
   // as the recommendation; Import stays disabled until the person chooses it.
   if (!forCas && bundle.match?.bestId) return bundle.match.bestId;
@@ -9595,6 +9598,9 @@ function bpImportPendingTargetId(bundle, {
   let target = "";
   if (saved === "__create__" && canCreate) target = saved;
   else if (saved && ids.has(saved)) target = saved;
+  // A key tie has no recommendation and no first-candidate floor: the person
+  // must pick one of the accounts, or Create if the file offers it.
+  else if (bundle.match?.keyTie) target = "";
   else if (pick === "__create__" && canCreate) target = pick;
   else if (pick && ids.has(pick)) target = pick;
   else target = accounts[0]?.id || (canCreate ? "__create__" : "");
