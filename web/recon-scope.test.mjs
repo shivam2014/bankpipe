@@ -325,6 +325,7 @@ test("a demat's own cost wins over an overlapping foreign portfolio", async () =
     { id: "icici", label: "ICICI demat", category: "demat", subtype: "equity",
       number: "IN99990001344321", holder: "BABITA BHALLA",
       meta: JSON.stringify({ holdings_as_of: AS_OF, ucid: "9999001",
+        cost_source: "Motilal Oswal Portfolio Holding Summary",
         cost_as_of: "2026-12-08" }) },
     { id: "foreign", label: "MINENDER portfolio", category: "bonds",
       subtype: "bond", holder: "MINENDER BHALLA",
@@ -339,9 +340,9 @@ test("a demat's own cost wins over an overlapping foreign portfolio", async () =
   assert.equal(result.lines.some((line) => line.isin === "INE999900003"), false);
   assert.equal(result.foreign.length, 1, "the foreign portfolio is refused, not used");
   assert.equal(reconSourceLine(result),
-    "cost from this account's own lots, 8 Dec");
+    "cost from this account's own lots · Motilal Oswal Portfolio Holding Summary · 8 Dec");
   const html = reconCardHtml(result, { dismissId: "icici" });
-  assert.match(html, /cost from this account's own lots, 8 Dec/);
+  assert.match(html, /cost from this account's own lots · Motilal Oswal Portfolio Holding Summary · 8 Dec/);
   assert.match(html, /another holder/, "the refused portfolio is said out loud");
 });
 
@@ -354,6 +355,7 @@ test("a demat with no cost uses an explicitly linked portfolio and names it", as
     { id: "linked", label: "Motilal portfolio", category: "bonds", subtype: "bond",
       holder: "BABITA BHALLA",
       meta: JSON.stringify({ linked_asset: "icici", ucid: "9999001",
+        cost_source: "Motilal Oswal Portfolio Holding Summary",
         cost_as_of: "2026-11-25" }) },
   ], {
     icici: [b(1, { cost_paise: null }), b(2, { cost_paise: null })],
@@ -363,9 +365,9 @@ test("a demat with no cost uses an explicitly linked portfolio and names it", as
   assert.equal(result.sourceKind, "portfolio");
   assert.equal(result.seller.id, "linked");
   assert.equal(reconSourceLine(result),
-    "cost from the portfolio attached 25 Nov");
+    "cost from the portfolio attached · Motilal Oswal Portfolio Holding Summary · 25 Nov");
   const html = reconCardHtml(result, { dismissId: "icici" });
-  assert.match(html, /cost from the portfolio attached 25 Nov/);
+  assert.match(html, /cost from the portfolio attached · Motilal Oswal Portfolio Holding Summary · 25 Nov/);
 });
 
 test("a cost file linked to another demat is not borrowed by a shared UCID", async () => {

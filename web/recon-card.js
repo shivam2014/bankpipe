@@ -132,18 +132,20 @@ export function reconHeadline(result) {
     + `${breaks} break${breaks === 1 ? "" : "s"}${transit}${statement}`;
 }
 
-/** "cost from this account's own lots, 8 Dec" or "cost from the portfolio
- * attached 25 Nov". The short day keeps the one line readable. */
+/** "cost from this account's own lots · Motilal report · 8 Dec" or
+ * "cost from the portfolio attached · Motilal report · 25 Nov". The file label
+ * sits beside the date so the source is named, not just the day. */
 export function reconSourceLine(result) {
   if (!result || categoryOf(result.asset) !== "demat") return "";
   const short = (value) => dayLabel(value).replace(/ \d{4}$/, "");
+  const bits = [result.sourceLabel, result.sourceDate ? short(result.sourceDate) : ""]
+    .filter(Boolean);
+  const tail = bits.length ? ` · ${bits.join(" · ")}` : "";
   if (result.sourceKind === "own") {
-    return `cost from this account's own lots${result.sourceDate
-      ? `, ${short(result.sourceDate)}` : ""}`;
+    return `cost from this account's own lots${tail}`;
   }
   if (result.sourceKind === "portfolio") {
-    return `cost from the portfolio attached${result.sourceDate
-      ? ` ${short(result.sourceDate)}` : ""}`;
+    return `cost from the portfolio attached${tail}`;
   }
   return "";
 }

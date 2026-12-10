@@ -203,6 +203,8 @@ const isLiveLot = (row) => !row?.disposed_at
  */
 export function costSideForDemat({ demat = null, ownRows = [], portfolios = [],
   date = "" } = {}) {
+  const dematMeta = metaOf(demat);
+  const ownLabel = String(dematMeta.cost_source || dematMeta.cost_file || "");
   const ownCost = (ownRows || []).filter((row) => isLiveLot(row)
     && row.cost_paise !== null && row.cost_paise !== undefined);
   const foreign = [];
@@ -225,15 +227,18 @@ export function costSideForDemat({ demat = null, ownRows = [], portfolios = [],
     if (explicit || verdict.state === "match") included.push({ account, lots });
   }
   if (ownCost.length) {
-    return { kind: "own", lots: ownCost, sellers: [], date: date || "", foreign };
+    return { kind: "own", lots: ownCost, sellers: [], date: date || "",
+      label: ownLabel, foreign };
   }
   if (included.length) {
     const lots = included.flatMap((entry) => entry.lots.map((lot) =>
       ({ ...lot, source: entry.account.id })));
     const first = metaOf(included[0].account);
     const when = String(first.cost_as_of || first.broker_as_of || "");
+    const label = String(first.cost_source || first.cost_file
+      || included[0].account.label || "");
     return { kind: "portfolio", lots, sellers: included.map((entry) => entry.account),
-      date: when, foreign };
+      date: when, label, foreign };
   }
-  return { kind: "none", lots: [], sellers: [], date: "", foreign };
+  return { kind: "none", lots: [], sellers: [], date: "", label: "", foreign };
 }

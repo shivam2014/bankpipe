@@ -1900,7 +1900,9 @@ export async function reconFor(assetId, today = todayIso()) {
     const lines = reconPositions({ lots: myBonds.map((lot) =>
       ({ ...lot, source: me.id })), positions, today, asOf });
     return { asset: me, seller: me, custodian, reason: "ok", lines, asOf,
-      sourceKind: "portfolio", sourceDate: String(reconMeta(me).cost_as_of || ""),
+      sourceKind: "portfolio",
+      sourceDate: String(reconMeta(me).cost_as_of || ""),
+      sourceLabel: String(reconMeta(me).cost_source || reconMeta(me).cost_file || ""),
       foreign: [],
       inputs: reconInputs(myBonds, positions), ...reconSummary(lines) };
   }
@@ -1928,7 +1930,7 @@ export async function reconFor(assetId, today = todayIso()) {
   const lines = reconPositions({ lots: side.lots, positions: myBonds, today, asOf });
   return { asset: me, seller: side.sellers.length === 1 ? side.sellers[0] : null,
     sellers: side.sellers, sourceKind: side.kind, sourceDate: side.date,
-    foreign: side.foreign,
+    sourceLabel: side.label, foreign: side.foreign,
     custodian: me, reason: "ok", lines, asOf,
     inputs: reconInputs(side.lots, myBonds), ...reconSummary(lines) };
 }
@@ -1956,7 +1958,9 @@ export async function moveCostSource(sourceId, targetId) {
     ? linkedCostPortfolios(target.id, assets, (id) => cache.get(id) || [])
       .map((account) => ({ account, lots: cache.get(account.id) || [] }))
     : [];
-  const plan = moveCostPlan({ source, sourceLots, target, targetCosts,
+  const plan = moveCostPlan({ source, sourceLots, target,
+    targetRows: target ? cache.get(target.id) || [] : [],
+    targetCosts,
     fromAccount: assets.find((asset) =>
       asset.id === String(reconMeta(source).linked_asset || "")) || null });
   if (!plan.ok) return plan;

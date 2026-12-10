@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
 import { makeStore, useDemoStore, listAccounts, listHoldings, moveDealerCost,
-  costSources, reconFor } from "./db.js";
+  costSources, recordCostSource, reconFor } from "./db.js";
 import { pricedIsins, mergeCostSource, dealerMoveSentence } from "./cost-sources.js";
 
 const require = createRequire(import.meta.url);
@@ -54,16 +54,40 @@ const rows = () => ({
     bond(OWN, 5, { value_paise: 500000 })],
 });
 
-test("a report written into a demat's own rows appears as a source and moves to another demat", async () => {
+test("a backfilled report is listed with what it priced but its move is refused", async () => {
   await seed(base(), rows());
   const sources = await costSources("icici");
   assert.equal(sources.length, 1);
   assert.equal(sources[0].label, "Motilal Oswal Portfolio Holding Summary");
   assert.equal(sources[0].asOf, "2026-11-25");
+  assert.equal(sources[0].origin, "backfill");
   assert.deepEqual(sources[0].isins.sort(), [OWN, BOND].sort(),
-    "the backfill names the bonds the report priced");
+    "the backfill names the bonds it would move");
 
+  const before = await listHoldings("icici");
   const out = await moveDealerCost("icici", sources[0].id, "motilal");
+  assert.equal(out.ok, false);
+  assert.equal(out.message,
+    "This report was written into the account before its file was recorded, so the "
+    + "app cannot tell which rows it priced. Re-import the file to make it movable.");
+  assert.deepEqual(await listHoldings("icici"), before, "no row is cleared");
+  assert.equal((await listAccounts()).filter((a) => a.category === "bonds").length, 0,
+    "no cost file is left behind");
+});
+
+test("a report recorded by the import moves and clears only its own rows", async () => {
+  await seed(base(), rows());
+  await recordCostSource("icici", {
+    label: "Motilal Oswal Portfolio Holding Summary",
+    file: "motilal-portfolio.pdf",
+    asOf: "2026-11-25",
+    holder: "MINENDER BHALLA",
+    ucid: "9999002",
+    isins: [BOND, OWN],
+  });
+  const [source] = await costSources("icici");
+  assert.equal(source.origin, "import");
+  const out = await moveDealerCost("icici", source.id, "motilal");
   assert.equal(out.ok, true);
   assert.equal(out.receipt,
     "Moved the Motilal Oswal Portfolio Holding Summary cost, 2 lots, "
@@ -103,16 +127,25 @@ test("an existing spliced report without a setting is backfilled from the accoun
   assert.equal(stored.file, "motilal-portfolio.pdf");
   assert.equal(stored.holder, "MINENDER BHALLA");
   assert.equal(stored.ucid, "9999002");
+  assert.equal(stored.origin, "backfill");
 });
 
 test("the move refuses when the target already carries cost for the same bond", async () => {
   await seed(base(), { ...rows(),
     motilal: [bond(BOND, 10, { cost_paise: 70000 }), bond(OWN, 5)] });
+  await recordCostSource("icici", {
+    label: "Motilal Oswal Portfolio Holding Summary",
+    file: "motilal-portfolio.pdf",
+    asOf: "2026-11-25",
+    holder: "MINENDER BHALLA",
+    ucid: "9999002",
+    isins: [BOND, OWN],
+  });
   const [source] = await costSources("icici");
   const before = await listHoldings("icici");
   const out = await moveDealerCost("icici", source.id, "motilal");
   assert.equal(out.ok, false);
-  assert.match(out.message, /already holds cost for this bond/i);
+  assert.match(out.message, /already holds cost on its own rows/i);
   assert.deepEqual(await listHoldings("icici"), before, "nothing was written");
   const files = (await listAccounts()).filter((account) => account.category === "bonds");
   assert.equal(files.length, 0, "no cost file was left behind");
@@ -153,4 +186,6 @@ test("the dealer files card lists the spliced source and wires its move", () => 
   assert.match(ui, /kind: "dealer"/, "the card has a spliced-source row");
   assert.match(ui, /bpCostMoveDealer/, "the row can move");
   assert.match(ui, /recordCostSource\(/, "imports record the source");
+  assert.match(ui, /BACKFILL_REFUSAL/, "a backfilled row says why it cannot move");
+  assert.match(ui, /Priced:/, "a backfilled row lists what it priced");
 });

@@ -48,6 +48,7 @@ function overlapWithTarget(isins, targetCosts) {
 /**
  * Plan a move of one cost file to another demat.
  * @param {{source?: object, sourceLots?: Array<object>, target?: object,
+ *   targetRows?: Array<object>,
  *   targetCosts?: Array<{account: object, lots: Array<object>}>,
  *   fromAccount?: object|null}} input
  * @returns {{ok: boolean, reason?: string, message?: string, source?: object,
@@ -55,7 +56,7 @@ function overlapWithTarget(isins, targetCosts) {
  *   sourceLabel?: string, targetLabel?: string}}
  */
 export function moveCostPlan({ source = null, sourceLots = [], target = null,
-  targetCosts = [], fromAccount = null } = {}) {
+  targetRows = [], targetCosts = [], fromAccount = null } = {}) {
   const no = (reason, message) => ({ ok: false, reason, message, source, target });
   if (!source || categoryOf(source) !== "bonds") {
     return no("no-source", "That cost file is no longer here.");
@@ -72,6 +73,19 @@ export function moveCostPlan({ source = null, sourceLots = [], target = null,
   const isins = costFileIsins(lots);
   if (!lots.length || !isins.size) {
     return no("no-lots", `${source.label || "That cost file"} holds no live lots to move.`);
+  }
+  // The target's own rows are a cost base too. Writing a file onto them would
+  // create two answers for one bond, and the file would sit unused.
+  const targetLive = (targetRows || []).filter(live);
+  for (const isin of isins) {
+    const hit = targetLive.filter((row) => isinOf(row) === isin
+      && row.cost_paise !== null && row.cost_paise !== undefined);
+    if (!hit.length) continue;
+    const labels = [...new Set(hit.map((row) => String(row.label || "").trim() || isin))]
+      .slice(0, 3).join(", ");
+    return no("target-cost", `${target.label || "The target account"} already holds cost `
+      + `on its own rows for ${labels}. Nothing was moved, so the two cost bases cannot `
+      + `double up.`);
   }
   const other = overlapWithTarget(isins, targetCosts.filter((entry) =>
     entry?.account?.id && entry.account.id !== source.id));

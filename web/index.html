@@ -1838,7 +1838,8 @@ import { NEW_ASSET_CATEGORIES, NEW_DEMAT_KINDS, categoryOf, categoryLabel, types
 import { isCostRecord, liveDemats, unattachedCostRecords, costRecordTasks,
   costRecordSentence, attachActionLabel, NO_DEMAT_SENTENCE } from "./cost-records.js";
 import { costSourceDate, moveCostPlan, moveSentence } from "./cost-move.js";
-import { pricedIsins, dealerMoveSentence } from "./cost-sources.js";
+import { pricedIsins, dealerMoveSentence, dealerMovePlan,
+  BACKFILL_REFUSAL } from "./cost-sources.js";
 import { costIdentity } from "./recon.js";
 import { ACCEPT_KEPT_QUANTITY, ACCEPT_INCOMPLETE_STATEMENT,
   acceptanceReceipt, currentAcceptances } from "./recon-verbs.js";
@@ -12547,8 +12548,11 @@ async function costFilesOnDemat(store, assets, demat) {
     if (metaOf(account).linked_asset !== demat.id && verdict.state !== "match") continue;
     files.push({ kind: "file", account, lots });
   }
+  const dealerRows = await store.listHoldings(demat.id);
   for (const source of await store.costSources(demat.id)) {
-    files.push({ kind: "dealer", account: demat, source });
+    const labels = source.isins.map((isin) => dealerRows.find((row) =>
+      String(row.security_id || "").toUpperCase() === isin)?.label || isin);
+    files.push({ kind: "dealer", account: demat, source, labels });
   }
   return files;
 }
@@ -12573,13 +12577,17 @@ function costFileRowsHtml(files, otherDemats, dematId) {
   return files.map((entry) => {
     if (entry.kind === "dealer") {
       const source = entry.source;
+      const locked = source.origin !== "import";
+      const priced = (entry.labels || source.isins || []).join(", ");
       return `<div class="cost-file-row">
         <div class="cost-file-main"><b>${esc(source.label)}</b>
           <div class="muted cost-file-sub">${esc(source.file || "Dealer report")}${
             source.asOf ? ` · as of ${dateLabel(source.asOf)}` : ""}
             · written into this account's rows</div></div>
-        ${picker("dealer", source.id, dematId)}
-        <div class="muted cost-file-note" id="${costNoteId("dealer", source.id)}"></div>
+        ${locked
+          ? `<div class="muted cost-file-note">${esc(BACKFILL_REFUSAL)} Priced: ${esc(priced)}.</div>`
+          : `${picker("dealer", source.id, dematId)}
+            <div class="muted cost-file-note" id="${costNoteId("dealer", source.id)}"></div>`}
       </div>`;
     }
     const account = entry.account;
@@ -12609,20 +12617,23 @@ window.bpCostMoveNote = async (kind, accountId, sourceId) => {
     const source = (await store.costSources(accountId))
       .find((item) => item.id === sourceId);
     if (!account || !source || !target) return;
-    const wanted = new Set(source.isins);
-    const count = (await store.listHoldings(accountId)).filter((row) =>
-      !row.disposed_at && row.cost_paise !== null && row.cost_paise !== undefined
-      && wanted.has(String(row.security_id || "").toUpperCase())).length;
-    note.textContent = dealerMoveSentence({ ok: true, count, date: source.asOf,
-      sourceLabel: source.label, sourceAccountLabel: account.label || account.id,
-      targetLabel: target.label || target.id });
+    const sourceRows = await store.listHoldings(accountId);
+    const targetRows = await store.listHoldings(pick.value);
+    const targetMarkers = await store.costSources(pick.value);
+    const plan = dealerMovePlan({ entry: source, sourceAccount: account,
+      sourceRows, target, targetRows,
+      targetSources: targetMarkers.map((item) => ({ id: item.id, label: item.label,
+        isins: item.isins })) });
+    note.textContent = plan.ok ? dealerMoveSentence(plan) : plan.message;
     return;
   }
   const source = assets.find((account) => account.id === sourceId);
   const lots = await store.listHoldings(sourceId);
+  const targetRows = await store.listHoldings(pick.value);
   const home = assets.find((account) =>
     account.id === String(metaOf(source || {}).linked_asset || "")) || null;
-  const plan = moveCostPlan({ source, sourceLots: lots, target, fromAccount: home });
+  const plan = moveCostPlan({ source, sourceLots: lots, target, targetRows,
+    fromAccount: home });
   note.textContent = plan.ok ? moveSentence(plan) : plan.message;
 };
 window.bpCostMoveDealer = async (accountId, sourceId) => {

@@ -90,6 +90,21 @@ test("a cost file imported into A, moved to B, leaves A without those positions 
     "not_settled", "moving back restores the original finding");
 });
 
+test("a move onto a target whose own rows carry cost is refused and names those rows", async () => {
+  await seed(base(), { ...rows(),
+    motilal: [bond(MOVED, 10, { cost_paise: 70000 })] });
+  const before = await listHoldings("motilal");
+  const out = await moveCostSource("cost-file", "motilal");
+  assert.equal(out.ok, false);
+  assert.equal(out.message,
+    "Motilal demat already holds cost on its own rows for Bond " + MOVED
+    + ". Nothing was moved, so the two cost bases cannot double up.");
+  assert.deepEqual(await listHoldings("motilal"), before, "the target is untouched");
+  const source = (await listAccounts()).find((account) => account.id === "cost-file");
+  assert.equal(JSON.parse(source.meta).linked_asset, "icici",
+    "the file stays where it was");
+});
+
 test("a move to an account that already carries cost for a shared ISIN is refused, not merged", async () => {
   await seed([
     ...base(),

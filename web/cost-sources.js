@@ -9,6 +9,9 @@ import { categoryOf, isFundAccount } from "./assets.js";
 import { dayLabel } from "./dates.js";
 
 export const COST_SOURCES_PREFIX = "bp.cost.sources.";
+export const BACKFILL_REFUSAL = "This report was written into the account before its "
+  + "file was recorded, so the app cannot tell which rows it priced. "
+  + "Re-import the file to make it movable.";
 
 export function costSourcesKey(assetId) {
   return `${COST_SOURCES_PREFIX}${String(assetId || "")}`;
@@ -45,6 +48,7 @@ const cleanEntry = (entry) => {
     ucid: String(entry.ucid || ""),
     isins,
     at: String(entry.at || ""),
+    origin: entry.origin === "backfill" ? "backfill" : "import",
   };
 };
 
@@ -76,6 +80,10 @@ export function mergeCostSource(list, entry) {
   const same = (list || []).map(cleanEntry).find((item) => item?.id === next.id);
   if (same) {
     next.isins = [...new Set([...same.isins, ...next.isins])];
+    // A recorded import is stronger evidence than a backfill. Once the file has
+    // been recorded, it stays movable even if the same marker was synthesized
+    // earlier.
+    if (same.origin === "import" || next.origin === "import") next.origin = "import";
   }
   out.push(next);
   return out;
@@ -123,6 +131,7 @@ export function backfillSource(account, rows) {
     holder: String(meta.report_holder || account?.holder || meta.holder || ""),
     ucid: String(meta.ucid || ""),
     isins,
+    origin: "backfill",
   });
 }
 
@@ -147,6 +156,9 @@ export function dealerMovePlan({ entry = null, sourceAccount = null,
   sourceRows = [], target = null, targetRows = [], targetSources = [] } = {}) {
   const no = (reason, message) => ({ ok: false, reason, message });
   if (!entry) return no("no-source", "That dealer file is no longer here.");
+  if (entry.origin !== "import") {
+    return no("unrecorded-source", BACKFILL_REFUSAL);
+  }
   if (!target) return no("no-target", "Choose the demat account this cost belongs to.");
   if (categoryOf(target) !== "demat" || isFundAccount(target)) {
     return no("not-demat", `${target.label || "That account"} is not a demat account.`);
@@ -170,8 +182,12 @@ export function dealerMovePlan({ entry = null, sourceAccount = null,
         + `${label}. Import its statement first.`);
     }
     if (rows.some((row) => row.cost_paise !== null && row.cost_paise !== undefined)) {
+      const labels = [...new Set(rows
+        .filter((row) => row.cost_paise !== null && row.cost_paise !== undefined)
+        .map((row) => String(row.label || "").trim() || isin))].slice(0, 3).join(", ");
       return no("overlap", `${target.label || "The target account"} already holds cost `
-        + "for this bond from its own rows. Nothing was moved.");
+        + `on its own rows for ${labels}. Nothing was moved, so the two cost bases cannot `
+        + `double up.`);
     }
     const other = theirs.find((source) => source.isins.has(isin));
     if (other) {
