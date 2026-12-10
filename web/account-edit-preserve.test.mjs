@@ -40,19 +40,21 @@ const inr = new Function(
   `${between("const inr = (p) => {", "const compact =")}; return inr;`)();
 
 // The page's own save handler, with the store injected in place of the dynamic
-// import. Every helper comes from index.html, not a copy.
-function accountEditor(fields, assets = []) {
+// import. Every helper comes from index.html, not a copy. The optional datasets
+// map lets a test mark a select as changed, as an onchange handler would.
+function accountEditor(fields, assets = [], datasets = {}) {
   const err = { textContent: "" };
   const document = {
     getElementById: (key) => key === "aerr" ? err
-      : { value: fields[key] ?? "", dataset: {} },
+      : { value: fields[key] ?? "", dataset: datasets[key] || {} },
   };
   const window = { bpAssetsForFocus: assets, bpState: {} };
   const page = new Function("window", "document", "parseMoney", "typesFor",
-    "go", "bpStoreModule",
+    "INSURANCE_FREQUENCIES", "go", "bpStoreModule",
     `${metaOfSource}\n${slugSource}\n${autoNameSource}\n${saveSource}\n`
     + "return { save: window.bpAssetSave, err: document.getElementById('aerr') };");
-  return page(window, document, parseMoney, typesFor, () => {}, db);
+  return page(window, document, parseMoney, typesFor, INSURANCE_FREQUENCIES,
+    () => {}, db);
 }
 
 async function routedStore() {
@@ -65,6 +67,7 @@ async function routedStore() {
 // What assetForm() renders for an existing account, so a save with one changed
 // field is a real round trip through the page's inputs.
 const moneyIn = (paise) => (paise == null ? "" : inr(paise));
+const INSURANCE_FREQUENCIES = ["yearly", "half-yearly", "quarterly", "monthly"];
 const formFor = (account, over = {}) => {
   let meta = {};
   try { meta = JSON.parse(account.meta || "{}"); } catch (e) { meta = {}; }
@@ -113,7 +116,8 @@ const formFor = (account, over = {}) => {
     Object.assign(fields, {
       "d-cover": moneyIn(meta.sum_assured_paise),
       "d-premium": moneyIn(meta.premium_paise),
-      "d-freq": meta.frequency || "yearly",
+      "d-freq": INSURANCE_FREQUENCIES.includes(meta.frequency)
+        ? meta.frequency : INSURANCE_FREQUENCIES[0],
       "d-nominee": meta.nominee || "",
       "d-policy-start": account.start_date || "",
       "d-policy-maturity": account.maturity_date || "",
@@ -328,6 +332,89 @@ test("a number edit keeps ids for a client code and clears or derives them other
     assert.equal(row.bo_id, "", "clearing the number clears the BO ID");
     assert.equal(row.dp_id, "", "clearing the number clears the DP ID");
     assert.equal(row.client_id, "", "clearing the number clears the client ID");
+  });
+
+test("a chosen first kind wins on a foreign bank and a register insurance row",
+  async () => {
+    const store = await routedStore();
+    store.createAccount({ id: "bank-foreign", label: "Foreign bank",
+      bank: "TEST BANK", number: "99990071842", type: "foreign",
+      category: "bank", subtype: "foreign", value_paise: 100000,
+      value_date: "2026-01-01" });
+    store.createAccount({ id: "register-insurance-1", label: "Policy",
+      bank: "TEST INSURER", number: "POL500", type: "insurance",
+      category: "insurance", subtype: "insurance",
+      meta: JSON.stringify({ sum_assured_paise: 5000000,
+        premium_paise: 250000, frequency: "yearly", nominee: "TEST" }) });
+
+    for (const [id, kind] of [["bank-foreign", "savings"],
+      ["register-insurance-1", "term"]]) {
+      const before = store.query("SELECT * FROM account WHERE id=?", [id])[0];
+      const { save } = accountEditor(formFor(before, { "s-kind": kind }),
+        await db.listAccounts(), { "s-kind": { changed: "1" } });
+      await save(id);
+      const after = store.query("SELECT * FROM account WHERE id=?", [id])[0];
+      assert.equal(after.subtype, kind, `${id} saves the chosen first kind`);
+      assert.equal(after.type, kind, `${id} saves the chosen first kind`);
+    }
+  });
+
+test("a plain save keeps a stored type that differs from its subtype", async () => {
+  const store = await routedStore();
+  store.createAccount({ id: "bank-type", label: "Old name", bank: "TEST BANK",
+    number: "99990071842", type: "savings", category: "bank",
+    subtype: "current", value_paise: 100000, value_date: "2026-01-01" });
+  const before = store.query("SELECT * FROM account WHERE id='bank-type'")[0];
+
+  const { save } = accountEditor(formFor(before, { "s-name": "New name" }),
+    await db.listAccounts());
+  await save("bank-type");
+
+  const after = store.query("SELECT * FROM account WHERE id='bank-type'")[0];
+  assert.equal(after.type, "savings", "the stored type survives a name edit");
+  assert.equal(after.subtype, "current");
+});
+
+test("an insurance name edit keeps a frequency the select cannot show",
+  async () => {
+    const store = await routedStore();
+    store.createAccount({ id: "ins-annual", label: "Old name",
+      bank: "TEST INSURER", number: "POL500", type: "term",
+      category: "insurance", subtype: "term",
+      meta: JSON.stringify({ sum_assured_paise: 5000000,
+        premium_paise: 250000, frequency: "annual", nominee: "TEST" }) });
+    const before = store.query("SELECT * FROM account WHERE id='ins-annual'")[0];
+
+    const { save } = accountEditor(formFor(before, { "s-name": "New name" }),
+      await db.listAccounts());
+    await save("ins-annual");
+
+    const after = store.query("SELECT * FROM account WHERE id='ins-annual'")[0];
+    assert.equal(JSON.parse(after.meta).frequency, "annual",
+      "the stored frequency survives a name edit");
+  });
+
+test("a bank number that reads as a BO ID does not derive depository ids",
+  async () => {
+    const store = makeStore(SQL, null);
+    await store.open();
+    store.createAccount({ id: "bank-16", label: "Bank",
+      number: "99990071842", category: "bank", type: "savings",
+      subtype: "savings" });
+    store.updateAccount("bank-16", { number: "9999000000001234" });
+    let row = store.query("SELECT * FROM account WHERE id='bank-16'")[0];
+    assert.equal(row.number, "9999000000001234");
+    assert.equal(row.bo_id, null, "a bank number does not become a BO ID");
+    assert.equal(row.dp_id, null);
+    assert.equal(row.client_id, null);
+
+    store.createAccount({ id: "bonds-16", label: "Bonds", number: "",
+      category: "bonds", type: "bond", subtype: "bond" });
+    store.updateAccount("bonds-16", { number: "9999000000001234" });
+    row = store.query("SELECT * FROM account WHERE id='bonds-16'")[0];
+    assert.equal(row.bo_id, "9999000000001234", "a bond account still derives");
+    assert.equal(row.dp_id, "99990000");
+    assert.equal(row.client_id, "00001234");
   });
 
 test("updateAccount leaves the columns it is not given alone", async () => {

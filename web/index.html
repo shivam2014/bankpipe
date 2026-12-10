@@ -16577,6 +16577,7 @@ function classFocusCard(a, holdings, kind) {
       <div class="holding-head-actions">${add}</div>
     </div></div>`;
 }
+const INSURANCE_FREQUENCIES = ["yearly", "half-yearly", "quarterly", "monthly"];
 function assetForm(a, factCount, defaultCat, holdings, costTask) {
   const cat = a ? categoryOf(a) : (defaultCat || "");
   const isNew = !a;
@@ -16671,7 +16672,7 @@ function assetForm(a, factCount, defaultCat, holdings, costTask) {
       <div id="s-cat-fields" style="display:${cat ? "contents" : "none"}">
       <label class="field" id="s-kind-wrap" ${["demat", "gold", "insurance"].includes(cat)
         && !(isNew && cat === "demat") ? "" : 'style="display:none"'}>Kind
-        <select id="s-kind" onchange="bpNamePreview()">${kinds.map((t) =>
+        <select id="s-kind" onchange="bpNamePreview();this.dataset.changed='1'">${kinds.map((t) =>
           `<option value="${t}" ${t === sub ? "selected" : ""}>${t[0].toUpperCase() + t.slice(1)}</option>`).join("")}</select></label>
       <label class="field" ${leanHide}><span id="s-number-label">${numberLabel}</span>
         <input id="s-number" value="${esc(a ? a.number || "" : prefill.number || "")}" placeholder="Account number, FD or policy number" autocomplete="off"
@@ -16770,7 +16771,7 @@ function assetForm(a, factCount, defaultCat, holdings, costTask) {
           <label class="field">Premiums paid (${DATA ? DATA.currency : "₹"})
             <input id="d-premium" value="${moneyIn(meta.premium_paise)}" placeholder="25,000.00" inputmode="decimal"></label>
           <label class="field">Premium frequency
-            <select id="d-freq">${["yearly", "half-yearly", "quarterly", "monthly"].map((f) =>
+            <select id="d-freq" onchange="this.dataset.changed='1'">${INSURANCE_FREQUENCIES.map((f) =>
               `<option value="${f}" ${meta.frequency === f ? "selected" : ""}>${f}</option>`).join("")}</select></label>
           <label class="field">Nominee
             <input id="d-nominee" value="${esc(meta.nominee || "")}" placeholder="mom" autocomplete="off"></label>
@@ -18286,6 +18287,7 @@ window.bpAssetKinds = (keep) => {
   const was = keep || sel.value;
   sel.innerHTML = types.map((t) =>
     `<option value="${t}">${t[0].toUpperCase() + t.slice(1)}</option>`).join("");
+  delete sel.dataset.changed;
   if (types.includes(was)) sel.value = was;
   if (kindWrap) {
     const showKind = ["demat", "gold", "insurance"].includes(cat)
@@ -18365,13 +18367,22 @@ window.bpAssetSave = async (id) => {
   // The kind select only offers the current category's kinds. When it cannot
   // show the stored kind it falls back to the first option, so only that
   // fallback is replaced by the stored kind. A kind the person actually chose
-  // from the list is kept.
+  // from the list is kept, including the first option.
+  const kindChanged = document.getElementById("s-kind")?.dataset.changed === "1";
+  const freqChanged = document.getElementById("d-freq")?.dataset.changed === "1";
   const offeredKinds = typesFor(category);
   const storedKind = String(prior.subtype || prior.type || "");
   if (id && prior.category === category && storedKind
       && !offeredKinds.includes(storedKind)
-      && subtype === offeredKinds[0]) {
+      && subtype === offeredKinds[0] && !kindChanged) {
     subtype = storedKind;
+  }
+  // The kind select edits the subtype. When the subtype did not change, the
+  // stored type beside it is not the person's to lose.
+  let type = subtype;
+  if (id && prior.category === category
+      && subtype === String(prior.subtype || "")) {
+    type = prior.type || subtype;
   }
   let bad = "";
   const moneyField = (key) => {
@@ -18434,6 +18445,15 @@ window.bpAssetSave = async (id) => {
   // an FD does not quietly drop the account it was linked to.
   const priorMeta = id ? metaOf(prior) : {};
   meta = { ...priorMeta, ...meta };
+  if (category === "insurance" && id) {
+    // The frequency select has fixed options. A stored frequency it cannot show
+    // falls back to yearly; keep the stored one unless the person changed it.
+    const storedFrequency = String(priorMeta.frequency || "");
+    if (storedFrequency && !INSURANCE_FREQUENCIES.includes(storedFrequency)
+        && meta.frequency === INSURANCE_FREQUENCIES[0] && !freqChanged) {
+      meta.frequency = storedFrequency;
+    }
+  }
   if (category === "fd") {
     const fdSel = document.getElementById("s-fd-account");
     const picked = String(fdSel?.value || "");
@@ -18447,7 +18467,7 @@ window.bpAssetSave = async (id) => {
 
   const store = await import("./db.js");
   const fields = { label: name, bank: val("s-inst"),
-    number, holder: val("s-owner"), city: val("s-city"), type: subtype,
+    number, holder: val("s-owner"), city: val("s-city"), type,
     category, subtype, value_paise: value, value_date: valueDate,
     principal_paise: principal, rate_bps: rate, start_date: start,
     maturity_date: maturity, interest_paid_paise: received,
