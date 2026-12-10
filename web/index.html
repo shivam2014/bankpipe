@@ -1354,6 +1354,7 @@ th.sort .arrow{opacity:.45;font-size:9px;margin-left:4px}
 .banner{background:#fdf0d5;color:#7a4a08;border-radius:12px;padding:10px 14px;font-size:13px;
  margin-bottom:14px}
 .muted{color:var(--muted)}
+.payout-preview{font-size:12px;margin-top:4px}
 .action-note{font-size:12px;margin:6px 0 0;max-width:60ch;line-height:1.5;color:var(--muted)}
 .card-sep{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
 .card-note{font-size:13.5px}
@@ -1853,7 +1854,7 @@ import { parsePortfolioReport, parsePortfolioMatrix, parseUpcomingCashflowMatrix
   parseInvestmentReport, parseTransactionReport,
   parsePayoutReport, parseCashflowReport } from "./digifinn-reports.js";
 import { unreadableMessage } from "./table-schema.js";
-import { applyPayoutSchedule } from "./payout-file.js";
+import { applyPayoutSchedule, previewPayoutSchedule } from "./payout-file.js";
 import { matchDemat } from "./portfolio-match.js";
 import { dematText } from "./demat-card.js";
 import { reconCardHtml, reconEligible, reconHasCard, reconDismissKey,
@@ -7757,8 +7758,10 @@ function bpImportResolvePayout(bundle, accounts) {
   });
   let applied = targetId ? preview(bpImportAccountRow(targetId)) : null;
   // A stale answer is not a placement: the account must still hold an ISIN in
-  // this file. Without one there is nothing to save, so it asks again.
-  if (applied && !applied.matched) {
+  // this file. Without one there is nothing to save, so it asks again. A block
+  // that matched an ISIN but no single lot is not stale; it keeps the account
+  // and carries its refusal to the status line.
+  if (applied && !applied.matched && !applied.refused?.length) {
     targetId = "";
     applied = null;
   }
@@ -9796,6 +9799,11 @@ function bpImportPlanStatus(plan) {
       note: `Import the ${plan.gate.label} report first.` };
   }
   if (plan.payout) {
+    const refused = bundle.payoutPreview?.refused || [];
+    if (!bundle.payoutPreview?.matched && refused.length) {
+      return { key: "review", label: "Needs review", tone: "warn",
+        note: refused[0].message };
+    }
     if (bundle.targetId) return { key: "ready", label: "Ready", tone: "good", note: "" };
     if (!bundle.match?.matches?.length) {
       return { key: "account", label: "Unplaced", tone: "warn",
@@ -11599,7 +11607,8 @@ async function bpImportApplyPayout(plan, opts = {}) {
     today: new Date().toISOString().slice(0, 10),
   });
   if (!applied.matched) {
-    bpImportInboxStatus("No ISIN in this payout report matches a bond in that account.", "bad");
+    bpImportInboxStatus(applied.refused?.[0]?.message
+      || "No ISIN in this payout report matches a bond in that account.", "bad");
     return { ok: false };
   }
   try {
@@ -11613,7 +11622,8 @@ async function bpImportApplyPayout(plan, opts = {}) {
   const meta = { ...metaOf(account), ...applied.meta };
   await store.updateAccount(targetId, { meta: JSON.stringify(meta) });
   return { ok: true, accountId: targetId, accountLabel: account.label || "the account",
-    matched: applied.matched, changed: applied.changed, unheld: applied.unheld };
+    matched: applied.matched, changed: applied.changed, unheld: applied.unheld,
+    refused: applied.refused };
 }
 
 async function bpImportFinishPayout(plan, applied, receiptFiles, opts = {}) {
@@ -11636,11 +11646,14 @@ async function bpImportFinishPayout(plan, applied, receiptFiles, opts = {}) {
       + `${applied.accountLabel}`
     : `${count === 1 ? "Payout schedule" : "Payout schedules"} already on `
       + `${applied.accountLabel}`;
-  const facts = applied.unheld.length
-    ? [`${applied.unheld.length} bond${applied.unheld.length === 1 ? " was" : "s were"} `
-      + `in the file but not held there; ${applied.unheld.length === 1 ? "its" : "their"} `
-      + "schedule was not saved."]
-    : [];
+  const facts = [
+    ...(applied.unheld.length
+      ? [`${applied.unheld.length} bond${applied.unheld.length === 1 ? " was" : "s were"} `
+        + `in the file but not held there; ${applied.unheld.length === 1 ? "its" : "their"} `
+        + "schedule was not saved."]
+      : []),
+    ...(applied.refused || []).map((item) => item.message),
+  ].slice(0, 3);
   const at = new Date().toISOString();
   state.receipts = state.receipts || [];
   receiptFiles.forEach((name, index) => {
@@ -12814,30 +12827,23 @@ window.bpCashflowFile = async (file, opts = {}) => {
     }
     const positions = (await store.listHoldings(id))
       .filter((h) => String(h.category || "") === "bond");
-    const live = positions.filter((h) => h.quantity === null || h.quantity === undefined
-      || Number(h.quantity) > 0);
-    const byIsin = new Map(parsed.groups
-      .map((g) => [String(g.isin || "").toUpperCase(), g]));
-    const matched = live.filter((p) => byIsin.has(String(p.security_id || "").toUpperCase()));
-    if (!matched.length) {
-      fail("No ISIN in this payout report matches a bond in this account.");
+    const preview = previewPayoutSchedule({ positions, groups: parsed.groups });
+    if (!preview.matched) {
+      fail(preview.refused?.[0]?.message
+        || "No ISIN in this payout report matches a bond in this account.");
       return;
     }
-    const groupOf = (p) => byIsin.get(String(p.security_id || "").toUpperCase());
-    const withFreq = matched.filter((p) => groupOf(p)?.frequency).length;
-    const withNext = matched.filter((p) => groupOf(p)?.amount_paise != null).length;
-    const withSchedule = matched.filter((p) => groupOf(p)?.future_interest_paise != null
-      || groupOf(p)?.future_principal_paise != null).length;
-    window.bpCashflowPlan = { id, parsed, matched, fromImport, brokerId };
+    window.bpCashflowPlan = { id, parsed, matched: preview.matched, fromImport, brokerId };
     if (host) host.innerHTML = `<div class="card pad" style="font-size:13px">
       <div><b>${esc(file.name || "Upcoming Payouts")}</b>${fromImport && me
         ? ` → ${esc(me.label)}` : ""}</div>
-      <div class="muted" style="font-size:12px;margin-top:4px">${matched.length} bond${
-        matched.length === 1 ? "" : "s"} match · ${withFreq} take a frequency ·
-        ${withNext} a next interest${withSchedule ? ` · ${withSchedule} a full schedule` : ""}.</div>
+      <div class="muted payout-preview">${preview.matched} bond${
+        preview.matched === 1 ? "" : "s"} match · ${preview.frequency} take a frequency ·
+        ${preview.next} a next interest${preview.schedule
+          ? ` · ${preview.schedule} a full schedule` : ""}.</div>
       <button class="btn primary" style="margin-top:10px"
-        onclick="bpCashflowApply()">Apply payouts to ${matched.length} bond${
-        matched.length === 1 ? "" : "s"}</button>
+        onclick="bpCashflowApply()">Apply payouts to ${preview.matched} bond${
+        preview.matched === 1 ? "" : "s"}</button>
       <button class="btn" style="margin-top:10px;margin-left:8px"
         onclick="bpCashflowCancel()">Cancel</button>
     </div>`;
@@ -12862,11 +12868,15 @@ window.bpCashflowApply = async () => {
       today: new Date().toISOString().slice(0, 10),
     });
     if (!applied.matched) {
-      alert("No ISIN in this payout report matches a bond in this account.");
+      alert(applied.refused?.[0]?.message
+        || "No ISIN in this payout report matches a bond in this account.");
       return;
     }
     await replaceHoldingsSafely(store, { assetId: plan.id, rows: applied.rows,
       opts: { caller: "DigiFinn cashflow import" }, label: "Before a payout report" });
+    if (applied.refused?.length) {
+      alert(applied.refused.map((item) => item.message).join("\n"));
+    }
     const asset = (await store.listAccounts()).find((a) => a.id === plan.id);
     if (asset) {
       await store.updateAccount(plan.id, { meta: JSON.stringify({ ...metaOf(asset),

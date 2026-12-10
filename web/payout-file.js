@@ -9,6 +9,33 @@ const upper = (value) => String(value ?? "").trim().toUpperCase();
 const isLive = (row) => row?.quantity === null || row?.quantity === undefined
   || Number(row.quantity) > 0;
 const same = (left, right) => (left ?? null) === (right ?? null);
+const numberOrNull = (value) => {
+  if (value === null || value === undefined || value === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+};
+
+// A file can print one block per lot. The block that belongs to a row is the
+// one whose invested amount or units agree with that row. A block that two
+// facts point at differently, or that more than one block can claim, is left
+// alone: a schedule for another lot is worse than no schedule at all.
+function lotBlock(row, candidates) {
+  const cost = numberOrNull(row.cost_paise);
+  const quantity = numberOrNull(row.quantity);
+  const byCost = cost === null ? [] : candidates.filter((group) => {
+    const invested = numberOrNull(group.investment_paise);
+    return invested !== null
+      && Math.abs(invested - cost) <= Math.max(100, cost * 0.05);
+  });
+  const byUnits = quantity === null ? [] : candidates.filter((group) => {
+    const units = numberOrNull(group.units);
+    return units !== null && units === quantity;
+  });
+  const costPick = byCost.length === 1 ? byCost[0] : null;
+  const unitsPick = byUnits.length === 1 ? byUnits[0] : null;
+  if (costPick && unitsPick && costPick !== unitsPick) return null;
+  return costPick || unitsPick;
+}
 
 // Every field the schedule may write. `changed` is read from this list, so a
 // re-import of the same file is measurable without comparing whole rows.
@@ -54,34 +81,98 @@ function payoutRow(row, group, today) {
   };
 }
 
+// Which block belongs to which row. The writer and the preview share this, so
+// the preview can never count a different assignment from the one saved.
+function assignLots(positions, groups) {
+  const byIsin = new Map();
+  for (const group of groups || []) {
+    const isin = upper(group?.isin);
+    if (!isin) continue;
+    if (!byIsin.has(isin)) byIsin.set(isin, []);
+    byIsin.get(isin).push(group);
+  }
+  const isinOf = (row) => upper(row?.security_id);
+  const live = new Set(payoutPositions(positions).map(isinOf));
+  const unheld = [...byIsin.keys()].filter((isin) => !live.has(isin));
+
+  // One ISIN can be one block covering the whole holding, or one block per
+  // lot. Only the per-lot shape needs a choice; a single block keeps its old
+  // meaning and lands on every row that holds the ISIN.
+  const picks = new Map();
+  const claims = new Map();
+  const refusedIsins = new Map();
+  (positions || []).forEach((row, index) => {
+    if (!isLive(row)) return;
+    const candidates = byIsin.get(isinOf(row));
+    if (!candidates) return;
+    const group = candidates.length === 1 ? candidates[0] : lotBlock(row, candidates);
+    if (!group) {
+      refusedIsins.set(isinOf(row), candidates.length);
+      return;
+    }
+    picks.set(index, group);
+    if (candidates.length === 1) return;
+    if (!claims.has(group)) claims.set(group, []);
+    claims.get(group).push(index);
+  });
+  // A block belongs to one lot. Two lots claiming the same block is not a
+  // match, even when its amount is the only one that fits either of them.
+  for (const indexes of claims.values()) {
+    if (indexes.length < 2) continue;
+    for (const index of indexes) {
+      const isin = isinOf(positions[index]);
+      picks.delete(index);
+      refusedIsins.set(isin, (byIsin.get(isin) || []).length);
+    }
+  }
+  const refused = [...refusedIsins].map(([isin, blocks]) => ({
+    isin,
+    message: `${isin}: ${blocks} payout blocks cannot be matched to its lots `
+      + "by amount or units; no schedule was saved.",
+  }));
+  return { picks, unheld, refused };
+}
+
+/**
+ * The account-page preview. It counts the blocks the writer would save, so
+ * the number on the press is a number the save produces.
+ */
+export function previewPayoutSchedule({ positions = [], groups = [] } = {}) {
+  const { picks, refused } = assignLots(positions || [], groups || []);
+  const matched = [...picks.values()];
+  const has = (value) => value !== null && value !== undefined;
+  return {
+    matched: matched.length,
+    refused,
+    frequency: matched.filter((group) => !!group.frequency).length,
+    next: matched.filter((group) => has(group.amount_paise)).length,
+    schedule: matched.filter((group) => has(group.future_interest_paise)
+      || has(group.future_principal_paise)).length,
+  };
+}
+
 /**
  * Write one payout file's schedule on the rows that already hold its ISINs.
  *
  * A file ISIN the account does not hold has no row to attach to. Its schedule
  * is refused and named in `unheld`; inventing a position from a payout file is
- * the one thing this writer must never do.
+ * the one thing this writer must never do. A block that cannot be tied to one
+ * lot is refused and named in `refused`, with a message a person can read.
  *
  * @param {{positions?: Array<object>, groups?: Array<object>, fileName?: string,
  *   source?: string, brokerLabel?: string, today?: string}} input
  * @returns {{rows: Array<object>, matched: number, changed: number,
- *   unheld: Array<string>, meta: {payout_source: string, payout_file: string,
- *   payout_at: string}}}
+ *   unheld: Array<string>, refused: Array<{isin: string, message: string}>,
+ *   meta: {payout_source: string, payout_file: string, payout_at: string}}}
  */
 export function applyPayoutSchedule({ positions = [], groups = [], fileName = "",
   source = "", brokerLabel = "DigiFinn",
   today = new Date().toISOString().slice(0, 10) } = {}) {
-  const byIsin = new Map();
-  for (const group of groups || []) {
-    const isin = upper(group?.isin);
-    if (isin) byIsin.set(isin, group);
-  }
-  const live = new Set(payoutPositions(positions).map((row) => upper(row.security_id)));
-  const unheld = [...byIsin.keys()].filter((isin) => !live.has(isin));
+  const { picks, unheld, refused } = assignLots(positions || [], groups || []);
   let matched = 0;
   let changed = 0;
-  const rows = (positions || []).map((row) => {
-    if (!isLive(row)) return row;
-    const group = byIsin.get(upper(row.security_id));
+  const rows = (positions || []).map((row, index) => {
+    const group = picks.get(index);
     if (!group) return row;
     matched += 1;
     const next = payoutRow(row, group, today);
@@ -91,7 +182,7 @@ export function applyPayoutSchedule({ positions = [], groups = [], fileName = ""
   const payoutSource = source === "cashflow"
     ? `${brokerLabel} Cashflow Future` : `${brokerLabel} Upcoming Payouts`;
   return {
-    rows, matched, changed, unheld,
+    rows, matched, changed, unheld, refused,
     meta: { payout_source: payoutSource, payout_file: fileName || "",
       payout_at: today },
   };

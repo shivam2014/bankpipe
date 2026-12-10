@@ -12,7 +12,7 @@ import { parseUpcomingCashflowMatrix, parsePayoutReport }
   from "./digifinn-reports.js";
 import { groupBundles, matchPayoutAccount, payoutFileIsins }
   from "./import-flow.js";
-import { applyPayoutSchedule } from "./payout-file.js";
+import { applyPayoutSchedule, previewPayoutSchedule } from "./payout-file.js";
 
 const require = createRequire(import.meta.url);
 const XLSX = require("./vendor/xlsx.full.min.js");
@@ -281,6 +281,156 @@ test("a matured row is history, not a home for a new schedule", () => {
   assert.deepEqual(applied.unheld.sort(), groups.map((group) => group.isin).sort());
 });
 
+// --- two lots of one ISIN ---------------------------------------------------
+
+// The cashflow export prints one block per lot, each with the lot's units and
+// invested amount. Two blocks of one ISIN are two lots, never one schedule.
+function cashflowLots(over = {}) {
+  const base = { isin: "INE000000041", frequency: "Monthly Payout",
+    interest_date: "2026-12-01", principal_dates: ["2027-06-01"] };
+  return [
+    { ...base, units: 10, quantity: 10, investment_paise: 10000000,
+      investment_date: "2026-01-15", amount_paise: 80000,
+      future_interest_paise: 960000, future_principal_paise: 10000000,
+      ...over[0] },
+    { ...base, units: 25, quantity: 25, investment_paise: 25000000,
+      investment_date: "2026-02-10", amount_paise: 200000,
+      future_interest_paise: 2400000, future_principal_paise: 25000000,
+      ...over[1] },
+  ];
+}
+
+test("two lots of one ISIN each keep their own schedule, not the last block", () => {
+  const groups = cashflowLots();
+  const positions = [
+    { security_id: groups[0].isin, label: "BOND LOT 10", category: "bond",
+      quantity: 10, cost_paise: 10000000 },
+    { security_id: groups[1].isin, label: "BOND LOT 25", category: "bond",
+      quantity: 25, cost_paise: 25000000 },
+  ];
+  const applied = applyPayoutSchedule({
+    positions, groups, fileName: "upcoming-cashflows.xlsx",
+    source: "cashflow", today: TODAY,
+  });
+  assert.equal(applied.rows[0].payout_paise, 80000, "the 10-unit lot keeps its own payout");
+  assert.equal(applied.rows[0].future_interest_paise, 960000);
+  assert.equal(applied.rows[0].future_principal_paise, 10000000);
+  assert.equal(applied.rows[1].payout_paise, 200000, "the 25-unit lot keeps its own payout");
+  assert.equal(applied.rows[1].future_interest_paise, 2400000);
+  assert.equal(applied.rows[1].future_principal_paise, 25000000);
+  assert.equal(applied.matched, 2);
+  assert.equal(applied.changed, 2);
+  assert.deepEqual(applied.refused, []);
+});
+
+test("two lots that cannot be told apart refuse the block instead of taking the last", () => {
+  const groups = cashflowLots({
+    0: { units: 10, quantity: 10, investment_paise: 10000000, amount_paise: 80000 },
+    1: { units: 10, quantity: 10, investment_paise: 10000000, amount_paise: 120000 },
+  });
+  const positions = [
+    { security_id: groups[0].isin, label: "BOND LOT A", category: "bond",
+      quantity: 10, cost_paise: 10000000, payout_paise: 1 },
+    { security_id: groups[0].isin, label: "BOND LOT B", category: "bond",
+      quantity: 10, cost_paise: 10000000, payout_paise: 2 },
+  ];
+  const applied = applyPayoutSchedule({
+    positions, groups, fileName: "upcoming-cashflows.xlsx",
+    source: "cashflow", today: TODAY,
+  });
+  assert.equal(applied.matched, 0, "no lot takes a schedule it cannot prove is its own");
+  assert.equal(applied.changed, 0);
+  assert.equal(applied.rows[0].payout_paise, 1, "the first lot is left as it was");
+  assert.equal(applied.rows[1].payout_paise, 2, "the second lot is left as it was");
+  assert.equal(applied.refused.length, 1);
+  assert.equal(applied.refused[0].isin, groups[0].isin);
+  assert.equal(applied.refused[0].message,
+    `${groups[0].isin}: 2 payout blocks cannot be matched to its lots `
+      + "by amount or units; no schedule was saved.");
+});
+
+test("one lot still takes its one block, unchanged", () => {
+  const groups = cashflowLots();
+  const applied = applyPayoutSchedule({
+    positions: [{ security_id: groups[0].isin, label: "BOND LOT 10",
+      category: "bond", quantity: 10, cost_paise: 10000000 }],
+    groups, fileName: "upcoming-cashflows.xlsx", source: "cashflow", today: TODAY,
+  });
+  assert.equal(applied.matched, 1);
+  assert.equal(applied.changed, 1);
+  assert.deepEqual(applied.refused, []);
+  assert.equal(applied.rows[0].payout_paise, 80000);
+  assert.equal(applied.rows[0].future_interest_paise, 960000);
+});
+
+test("the units-only payouts file matches each lot by its units", () => {
+  const parsed = parsePayoutReport([
+    '"Date","Issuer","ISIN","Amount","Frequency","Units"',
+    '"2026-11-30","TEST BOND","INE000000041","800.00","Monthly Payout","10"',
+    '"2026-11-30","TEST BOND","INE000000041","2000.00","Monthly Payout","25"',
+  ].join("\n"), "upcoming-payouts.csv");
+  assert.equal(parsed.error, undefined);
+  assert.equal(parsed.groups.length, 2);
+  const positions = [
+    { security_id: "INE000000041", label: "BOND LOT 10", category: "bond",
+      quantity: 10, cost_paise: 10000000 },
+    { security_id: "INE000000041", label: "BOND LOT 25", category: "bond",
+      quantity: 25, cost_paise: 25000000 },
+  ];
+  const applied = applyPayoutSchedule({
+    positions, groups: parsed.groups, fileName: parsed.fileName,
+    source: parsed.source, today: TODAY,
+  });
+  assert.equal(applied.rows[0].payout_paise, 80000);
+  assert.equal(applied.rows[1].payout_paise, 200000);
+  assert.deepEqual(applied.refused, []);
+});
+
+test("the account-page preview counts two lots as the save writes them", () => {
+  const groups = cashflowLots();
+  const positions = [
+    { security_id: groups[0].isin, label: "BOND LOT 10", category: "bond",
+      quantity: 10, cost_paise: 10000000 },
+    { security_id: groups[1].isin, label: "BOND LOT 25", category: "bond",
+      quantity: 25, cost_paise: 25000000 },
+  ];
+  const preview = previewPayoutSchedule({ positions, groups });
+  const applied = applyPayoutSchedule({
+    positions, groups, fileName: "upcoming-cashflows.xlsx",
+    source: "cashflow", today: TODAY,
+  });
+  assert.equal(preview.matched, 2);
+  assert.equal(preview.matched, applied.matched, "the press count is the saved row count");
+  assert.equal(preview.frequency, 2);
+  assert.equal(preview.next, 2);
+  assert.equal(preview.schedule, 2);
+  assert.deepEqual(preview.refused, []);
+});
+
+test("the preview refuses the same two-lot tie the save refuses", () => {
+  const groups = cashflowLots({
+    0: { units: 10, quantity: 10, investment_paise: 10000000, amount_paise: 80000 },
+    1: { units: 10, quantity: 10, investment_paise: 10000000, amount_paise: 120000 },
+  });
+  const positions = [
+    { security_id: groups[0].isin, label: "BOND LOT A", category: "bond",
+      quantity: 10, cost_paise: 10000000 },
+    { security_id: groups[0].isin, label: "BOND LOT B", category: "bond",
+      quantity: 10, cost_paise: 10000000 },
+  ];
+  const preview = previewPayoutSchedule({ positions, groups });
+  const applied = applyPayoutSchedule({
+    positions, groups, fileName: "upcoming-cashflows.xlsx",
+    source: "cashflow", today: TODAY,
+  });
+  assert.equal(preview.matched, 0);
+  assert.equal(preview.frequency, 0);
+  assert.equal(preview.next, 0);
+  assert.equal(preview.schedule, 0);
+  assert.deepEqual(preview.refused, applied.refused);
+  assert.match(preview.refused[0].message, /no schedule was saved/);
+});
+
 // --- the page wiring --------------------------------------------------------
 
 const between = (start, end) => {
@@ -293,6 +443,7 @@ const between = (start, end) => {
 test("a payout row has one press, and an unplaced file says what to add", () => {
   const status = between("function bpImportPlanStatus", "function bpImportPlanAccountDetails");
   assert.match(status, /if \(plan\.payout\)/);
+  assert.match(status, /refused\[0\]\.message/, "an ambiguous block says why it was left out");
   assert.match(status, /label: "Unplaced"/);
   assert.match(status, /No account on file holds these ISINs/);
   assert.match(status, /bundle\.match\.tie/);
@@ -309,6 +460,16 @@ test("a payout row has one press, and an unplaced file says what to add", () => 
   assert.match(resolve, /matchPayoutAccount\(\{ groups: bundle\.payout\.groups, accounts \}\)/);
   assert.match(resolve, /bundle\.rows = \[\]/, "a payout file never becomes a row set");
   assert.match(resolve, /bundle\.locked = true/);
+});
+
+test("the account page counts its payout preview through the writer", () => {
+  const preview = between("window.bpCashflowFile = async",
+    "window.bpCashflowApply = async");
+  assert.match(preview, /previewPayoutSchedule\(\{ positions, groups: parsed\.groups \}\)/);
+  assert.match(preview, /preview\.matched/);
+  assert.match(preview, /preview\.frequency/);
+  assert.doesNotMatch(preview, /const matched = live\.filter/,
+    "the preview no longer counts the map's last block");
 });
 
 test("a saved payout plan leaves the queue and its ready count", () => {
