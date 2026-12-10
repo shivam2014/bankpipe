@@ -2015,9 +2015,26 @@ export async function reconAccept(assetId, isin, { asOf = "", reason = "",
 
 export async function costSources(assetId) {
   if (!browserStore) await openDb();
-  const stored = parseCostSources(await getSetting(costSourcesKey(assetId)));
-  if (stored.length) return stored;
   const account = (await listAccounts()).find((item) => item.id === assetId) || null;
+  const stored = parseCostSources(await getSetting(costSourcesKey(assetId)));
+  if (stored.length) {
+    if (!account) return stored;
+    const meta = reconMeta(account);
+    let changed = false;
+    const resolved = stored.map((entry) => {
+      if (entry.origin) return entry;
+      changed = true;
+      const same = entry.file && meta.cost_file
+        && entry.file === String(meta.cost_file)
+        && entry.asOf && meta.cost_as_of
+        && entry.asOf === String(meta.cost_as_of);
+      return { ...entry, origin: same ? "import" : "backfill" };
+    });
+    if (changed) {
+      await setSetting(costSourcesKey(assetId), JSON.stringify(resolved));
+    }
+    return resolved;
+  }
   if (!account || categoryOf(account) !== "demat") return [];
   const entry = backfillSource(account, await listHoldings(assetId));
   if (!entry) return [];
@@ -2028,7 +2045,7 @@ export async function costSources(assetId) {
 export async function recordCostSource(assetId, entry) {
   if (!browserStore) await openDb();
   const stored = parseCostSources(await getSetting(costSourcesKey(assetId)));
-  const next = mergeCostSource(stored, entry);
+  const next = mergeCostSource(stored, { ...entry, origin: "import" });
   await setSetting(costSourcesKey(assetId), JSON.stringify(next));
   return next;
 }

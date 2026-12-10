@@ -5,7 +5,8 @@ import { createRequire } from "node:module";
 
 import { makeStore, useDemoStore, listAccounts, listHoldings, moveDealerCost,
   costSources, recordCostSource, reconFor } from "./db.js";
-import { pricedIsins, mergeCostSource, dealerMoveSentence } from "./cost-sources.js";
+import { pricedIsins, mergeCostSource, dealerMoveSentence, importSourceEntry,
+  costSourcesKey } from "./cost-sources.js";
 
 const require = createRequire(import.meta.url);
 const initSqlJs = require("./vendor/sql-wasm.js");
@@ -181,6 +182,63 @@ test("recording a new source takes each ISIN from the older source", () => {
   assert.deepEqual(next.find((source) => source.id === "b").isins, [BOND]);
 });
 
+test("a no-change dealer re-import still names the bonds its file priced", () => {
+  const entry = importSourceEntry({
+    bundle: {
+      family: "motilal", base: { name: "motilal-portfolio.pdf" },
+      asOf: "2026-11-25", holder: "MINENDER BHALLA", accountKey: "9999002",
+      rows: [
+        { isin: BOND, cost_paise: 90000 },
+        { isin: OWN, cost_paise: null },
+        { isin: "INE999900003", costPaise: 1234 },
+      ],
+    },
+    label: "Motilal Oswal Portfolio Holding Summary",
+  });
+  assert.equal(entry.label, "Motilal Oswal Portfolio Holding Summary");
+  assert.equal(entry.file, "motilal-portfolio.pdf");
+  assert.equal(entry.asOf, "2026-11-25");
+  assert.equal(entry.holder, "MINENDER BHALLA");
+  assert.equal(entry.ucid, "9999002");
+  assert.deepEqual(entry.isins.sort(), [BOND, "INE999900003"].sort(),
+    "only the rows the file priced are named");
+});
+
+test("a broker-created account shows no dealer row", async () => {
+  await seed([
+    { id: "broker", label: "Motilal holdings", category: "demat", subtype: "equity",
+      number: "", holder: "MINENDER BHALLA",
+      meta: meta({ broker_only: "1", broker_source: "motilal",
+        holdings_source: "motilal", cost_source: "Motilal holdings report",
+        cost_file: "motilal.pdf", cost_as_of: "2026-11-25" }) },
+  ], { broker: [bond(BOND, 10, { cost_paise: 90000 })] });
+  assert.deepEqual(await costSources("broker"), [],
+    "the broker's own rows are not a dealer file written into a statement");
+});
+
+test("a marker without an origin is import only when its file and date match the account", async () => {
+  const store = await seed([
+    { id: "icici", label: "ICICI demat", category: "demat", subtype: "equity",
+      number: "IN99990001344321", holder: "BABITA BHALLA",
+      meta: meta({ cost_file: "motilal.pdf", cost_as_of: "2026-11-25" }) },
+  ], { icici: [bond(BOND, 10, { cost_paise: 90000 })] });
+  const marker = { id: "old", label: "Motilal report", file: "motilal.pdf",
+    asOf: "2026-11-25", isins: [BOND] };
+  store.setSetting(costSourcesKey("icici"), JSON.stringify([marker]));
+  const [same] = await costSources("icici");
+  assert.equal(same.origin, "import", "the account names the same file and date");
+
+  store.setSetting(costSourcesKey("icici"),
+    JSON.stringify([{ ...marker, file: "other.pdf" }]));
+  const [different] = await costSources("icici");
+  assert.equal(different.origin, "backfill", "a different file is not evidence");
+
+  store.setSetting(costSourcesKey("icici"),
+    JSON.stringify([{ ...marker, file: "", asOf: "" }]));
+  const [blank] = await costSources("icici");
+  assert.equal(blank.origin, "backfill", "no file and date is not evidence");
+});
+
 test("the dealer files card lists the spliced source and wires its move", () => {
   const ui = readFileSync(new URL("./index.html", import.meta.url), "utf8");
   assert.match(ui, /kind: "dealer"/, "the card has a spliced-source row");
@@ -188,4 +246,6 @@ test("the dealer files card lists the spliced source and wires its move", () => 
   assert.match(ui, /recordCostSource\(/, "imports record the source");
   assert.match(ui, /BACKFILL_REFUSAL/, "a backfilled row says why it cannot move");
   assert.match(ui, /Priced:/, "a backfilled row lists what it priced");
+  assert.match(ui, /bpImportRecordNoChangeSources/,
+    "a no-change re-import records its source before the queue stops");
 });

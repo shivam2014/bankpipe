@@ -1838,7 +1838,7 @@ import { NEW_ASSET_CATEGORIES, NEW_DEMAT_KINDS, categoryOf, categoryLabel, types
 import { isCostRecord, liveDemats, unattachedCostRecords, costRecordTasks,
   costRecordSentence, attachActionLabel, NO_DEMAT_SENTENCE } from "./cost-records.js";
 import { costSourceDate, moveCostPlan, moveSentence } from "./cost-move.js";
-import { pricedIsins, dealerMoveSentence, dealerMovePlan,
+import { dealerMoveSentence, dealerMovePlan, importSourceEntry,
   BACKFILL_REFUSAL } from "./cost-sources.js";
 import { costIdentity } from "./recon.js";
 import { ACCEPT_KEPT_QUANTITY, ACCEPT_INCOMPLETE_STATEMENT,
@@ -11112,6 +11112,34 @@ async function bpImportCreateBrokerAccount(bundle) {
   return id;
 }
 
+// A re-import of the same dealer file changes no row, so the writer never runs.
+// The queue still records the source, which is what makes the locked row's
+// "re-import the file" promise true. This is deliberately here, in the queue
+// step, because the row writer is only reached when something changes.
+async function bpImportRecordNoChangeSources(plan) {
+  const store = await import("./db.js");
+  let recorded = 0;
+  for (const bundle of plan?.bundles || []) {
+    if (!bundle || bundle.family === "cas" || !bundle.targetId) continue;
+    const account = (await store.listAccounts())
+      .find((item) => item.id === bundle.targetId);
+    if (!account || String(metaOf(account).broker_only || "") === "1") continue;
+    const entry = importSourceEntry({
+      bundle: { ...bundle, holder: bundle.holder || account.holder || "" },
+      label: bpImportBundleLabel(bundle),
+    });
+    if (!entry) continue;
+    const existing = await store.costSources(bundle.targetId);
+    const same = existing.some((source) => source.origin === "import"
+      && source.file === entry.file && source.asOf === entry.asOf
+      && source.label === entry.label);
+    if (same) continue;
+    await store.recordCostSource(bundle.targetId, entry);
+    recorded += 1;
+  }
+  return recorded;
+}
+
 async function bpImportApplyBroker(bundle, opts = {}) {
   const store = await import("./db.js");
   const identity = bundle.accountKey
@@ -11196,17 +11224,12 @@ async function bpImportApplyBroker(bundle, opts = {}) {
   // rows that were already here. Record it, so the dealer files list can show it
   // and move it later. A newly created account needs no marker: the rows are its
   // own cost, with no earlier statement to separate them from.
-  const priced = createdAccount ? [] : pricedIsins(plan);
-  if (priced.length) {
-    await store.recordCostSource(targetId, {
-      label: bpImportBundleLabel(bundle),
-      file: String(bundle.base?.name || ""),
-      asOf: bundle.asOf || "",
-      holder: bundle.holder || account?.holder || "",
-      ucid: bundle.family === "motilal" ? bundle.accountKey || "" : "",
-      isins: priced,
-    });
-  }
+  const marker = importSourceEntry({
+    bundle: { ...bundle, holder: bundle.holder || account?.holder || "" },
+    label: bpImportBundleLabel(bundle),
+    created: createdAccount,
+  });
+  if (marker) await store.recordCostSource(targetId, marker);
   // Say on the receipt that a DigiFinn-only position is an estimate. The
   // account row and the portfolio page carry the same words.
   const custody = meta.holdings_source && meta.holdings_source !== "digifinn";
@@ -11625,6 +11648,17 @@ window.bpImportApplyPlan = async (key, opts = {}) => {
     const allNoop = headNoop && plan.extras.every((extra) =>
       !planHasWork(extra.plan) && !extra.plan?.identityChange);
     if (allNoop) {
+      // A re-import can change no row and still be the act that unlocks a
+      // dealer file. Record the source before saying there is nothing to do.
+      const recorded = await bpImportRecordNoChangeSources(plan);
+      if (recorded) {
+        const ids = new Set(plan.files.map((file) => file.entryId));
+        state.entries = state.entries.filter((entry) => !ids.has(entry.id));
+        await bpImportInboxPrepare(true);
+        bpImportInboxStatus(`Cost source recorded for ${recorded} file${
+          recorded === 1 ? "" : "s"}. Every holding row already matched.`);
+        return;
+      }
       bpImportInboxStatus("Nothing to change: every fact in these files is already on the account.");
       return;
     }

@@ -48,7 +48,8 @@ const cleanEntry = (entry) => {
     ucid: String(entry.ucid || ""),
     isins,
     at: String(entry.at || ""),
-    origin: entry.origin === "backfill" ? "backfill" : "import",
+    origin: entry.origin === "backfill" ? "backfill"
+      : entry.origin === "import" ? "import" : "",
   };
 };
 
@@ -105,6 +106,37 @@ export function pricedIsins(plan) {
   return [...out];
 }
 
+/** The ISINs a parsed dealer file prices, whether or not they changed a row. */
+export function reportPricedIsins(rows = []) {
+  const out = new Set();
+  for (const row of rows || []) {
+    const isin = String(row?.isin || row?.security_id || "").trim().toUpperCase();
+    if (!isin) continue;
+    const cost = row?.cost_paise ?? row?.costPaise;
+    if (cost !== null && cost !== undefined) out.add(isin);
+  }
+  return [...out];
+}
+
+/**
+ * The marker a broker import records. It names the file's own costed rows, so a
+ * re-import that changes nothing still proves which report the money came from.
+ */
+export function importSourceEntry({ bundle = null, label = "", created = false } = {}) {
+  if (!bundle || created) return null;
+  const isins = reportPricedIsins(bundle.rows || []);
+  if (!isins.length) return null;
+  return {
+    label: String(label || bundle.label || "Dealer report"),
+    file: String(bundle.base?.name || bundle.file || ""),
+    asOf: String(bundle.asOf || ""),
+    holder: String(bundle.holder || ""),
+    ucid: bundle.family === "motilal" ? String(bundle.accountKey || "") : "",
+    isins,
+    origin: "import",
+  };
+}
+
 /**
  * An account that already holds costed rows but has no stored source predates
  * the marker. The account's own `cost_source`, file and date are the evidence
@@ -112,6 +144,9 @@ export function pricedIsins(plan) {
  */
 export function backfillSource(account, rows) {
   const meta = metaOf(account);
+  // A broker-created account holds the broker's own rows. There is no separate
+  // dealer file written into a statement, so there is nothing to move.
+  if (String(meta.broker_only || "") === "1") return null;
   // Only a named dealer source can be backfilled. Costed rows with no source
   // are a hand-entered price, not a file that can be moved.
   if (!meta.cost_source && !meta.cost_file && !meta.broker_source) return null;
