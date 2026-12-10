@@ -21,7 +21,7 @@ import { PAYOUTS_DETECTION_SCHEMA } from "./digifinn.js";
 import { PORTFOLIO_DETECTION_SCHEMA, INVESTMENT_SCHEMA,
   TRANSACTIONS_DETECTION_SCHEMA, looksLikeDigiFinnPortfolioMatrix,
   looksLikeDigiFinnUpcomingCashflowMatrix } from "./digifinn-reports.js";
-import { accountIdentity, identityMatch, normalizeDemat, printedIdentity }
+import { accountIdentity, identityMatch, identityMeta, normalizeDemat, printedIdentity }
   from "./identity-ladder.js";
 
 const norm = (value) => String(value ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -1141,7 +1141,8 @@ function safeMeta(account) {
 /** One account's identities and the ISINs it already holds. */
 export function normalizeAccount(account, holdings = account?.holdings || []) {
   const meta = safeMeta(account);
-  const raw = account?.bo_id || account?.number || meta.bo_id || meta.demat || "";
+  const keys = accountIdentity(account);
+  const raw = account?.bo_id || account?.number || meta.bo_id || meta.boId || meta.demat || "";
   const id = boId(raw);
   return {
     id: String(account?.id || ""),
@@ -1150,8 +1151,8 @@ export function normalizeAccount(account, holdings = account?.holdings || []) {
     subtype: String(account?.subtype || ""),
     boId: id.kind === "bo" ? id.boId : "",
     number: text(raw),
-    clientId: upper(account?.client_id || meta.client_id || ""),
-    ucid: upper(meta.ucid || account?.ucid || ""),
+    clientId: keys.clientId,
+    ucid: keys.ucid,
     depository: text(meta.depository || ""),
     dp: text(meta.dp || ""),
     amc: text(meta.amc || "").toLowerCase(),
@@ -1467,13 +1468,14 @@ export function brokerDematAccounts(family, accounts = []) {
 /** The key an account was identified by, from the fields already on it. */
 function storedIdentityValue(account, source, meta) {
   if (source === "cas") {
-    const raw = account?.bo_id || account?.number || meta.bo_id || meta.demat || "";
+    const raw = account?.bo_id || account?.number || meta.bo_id || meta.boId
+      || meta.demat || "";
     return boId(raw).boId || upper(raw);
   }
   // A broker stores its own key under the family's field. Legacy accounts may
   // carry one without a family, so fall back to whichever key is present.
-  return upper(meta.ucid || meta.client_id || meta.demat
-    || account?.ucid || account?.client_id || "");
+  return upper(meta.ucid || meta.clientKey || meta.client_id || meta.demat
+    || account?.ucid || account?.clientKey || account?.client_id || "");
 }
 
 /** The dates the fields on one account were last written, and by what. */
@@ -3738,7 +3740,9 @@ export function nextAccountMeta(meta, bundle = {}, plan = {}, label = "") {
     if (day || flowAsOf) {
       next.broker_as_of = maxDay(next.broker_as_of, day, flowAsOf);
     }
-    if (bundle.accountKey) next.demat = bundle.accountKey;
+    if (bundle.accountKey) {
+      Object.assign(next, identityMeta(bundle.accountKind || "bo", bundle.accountKey));
+    }
     if (hadCas) {
       next.identity_source = "cas";
       next.broker_only = "0";
@@ -3787,9 +3791,15 @@ export function nextAccountMeta(meta, bundle = {}, plan = {}, label = "") {
     next.cost_as_of = day || next.cost_as_of || "";
   }
   if (day && (!next.broker_as_of || next.broker_as_of < day)) next.broker_as_of = day;
-  if (bundle.family === "motilal" && bundle.accountKey) next.ucid = bundle.accountKey;
-  if (bundle.family === "zerodha" && bundle.accountKey) next.client_id = bundle.accountKey;
-  if (bundle.family === "digifinn" && bundle.accountKey) next.demat = bundle.accountKey;
+  if (bundle.family === "motilal" && bundle.accountKey) {
+    Object.assign(next, identityMeta(bundle.accountKind || "ucid", bundle.accountKey));
+  }
+  if (bundle.family === "zerodha" && bundle.accountKey) {
+    Object.assign(next, identityMeta(bundle.accountKind || "client", bundle.accountKey));
+  }
+  if (bundle.family === "digifinn" && bundle.accountKey) {
+    Object.assign(next, identityMeta(bundle.accountKind || "bo", bundle.accountKey));
+  }
   if (hadCas) {
     // A depository statement owns the identity. A later broker report adds
     // cost and terms; it never turns a CAS account back into broker-only.

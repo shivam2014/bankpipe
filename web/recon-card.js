@@ -101,6 +101,14 @@ export function reconHeadline(result) {
     return "This bond portfolio names a demat that is not on file. Import that statement "
       + "or attach it to the right demat.";
   }
+  if (result.reason === "unlinked-ucid") {
+    return "This bond portfolio names a UCID that no account carries. Add it to the right "
+      + "demat or import its holdings report.";
+  }
+  if (result.reason === "unlinked-client") {
+    return "This bond portfolio names a client key that no account carries. Add it to the "
+      + "right demat or import its holdings report.";
+  }
   if (result.reason === "ambiguous-demat") {
     return "More than one demat holds some of this portfolio. "
       + "Link the right one before auditing.";

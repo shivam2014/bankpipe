@@ -136,6 +136,22 @@ test("a portfolio naming a demat not on file says which statement is missing", a
   assert.match(reconHeadline(result), /names a demat that is not on file/);
 });
 
+test("a portfolio naming a UCID no account carries names the UCID", async () => {
+  await seed([
+    { id: "d1", label: "Demat one", category: "demat", subtype: "equity",
+      number: "IN99990000003122", meta: JSON.stringify({ holdings_as_of: AS_OF }) },
+    { id: "p1", label: "Portfolio one", category: "bonds",
+      meta: JSON.stringify({ ucid: "9990009" }) },
+  ], {
+    d1: [bond(BOND_A, 30)],
+    p1: [bond(BOND_A, 30)],
+  });
+  const result = await reconFor("p1", "2026-11-14");
+  assert.equal(result.reason, "unlinked-ucid");
+  assert.equal(reconHasCard(result), true);
+  assert.match(reconHeadline(result), /names a UCID that no account carries/);
+});
+
 test("a demat holding most of a named-missing portfolio shows no card", async () => {
   // The portfolio names 0907, which is not on file. 3122 holds three of its
   // five bonds; a majority is not an ownership claim, so 3122 renders nothing.

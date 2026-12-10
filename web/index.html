@@ -1889,7 +1889,8 @@ import { casAccountAsOf, casClosedRow, casCostedImportHoldings, casDematRows,
 import { casConfirmHtml } from "./cas-confirm.js";
 import { casSoldLines, soldHoldingsHtml, splitHoldings } from "./sold-view.js";
 import { boId } from "./bo-id.js";
-import { parsedFileIdentity } from "./identity-ladder.js";
+import { parsedFileIdentity, identityMeta, identityNumber }
+  from "./identity-ladder.js";
 import { duplicateFundPositions, folioAdoptionPlan, folioKey, folioOwnership,
   folioTail, isFolioAccount, normalizeFolio } from "./folio.js";
 import { guessKind, sniffKind, IMPORT_KINDS, IMPORT_KIND_LABEL } from "./import-kind.js";
@@ -7589,6 +7590,7 @@ function bpImportBrokerOnlyLabel(bundle) {
 function bpImportAccountName(account) {
   const meta = metaOf(account || {});
   if (meta.ucid) return `UCID ${meta.ucid}`;
+  if (meta.clientKey) return `Client ${meta.clientKey}`;
   if (meta.client_id) return `Client ${meta.client_id}`;
   const id = boId(account?.number || "");
   if (id.kind === "bo") return `…${id.boId.slice(-4)}`;
@@ -11107,14 +11109,14 @@ async function bpImportUpdateAccountMeta(accountId, bundle, plan, account) {
   const store = await import("./db.js");
   const fresh = (await store.listAccounts()).find((item) => item.id === accountId) || account;
   if (!fresh) return;
-  const cas = bundle.family === "cas";
   // The source dates are a rule of their own, so they live in import-flow.js
   // where the order matrix can run them without a database.
   const meta = nextAccountMeta(metaOf(fresh), bundle, plan,
     bpImportBundleLabel(bundle));
   const patch = { meta: JSON.stringify(meta) };
-  if (!String(fresh.number || "").trim() && (cas || bundle.family === "digifinn")) {
-    patch.number = bundle.accountKey || "";
+  const accountNumber = identityNumber(bundle.accountKind || "bo", bundle.accountKey);
+  if (!String(fresh.number || "").trim() && accountNumber) {
+    patch.number = accountNumber;
   }
   if (!String(fresh.holder || "").trim()) {
     const holder = bundle.base?.parsed?.holder
@@ -11133,7 +11135,8 @@ async function bpImportCreateBrokerAccount(bundle) {
   let n = 2;
   while (accounts.some((account) => account.id === id)) id = `${base}-${n++}`;
   const label = bundle.createLabel || bpImportBrokerOnlyLabel(bundle);
-  const number = bundle.family === "digifinn" ? (bundle.accountKey || "") : "";
+  const kind = bundle.accountKind || "bo";
+  const number = identityNumber(kind, bundle.accountKey);
   const meta = {
     broker_only: "1",
     broker_source: bundle.broker,
@@ -11144,9 +11147,7 @@ async function bpImportCreateBrokerAccount(bundle) {
       : bundle.family === "zerodha" ? "Zerodha"
         : bundle.family === "icici" ? "ICICI Direct" : "DigiFinn",
   };
-  if (bundle.family === "motilal" && bundle.accountKey) meta.ucid = bundle.accountKey;
-  if (bundle.family === "zerodha" && bundle.accountKey) meta.client_id = bundle.accountKey;
-  if (bundle.family === "digifinn" && bundle.accountKey) meta.demat = bundle.accountKey;
+  Object.assign(meta, identityMeta(kind, bundle.accountKey));
   await store.createAccount({
     id, label, bank: bpImportBrokerName(bundle.family), category: "demat",
     subtype: "equity", type: "equity", number, holder: bundle.holder || "",
@@ -11201,11 +11202,12 @@ async function bpImportApplyBroker(bundle, opts = {}) {
     return { ok: false };
   }
   let meta = account ? metaOf(account) : {};
-  let aliasMissing = !!bundle.accountKey && (
-    bundle.family === "motilal" ? String(meta.ucid || "") !== bundle.accountKey
-      : bundle.family === "zerodha" ? String(meta.client_id || "") !== bundle.accountKey
-        : bundle.family === "digifinn" ? String(meta.demat || "") !== bundle.accountKey
-          : false);
+  const identityStored = (stored) => {
+    const wanted = identityMeta(bundle.accountKind || "bo", bundle.accountKey);
+    return Object.entries(wanted).every(([key, value]) =>
+      String(stored[key] || "") === value);
+  };
+  let aliasMissing = !!bundle.accountKey && !identityStored(meta);
   // The rows are projected before the guard so the guard asks the same question
   // the card does: does this file change any row? An accepted recovery changes a
   // disposal's cost basis and nothing else, and it is still work.
@@ -11239,11 +11241,7 @@ async function bpImportApplyBroker(bundle, opts = {}) {
     plan = bpImportPlanFor(bundle, { account, holdings }, bundle.rows, identity,
       bundle.trades);
     meta = metaOf(account);
-    aliasMissing = !!bundle.accountKey && (
-      bundle.family === "motilal" ? String(meta.ucid || "") !== bundle.accountKey
-        : bundle.family === "zerodha" ? String(meta.client_id || "") !== bundle.accountKey
-          : bundle.family === "digifinn" ? String(meta.demat || "") !== bundle.accountKey
-            : false);
+    aliasMissing = !!bundle.accountKey && !identityStored(meta);
     rows = bpImportPlanRows(holdings, plan, bundle);
     net = planNetChange(holdings, rows);
     writes = net.added + net.updated + net.history + net.soldCost;

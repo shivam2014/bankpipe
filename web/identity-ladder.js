@@ -22,19 +22,53 @@ export function normalizeDemat(value) {
 }
 
 /**
+ * The meta field one identity kind is stored under. A printed demat and a BO
+ * ID are both custody numbers, but a UCID and a client key are not: each keeps
+ * its own field so the ladder can read it back by kind.
+ * @param {string} kind
+ * @returns {"demat"|"boId"|"ucid"|"clientKey"|""}
+ */
+export function identityField(kind) {
+  const value = String(kind || "").toLowerCase();
+  if (value === "demat" || value === "bo") return "demat";
+  if (value === "boid" || value === "bo_id") return "boId";
+  if (value === "ucid") return "ucid";
+  if (value === "client" || value === "clientkey" || value === "client_key") {
+    return "clientKey";
+  }
+  return "";
+}
+
+/** The meta fragment for one identity kind, empty when the kind is unknown. */
+export function identityMeta(kind, value) {
+  const field = identityField(kind);
+  const raw = String(value ?? "").trim();
+  return field && raw ? { [field]: raw } : {};
+}
+
+/** The account number a kind fills. Only a custody number is a number. */
+export function identityNumber(kind, value) {
+  const field = identityField(kind);
+  return field === "demat" || field === "boId" ? String(value ?? "").trim() : "";
+}
+
+/**
  * The keys one stored account carries. A demat is only a real BO ID; a broker
  * UCID or client code is a separate key and never masquerades as a demat.
+ * A BO ID stored on its own still reads as the demat it is.
  * @param {object} account
  * @returns {{demat: string, ucid: string, clientId: string}}
  */
 export function accountIdentity(account = {}) {
   const meta = metaOf(account);
-  const raw = account?.bo_id || account?.number || meta?.bo_id || meta?.demat || "";
+  const raw = account?.bo_id || account?.number || meta?.bo_id || meta?.boId
+    || meta?.demat || "";
   const id = boId(raw);
   return {
     demat: id.kind === "bo" ? id.boId : "",
     ucid: upper(meta?.ucid || account?.ucid || ""),
-    clientId: upper(account?.client_id || meta?.client_id || ""),
+    clientId: upper(meta?.clientKey || account?.clientKey
+      || meta?.client_id || ""),
   };
 }
 

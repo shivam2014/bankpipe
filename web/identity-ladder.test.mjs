@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { normalizeDemat, accountIdentity, printedIdentity, identityMatch,
-  parsedFileIdentity } from "./identity-ladder.js";
+  identityMeta, identityNumber, parsedFileIdentity } from "./identity-ladder.js";
 
 const meta = (value) => JSON.stringify(value);
 const DEMAT = "1200000000000001";
@@ -53,4 +53,35 @@ test("a parsed report names its demat first, then a BO ID, then a UCID", () => {
   assert.deepEqual(parsedFileIdentity({ identity: { clientId: "TEST500" } }),
     { accountKey: "TEST500", accountKind: "client" });
   assert.deepEqual(parsedFileIdentity({}), { accountKey: "", accountKind: "" });
+});
+
+test("an identity is stored under the field its kind names", () => {
+  assert.deepEqual(identityMeta("bo", "1200 0000 0000 0001"),
+    { demat: "1200 0000 0000 0001" });
+  assert.deepEqual(identityMeta("boId", "IN99990000123456"),
+    { boId: "IN99990000123456" });
+  assert.deepEqual(identityMeta("ucid", "9990001"), { ucid: "9990001" });
+  assert.deepEqual(identityMeta("client", "TEST500"), { clientKey: "TEST500" });
+  assert.deepEqual(identityMeta("", "TEST500"), {}, "an unknown kind stores nothing");
+  assert.equal(identityNumber("bo", "1200 0000 0000 0001"), "1200 0000 0000 0001");
+  assert.equal(identityNumber("boId", "IN99990000123456"), "IN99990000123456");
+  assert.equal(identityNumber("ucid", "9990001"), "",
+    "a UCID is not a demat number");
+  assert.equal(identityNumber("client", "TEST500"), "",
+    "a client key is not a demat number");
+});
+
+test("a UCID stored by kind reads back as a UCID, never a demat", () => {
+  const ucid = { id: "digifinn-1", category: "demat", number: "",
+    meta: meta({ ucid: "9990001" }) };
+  assert.deepEqual(accountIdentity(ucid),
+    { demat: "", ucid: "9990001", clientId: "" });
+  const client = { id: "zerodha-1", category: "demat", number: "",
+    meta: meta({ clientKey: "TEST500" }) };
+  assert.deepEqual(accountIdentity(client),
+    { demat: "", ucid: "", clientId: "TEST500" });
+  const boId = { id: "digifinn-2", category: "demat", number: "",
+    meta: meta({ boId: "IN99990000123456" }) };
+  assert.equal(accountIdentity(boId).demat, "IN99990000123456",
+    "a BO ID stored on its own reads as the demat");
 });

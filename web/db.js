@@ -1879,10 +1879,14 @@ export async function reconFor(assetId, today = todayIso()) {
     if (!home.id) {
       // A weak overlap is not a link, and a guess would compare the portfolio
       // with an account most of its bonds are not in. Say which gap it is: a
-      // demat the portfolio names but that is not on file, or two accounts that
-      // both hold enough of it to be plausible.
+      // demat the portfolio names but that is not on file, a UCID or client key
+      // no account carries, or two accounts that both hold enough of it to be
+      // plausible.
       const reason = home.reason === "ambiguous" ? "ambiguous-demat"
-        : home.reason === "named-missing" ? "unlinked-demat" : "no-linked-demat";
+        : home.reason === "named-missing" ? "unlinked-demat"
+          : home.reason === "ucid-missing" ? "unlinked-ucid"
+            : home.reason === "client-missing" ? "unlinked-client"
+              : "no-linked-demat";
       return hidden(reason);
     }
     const custodian = demats.find((d) => d.id === home.id);

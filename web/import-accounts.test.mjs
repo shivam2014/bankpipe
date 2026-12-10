@@ -344,6 +344,23 @@ test("the import card prints the shared identity line and create reason", () => 
     "the create row says the file names a demat not on file");
 });
 
+test("a created or updated broker account stores identity by its kind", () => {
+  const create = between("async function bpImportCreateBrokerAccount",
+    "async function bpImportApplyBroker");
+  assert.match(create, /const kind = bundle\.accountKind/,
+    "the account kind decides which field holds the identity");
+  assert.match(create, /identityMeta\(kind/,
+    "a UCID is stored under ucid, a client key under clientKey");
+  assert.match(create, /identityNumber\(kind/,
+    "only a demat kind fills the account number");
+  assert.doesNotMatch(create, /family === "digifinn" && bundle\.accountKey\) meta\.demat/,
+    "a DigiFinn UCID is never written into the demat field");
+  const update = between("async function bpImportUpdateAccountMeta",
+    "async function bpImportCreateBrokerAccount");
+  assert.match(update, /identityNumber\(bundle\.accountKind/,
+    "a later report fills the number only when it prints a demat");
+});
+
 test("a broker file attaches or creates only on the shared match rule", () => {
   const broker = between("function bpImportResolveBroker", "function bpImportResolveCas");
   assert.match(broker, /bundle\.match\.attachId/, "the broker resolver uses the shared attach id");

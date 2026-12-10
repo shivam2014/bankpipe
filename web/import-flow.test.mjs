@@ -480,7 +480,7 @@ test("a demat not on file offers Create and never recommends an overlap", () => 
   assert.equal(result.matches[0].id, "demat-other",
     "the overlap stays visible as a candidate");
   assert.equal(matchLine(result.matches[0]),
-    "This file names demat …0907, which is not this account");
+    "This file names demat …0907, not this account · 5 of 5 ISINs match");
   assert.equal(createProposal({ family: "digifinn", key: result.createDemat }),
     "Create DigiFinn demat …0907");
 });
@@ -1134,6 +1134,26 @@ test("a DigiFinn-only account is marked buy-only, never custody", () => {
     [{ security_id: isin(1), quantity: 3, as_of: "" }]);
   assert.equal(summary.label, "Buy-only estimate");
   assert.equal(summary.kind, "warn");
+});
+
+test("a UCID-only DigiFinn import stores the UCID, not a demat", () => {
+  const meta = nextAccountMeta({}, {
+    family: "digifinn", broker: "DigiFinn", asOf: "2026-11-04",
+    accountKey: "9990001", accountKind: "ucid",
+  }, { identityChange: { action: "attach" } });
+  assert.equal(meta.ucid, "9990001");
+  assert.equal(meta.demat, undefined, "the UCID is not written where a demat is read");
+  assert.equal(meta.broker_only, "1");
+});
+
+test("a client-key broker import stores the client key, not a demat", () => {
+  const meta = nextAccountMeta({}, {
+    family: "zerodha", broker: "zerodha", asOf: "2026-11-04",
+    accountKey: "TEST500", accountKind: "client",
+  }, { identityChange: { action: "attach" } });
+  assert.equal(meta.clientKey, "TEST500");
+  assert.equal(meta.client_id, undefined, "the old field name is not the new write");
+  assert.equal(meta.demat, undefined);
 });
 
 // --- the merge plan ---------------------------------------------------------

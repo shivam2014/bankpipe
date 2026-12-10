@@ -34,6 +34,14 @@ test("a weak or ambiguous link names the gap instead of guessing", () => {
     /More than one demat holds some/);
 });
 
+test("a missing UCID is named as a UCID, not as a demat", () => {
+  const head = reconHeadline({ reason: "unlinked-ucid" });
+  assert.match(head, /names a UCID that no account carries/);
+  assert.doesNotMatch(head, /demat that is not on file/);
+  assert.match(reconHeadline({ reason: "unlinked-client" }),
+    /names a client key that no account carries/);
+});
+
 test("the receipt counts positions, matches and breaks", () => {
   const head = reconHeadline({
     reason: "ok", total: 3, breaks: 1, counts: { matched: 2 },

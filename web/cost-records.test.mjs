@@ -158,13 +158,32 @@ test("a UCID the demat carries is the target, not the larger ISIN overlap", () =
     lots: new Map([["cost-ucid",
       [lot("INE999900001"), lot("INE999900002"), lot("INE999900003")]]]),
     positions: positions([
-      ["demat-one", []],
+      ["demat-one", [lot("INE999900001")]],
       ["demat-two", [lot("INE999900001"), lot("INE999900002"),
         lot("INE999900003")]],
     ]),
   });
   assert.equal(tasks[0].target.id, "demat-one");
   assert.equal(tasks[0].target, called);
+});
+
+test("a UCID with no shared bond asks instead of attaching", () => {
+  const ucid = "9990001";
+  const called = { ...dematOne, meta: meta({ ucid }) };
+  const orphan = record("cost-ucid-empty", { meta: { ucid } });
+  const tasks = costRecordTasks({
+    assets: [called, dematTwo, orphan],
+    lots: new Map([["cost-ucid-empty",
+      [lot("INE999900001"), lot("INE999900002")]]]),
+    positions: positions([
+      ["demat-one", []],
+      ["demat-two", [lot("INE999900001"), lot("INE999900002")]],
+    ]),
+  });
+  assert.equal(tasks[0].target, null,
+    "the client key alone does not attach a demat that holds none of the bonds");
+  assert.deepEqual(tasks[0].targets.map((demat) => demat.id),
+    ["demat-one", "demat-two"], "the person can still choose either account");
 });
 
 test("two demats carrying one UCID are a choice, not a chosen home", () => {

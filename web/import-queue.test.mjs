@@ -55,7 +55,9 @@ test("a match says how it was found, and a partial match says the score", () => 
   assert.equal(matchLine({ hits: 17, of: 17 }), "No demat printed; 17 of 17 ISINs match");
   assert.equal(matchLine({ hits: 1, of: 500 }), "No demat printed; 1 of 500 ISINs match");
   assert.equal(matchLine({ hits: 5, of: 5, printedDemat: "9999000000000907" }),
-    "This file names demat …0907, which is not this account");
+    "This file names demat …0907, not this account · 5 of 5 ISINs match");
+  assert.equal(matchLine({ hits: 3, of: 16, printedDemat: "9999000000000907" }),
+    "This file names demat …0907, not this account · 3 of 16 ISINs match");
   assert.equal(matchLine({ hits: 2, of: 5, basis: "bond" }),
     "No demat printed; 2 of 5 bond names match");
   assert.equal(matchLine(null), "");

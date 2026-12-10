@@ -132,11 +132,12 @@ export function matchLine(match, identityKind = "") {
   const hits = Number(match.hits || 0);
   const of = Number(match.of || 0);
   if (hits && of) {
-    if (printed) {
-      return `This file names demat ${tail(printed)}, which is not this account`;
-    }
     const noun = match.basis === "bond"
       ? `bond name${of === 1 ? "" : "s"}` : `ISIN${of === 1 ? "" : "s"}`;
+    if (printed) {
+      return `This file names demat ${tail(printed)}, not this account · `
+        + `${hits} of ${of} ${noun} match`;
+    }
     return `No demat printed; ${hits} of ${of} ${noun} match`;
   }
   return "";

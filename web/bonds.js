@@ -205,7 +205,7 @@ const hasUnits = (row) => row?.quantity === null || row?.quantity === undefined
  * @param {object} asset a bond portfolio
  * @param {Array<object>} demats
  * @param {Map<string, Array<object>>} positionsOf
- * @returns {{id: string, reason: "linked"|"number"|"client"|"overlap"|"ambiguous"|"named-missing"|"none"}}
+ * @returns {{id: string, reason: "linked"|"number"|"client"|"client-unconfirmed"|"ucid-missing"|"client-missing"|"overlap"|"ambiguous"|"named-missing"|"none"}}
  */
 export function bondHomeResult(lots, asset, demats, positionsOf) {
   const meta = assetMeta(asset);
@@ -217,22 +217,35 @@ export function bondHomeResult(lots, asset, demats, positionsOf) {
     const hit = demats.find((d) => accountIdentity(d).demat === printed.demat);
     return hit ? { id: hit.id, reason: "number" } : { id: "", reason: "named-missing" };
   }
-  // A UCID or client code reaches only an account that carries the same key.
-  // One is the home; two are the same person's demats and the app asks.
-  const clientKey = printed.ucid ? "ucid" : printed.clientId ? "clientId" : "";
-  if (clientKey) {
-    const hits = demats.filter((demat) => accountIdentity(demat)[clientKey]
-      === printed[clientKey]);
-    if (hits.length === 1) return { id: hits[0].id, reason: "client" };
-    if (hits.length > 1) return { id: "", reason: "ambiguous" };
-    return { id: "", reason: "named-missing" };
-  }
   const isins = new Set();
   for (const lot of lots || []) {
     if (lot?.disposed_at || !hasUnits(lot)) continue;
     const isin = String(lot.security_id || "").toUpperCase();
     if (isin) isins.add(isin);
   }
+  const holdsAny = (demat) => (positionsOf.get(demat.id) || []).some((row) => {
+    const isin = String(row.security_id || "").toUpperCase();
+    return isins.has(isin) && hasUnits(row);
+  });
+  // A UCID and a client code are both client keys, in that order. A key that
+  // matches one demat is the home only when that demat shares at least one
+  // live bond; an account with the key but none of the bonds is a question.
+  // A key no demat carries falls through to the next key, then says which key
+  // was missing. The printed demat above keeps its precedence.
+  let missing = "";
+  for (const key of ["ucid", "clientId"]) {
+    if (!printed[key]) continue;
+    const hits = demats.filter((demat) => accountIdentity(demat)[key]
+      === printed[key]);
+    if (hits.length > 1) return { id: "", reason: "ambiguous" };
+    if (hits.length === 1) {
+      return holdsAny(hits[0])
+        ? { id: hits[0].id, reason: "client" }
+        : { id: "", reason: "client-unconfirmed" };
+    }
+    if (!missing) missing = key === "ucid" ? "ucid-missing" : "client-missing";
+  }
+  if (missing) return { id: "", reason: missing };
   const count = new Map();
   for (const isin of isins) {
     for (const demat of demats) {
