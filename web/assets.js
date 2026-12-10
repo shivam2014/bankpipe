@@ -150,9 +150,9 @@ export function assetAtCost(asset) {
 }
 
 export function categoryOf(asset) {
-  const direct = String(asset?.category || "").toLowerCase();
+  const direct = String(asset?.category || "").trim().toLowerCase();
   if (CATEGORIES.some((c) => c.id === direct)) return direct;
-  const legacy = String(asset?.type || asset?.acct_type || "").toLowerCase();
+  const legacy = String(asset?.type || asset?.acct_type || "").trim().toLowerCase();
   return LEGACY[legacy] || "other";
 }
 

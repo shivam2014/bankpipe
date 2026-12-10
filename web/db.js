@@ -8,6 +8,7 @@ import { isSealed, sealBytes, openBytes } from "./dbatrest.js";
 import { receiptTotals } from "./receipt.js";
 import { assetShortIdentity } from "./asset-identity.js";
 import { boId } from "./bo-id.js";
+import { categoryOf } from "./assets.js";
 import { reconPositions, reconSummary } from "./recon.js";
 import { reconInputs } from "./recon-diagnostics.js";
 import { KEEP_KEY, KEEP_DEFAULT, clampKeep, keysToPrune, keysToPruneAfterWrite,
@@ -142,13 +143,15 @@ function migrate(conn) {
   // The old backfill derived the parts from any number, including a bank's
   // 16-digit account number. Clear them on a non-depository row only when the
   // stored BO ID equals the one its own number derives, which proves the old
-  // backfill wrote it. Every other row is left alone.
+  // backfill wrote it. The category is read through the app's own rule, so a
+  // spelling like "Demat" or a legacy "bond" type is still a depository account.
   try {
     const rows = conn.exec(
-      "SELECT id, number, bo_id FROM account"
-      + " WHERE category NOT IN ('demat','bonds')"
-      + " AND bo_id IS NOT NULL AND bo_id <> ''");
-    for (const [id, number, bo] of (rows[0]?.values || [])) {
+      "SELECT id, number, bo_id, category, type FROM account"
+      + " WHERE bo_id IS NOT NULL AND bo_id <> ''");
+    for (const [id, number, bo, category, type] of (rows[0]?.values || [])) {
+      const effective = categoryOf({ category, type });
+      if (effective === "demat" || effective === "bonds") continue;
       const idn = boId(number);
       if (idn.kind === "bo" && idn.boId === String(bo || "")) {
         conn.run("UPDATE account SET bo_id='', dp_id='', client_id='' WHERE id=?",
