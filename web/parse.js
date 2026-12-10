@@ -1,4 +1,4 @@
-import { parseDate } from "./dates.js";
+import { parsePastDate } from "./dates.js";
 
 // The bank family's header spellings, in one table. SYN reads them for the row
 // parser below and detection reads the same table, so a column name that the
@@ -228,7 +228,7 @@ export function parseStatement(rows) {
   for (let r = idx + 1; r < rows.length; r++) {
     const row = rows[r];
     const get = k => (map[k] !== undefined && row[map[k]] !== undefined) ? row[map[k]] : "";
-    const date = parseDate(get("date"));
+    const date = parsePastDate(get("date"));
     // The "one row already read" guard keeps a leading opening-balance row
     // from ending the file before it starts, and the date-column guard keeps a
     // headerless sheet (no date column at all) on the normal path.

@@ -15,6 +15,7 @@ import { casSoldLines } from "./sold-view.js";
 import { escapeHtml as esc, jsArg } from "./escape.js";
 import { createProposal } from "./import-queue.js";
 import { categoryOf } from "./assets.js";
+import { todayIso } from "./dates.js";
 
 // A statement can name four demats where one is already on file. The one on
 // file attaches; the other three are new and each is created. One press writes
@@ -56,7 +57,7 @@ function pageHarness(state) {
     "linkedCostPortfolios", "planLinkedSales", "casPreviewAccounts",
     "movementAccountGap", "casSafety", "isFolioAccount", "normalizeFolio",
     "folioTail", "esc", "jsArg", "money", "casSoldLines", "casHoldingLabel", "boId",
-    "createProposal", "casAccountAsOf", "metaOf", "categoryOf",
+    "createProposal", "casAccountAsOf", "metaOf", "categoryOf", "todayIso",
     `${source}
      return { bpImportResolveCas, bpImportCasRow, bpImportCasAccountsHtml };`,
   )(accountMatches, planMerge, accountFieldState,
@@ -65,7 +66,7 @@ function pageHarness(state) {
     casWritableHoldings, casReplacePlan, linkedCostPortfolios, planLinkedSales,
     casPreviewAccounts, movementAccountGap, casSafety, isFolioAccount,
     normalizeFolio, folioTail, esc, jsArg, money, casSoldLines, casHoldingLabel, boId,
-    createProposal, casAccountAsOf, metaOf, categoryOf);
+    createProposal, casAccountAsOf, metaOf, categoryOf, todayIso);
 }
 
 // planMerge is only called by the plan builder the page already ships. The

@@ -1817,6 +1817,7 @@ function nav() {
   requestAnimationFrame(() => window.bpNavArrows && window.bpNavArrows());
 }
 import { parseStatement, chronological, auditStatement, rowsFromCsv, scanPreamble, guessAccount, parseMoney } from "./parse.js";
+import { isoDay, todayIso } from "./dates.js";
 import { installState, ensurePersistence, storageLabel, pwaCard } from "./pwa.js";
 import { hardReload, reloadMessage } from "./reload.js";
 import { reorderByChain } from "./ledger.js";
@@ -2969,7 +2970,7 @@ window.bpDownloadAppAudit = async () => {
   const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)],
     { type: "application/json" }));
   const a = document.createElement("a");
-  a.href = url; a.download = `bankpipe-app-audit-${new Date().toISOString().slice(0, 10)}.json`;
+  a.href = url; a.download = `bankpipe-app-audit-${todayIso()}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
@@ -3099,7 +3100,7 @@ window.bpHoldingsPreview = async (id) => {
     const { planSnapshotFile } = await import("./attach.js");
     const meta = metaOf(asset);
     const statementAsOf = String(meta.holdings_as_of || "");
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayIso();
     // A broker export often has no date of its own. The day it was exported is
     // the honest default, and the person can correct it before applying.
     const fileAsOf = String(window.bpHoldingsAsOf || today);
@@ -3141,7 +3142,7 @@ window.bpHoldingsPreview = async (id) => {
     </div>`;
     return;
   }
-  const asOf = new Date().toISOString().slice(0, 10);
+  const asOf = todayIso();
   const fallback = categoryOf(asset) === "bonds" ? "bond" : "equity";
   // The preview shows what accepting the file writes. A row entered by hand
   // makes the plan ask; the card offers the file's values or keeps that row.
@@ -3212,7 +3213,7 @@ window.bpHoldingsApply = async (id, acceptAsk = null) => {
     const asset = all.find((a) => a.id === id);
     if (!asset) throw new Error("asset not found");
     const cat = categoryOf(asset);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayIso();
     const meta = metaOf(asset);
     // Against a statement-derived account this file is a cost source: it never
     // rewrites the units the depository reported.
@@ -3683,7 +3684,7 @@ async function importWorkbook(file) {
       }
       const all = await store.listAccounts();
       const have = new Set(all.map((a) => a.id));
-      const today = new Date().toISOString().slice(0, 10);
+      const today = todayIso();
       let created = 0, updated = 0;
       for (const r of rp.rows) {
         const id = `register-${si + 1}-${r.source_row}`;
@@ -3745,7 +3746,7 @@ async function importWorkbook(file) {
         await store.updateAccount(assetId, { label, category: hcat, subtype: hsub });
         asset = { ...asset, label };
       }
-      const today = new Date().toISOString().slice(0, 10);
+      const today = todayIso();
       const applied = await applyHoldingsFile({
         store, account: asset, rows: hp.rows, file: name, asOf: today,
         defaultCategory: hcat === "bonds" ? "bond" : "equity",
@@ -4326,7 +4327,7 @@ window.bpWorkbookGap = async () => {
     const appFdMf = sum((a) => categoryOf(a) === "fd"
       || (categoryOf(a) === "demat" && /mutual fund/i.test(a.subtype || "")));
     const appIns = sum((a) => categoryOf(a) === "insurance");
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayIso();
     const items = [
       ["Gold is in BankPipe but not in TOTAL", appGold, 0],
       ["BOB savings uses the latest statement", appBob, wb.bob],
@@ -4989,7 +4990,7 @@ function bankRow(g, total, fdLinks, lockerMap = new Map()) {
   const savingsPct = g.total ? (g.savings * 100) / g.total : 0;
   const fdPct = g.total ? (g.fdTotal * 100) / g.total : 0;
   const share = total ? (g.total * 100) / total : 0;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIso();
   const activeFds = g.fds.filter((a) => !fdMatured(a, today));
   const openBank = `bpBankView(${esc(JSON.stringify(g.bank))})`;
   const byAccount = new Map(g.accounts.map((a) => [a.id, []]));
@@ -5079,7 +5080,7 @@ async function findFdAccount(store, fd, accounts) {
     const d = new Date(String(iso || "") + "T00:00:00Z");
     if (isNaN(d.getTime())) return iso;
     d.setUTCDate(d.getUTCDate() + n);
-    return d.toISOString().slice(0, 10);
+    return isoDay(d);
   };
   for (const acc of accounts) {
     if (tail.length >= 4) {
@@ -5132,7 +5133,7 @@ function renderBankGroup() {
   return `<h1>Bank accounts</h1><div class="card pad">loading…</div>`;
 }
 function bankGroupsActive(assets) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIso();
   return bankGroups(assets).map((g) => {
     const fdsActive = g.fds.filter((fd) => !fdMatured(fd, today));
     // A matured FD is still owed, so it stays in the bank total; fdsActive only
@@ -5235,7 +5236,7 @@ async function renderBankViewAsync(host, bank) {
       <div style="margin-top:14px"><button class="btn" onclick="bpBankGroup()">All banks</button></div>`;
     return;
   }
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIso();
   const links = await linkFds(store, [g]);
   // Lockers are custody, not assets; their contents never enter the hero total.
   const lockerMap = new Map();
@@ -5499,7 +5500,7 @@ async function renderAssetViewAsync(host, id) {
   const remaining = maturityValue !== null && current !== null ? maturityValue - current : null;
   const start = a.start_date || "";
   const maturity = a.maturity_date || "";
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIso();
   const matured = fdMatured(a, today);
   const termDays = start && maturity
     ? Math.ceil((Date.parse(maturity) - Date.parse(start)) / 86400000) : null;
@@ -5524,7 +5525,7 @@ async function renderAssetViewAsync(host, id) {
     const d = new Date(String(iso || "") + "T00:00:00Z");
     if (isNaN(d.getTime())) return iso;
     d.setUTCDate(d.getUTCDate() + n);
-    return d.toISOString().slice(0, 10);
+    return isoDay(d);
   };
   const related = [];
   let startMatched = false, maturityMatched = false;
@@ -5715,9 +5716,9 @@ function suggestLocker(payments, existing, branch) {
   const next = new Date(lastDate + "T00:00:00Z");
   if (isNaN(next.getTime())) return null;
   next.setUTCFullYear(next.getUTCFullYear() + 1);
-  const today = new Date().toISOString().slice(0, 10);
-  while (next.toISOString().slice(0, 10) < today) next.setUTCFullYear(next.getUTCFullYear() + 1);
-  const renewal = next.toISOString().slice(0, 10);
+  const today = todayIso();
+  while (isoDay(next) < today) next.setUTCFullYear(next.getUTCFullYear() + 1);
+  const renewal = isoDay(next);
   let number = "";
   const amounts = new Set(rows.map((r) =>
     Math.round(Math.abs(Number(r.amount_paise) || 0) / 100)));
@@ -5784,7 +5785,7 @@ function renderAccount() {
     const latest = asset.balance === null || asset.balance === undefined
       ? null : asset.balance;
     const isBank = categoryOf(account) === "bank";
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const localToday = todayIso();
     let fdHistory = [];
     let fdCurrent = [];
     let fdLinks = new Map();
@@ -5797,11 +5798,11 @@ function renderAccount() {
       // deposits that the assets page called "without a linked account".
       const belongs = (a) => fdLinks.get(a.id) === account.id;
       fdCurrent = assets.filter((a) => categoryOf(a) === "fd" && belongs(a)
-        && !fdMatured(a, todayIso))
+        && !fdMatured(a, localToday))
         .sort((a, b) => String(a.maturity_date || "9999")
           .localeCompare(String(b.maturity_date || "9999")));
       fdHistory = assets.filter((a) => categoryOf(a) === "fd" && belongs(a)
-        && fdMatured(a, todayIso))
+        && fdMatured(a, localToday))
         .sort((a, b) => String(b.maturity_date).localeCompare(String(a.maturity_date)));
     }
     const fdRow = (fd, matured) => {
@@ -6710,7 +6711,7 @@ function flowMonthLabel(month) {
 }
 function flowMonthEnd(month) {
   const [y, m] = month.split("-").map(Number);
-  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  return isoDay(new Date(Date.UTC(y, m, 0)));
 }
 function flowCardHtml(months, selected, opts = {}) {
   window.bpFlowMonths = months;
@@ -6768,7 +6769,7 @@ async function renderRealHome() {
   try {
     const store = await import("./db.js");
     const assets = await store.listAccounts();
-    const todayKey = new Date().toISOString().slice(0, 10);
+    const todayKey = todayIso();
     if (localStorage.getItem("bp.snapshot.day") !== todayKey) {
       try {
         await store.snapshotDb("Daily snapshot");
@@ -6787,7 +6788,7 @@ async function renderRealHome() {
           <button class="btn" onclick="bpAssetNew()">Add an asset</button></div></div>`;
       return;
     }
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayIso();
     const total = totalAssets(assets);
     const workbookTotals = await loadWorkbookTotals();
     const workbookTotal = workbookTotals?.total ?? null;
@@ -6800,7 +6801,7 @@ async function renderRealHome() {
     const premiumPaid = insured.reduce((t, a) => t + (assetMetrics(a, "insurance").premium || 0), 0);
     const horizonDate = new Date(today);
     horizonDate.setUTCFullYear(horizonDate.getUTCFullYear() + 2);
-    const horizon = horizonDate.toISOString().slice(0, 10);
+    const horizon = isoDay(horizonDate);
     const upcoming = assets.filter((a) => categoryOf(a) !== "insurance"
       && a.maturity_date && a.maturity_date >= today && a.maturity_date <= horizon)
       .sort((a, b) => String(a.maturity_date).localeCompare(String(b.maturity_date)));
@@ -7623,7 +7624,7 @@ function bpImportAccountsHtml() {
   // add and never reads like breakage.
   const gaps = state.accountRows.map((row) =>
     importAccountGaps(row.account, row.holdings, dateLabel,
-      new Date().toISOString().slice(0, 10),
+      todayIso(),
       { accounts: state.accountRows, formatMoney: (paise) => money(paise) }));
   const rows = state.accountRows.map((row, index) => {
     const status = bpImportAccountState(row);
@@ -7720,7 +7721,7 @@ function bpImportPlanFor(bundle, accountRow, rows, identity, trades = []) {
       trades: trades || [],
     },
     existing: state,
-    today: new Date().toISOString().slice(0, 10),
+    today: todayIso(),
   });
 }
 
@@ -7750,7 +7751,7 @@ function bpImportResolvePayout(bundle, accounts) {
   let targetId = chosen === "__create__" ? "" : chosen;
   if (targetId && !bpImportAccountRow(targetId)) targetId = "";
   if (!targetId && match.attachId) targetId = match.attachId;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIso();
   const preview = (row) => applyPayoutSchedule({
     positions: row?.holdings || [], groups: bundle.payout.groups,
     fileName: bundle.payout.fileName, source: bundle.payout.source,
@@ -7897,7 +7898,7 @@ function bpImportResolveCas(bundle) {
   bundle.folioPlan = folioPlan;
   const base = bundle.base;
   const casAccounts = base?.accounts?.length ? base.accounts : [];
-  const importDay = new Date().toISOString().slice(0, 10);
+  const importDay = todayIso();
   // A CAS can also carry mutual fund folios. They are not under the demat's BO
   // ID, so they get their own line here. The folio number is the identity: a
   // different folio of the same AMC is a new position, never a match. A
@@ -8445,7 +8446,7 @@ function bpImportPlanForBundles(group, bundles) {
     chains.push(bpImportBrokerChain(bundles));
   }
   const composed = planImportChains({ chains, acceptAsk,
-    today: new Date().toISOString().slice(0, 10) });
+    today: todayIso() });
   const extras = composed.chains.flatMap((chain) => chain.receipts)
     .filter((receipt) => receipt.bundleKey !== head.key);
   const splitCas = head.family === "cas"
@@ -10619,7 +10620,7 @@ async function bpImportInboxReadOne(entry) {
         const accounts = parsed.accounts || [];
         // The writer drops a closed position and keeps a matured one. The inbox
         // preview and its counts read the same writable list.
-        const importDay = new Date().toISOString().slice(0, 10);
+        const importDay = todayIso();
         const writable = casWritableHoldings(parsed.holdings, importDay);
         entry.casAccounts = (accounts.length ? accounts : [{ boId: parsed.demat || "",
           dpName: "", holdings: parsed.holdings }]).map((account) => ({
@@ -11607,7 +11608,7 @@ async function bpImportApplyPayout(plan, opts = {}) {
     fileName: bundle.payout.fileName,
     source: bundle.payout.source,
     brokerLabel: bondBroker("digifinn").label,
-    today: new Date().toISOString().slice(0, 10),
+    today: todayIso(),
   });
   if (!applied.matched) {
     bpImportInboxStatus((applied.refused || []).map((item) => item.message).join(" ")
@@ -12118,7 +12119,7 @@ window.bpCasFile = async (file, hostId = "cas-host") => {
     const total = cas.holdings.reduce((t, h) => t + (Number(h.valuePaise) || 0), 0);
     // The writer drops a closed position (and keeps a matured one). Every count
     // and preview below reads the same writable list.
-    const cardImportDay = new Date().toISOString().slice(0, 10);
+    const cardImportDay = todayIso();
     const writableHoldings = casWritableHoldings(cas.holdings, cardImportDay);
     const kindCount = {};
     for (const holding of writableHoldings) {
@@ -12532,7 +12533,7 @@ record and stops counting in net worth.` : ""} ${window.bp.demo
   try {
     const store = await import("./db.js");
     const { applyCost } = await import("./attach.js");
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayIso();
     const positions = await store.listHoldings(state.id);
     const merged = applyCost(positions, state.plan.updates);
     await replaceHoldingsSafely(store, { assetId: state.id, rows: merged,
@@ -12686,8 +12687,8 @@ window.bpCostFile = async (file, opts = {}) => {
     // the report's own as-of date; re-choosing the report fixes that.
     const dateFixes = parsed.asOf ? matched.filter((r) => {
       const p = held.get(String(r.isin || "").toUpperCase());
-      const was = String(p.as_of || "").slice(0, 10);
-      return !was || was < String(parsed.asOf).slice(0, 10);
+      const was = isoDay(p.as_of);
+      return !was || was < isoDay(parsed.asOf);
     }) : [];
     const changes = missing.length + labelFills.length + dateFixes.length;
     window.bpCostPlan = { id, parsed, matched, missing, labelFills, dateFixes, fromImport, brokerId };
@@ -12751,9 +12752,9 @@ window.bpCostApply = async () => {
     // The report's date is the value date for rows that carry an older one. A
     // price fetched later from BSE keeps its trade date.
     const reportAsOf = plan.parsed.asOf || "";
-    const reportDay = reportAsOf.slice(0, 10);
+    const reportDay = isoDay(reportAsOf);
     const dated = merged.map((p) => {
-      const was = String(p.as_of || "").slice(0, 10);
+      const was = isoDay(p.as_of);
       return reportDay && (!was || was < reportDay) ? { ...p, as_of: reportAsOf } : p;
     });
     await replaceHoldingsSafely(store, { assetId: plan.id, rows: dated,
@@ -12878,7 +12879,7 @@ window.bpCashflowApply = async () => {
       fileName: plan.parsed.fileName,
       source: plan.parsed.source,
       brokerLabel: bondBroker(plan.brokerId).label,
-      today: new Date().toISOString().slice(0, 10),
+      today: todayIso(),
     });
     if (!applied.matched) {
       alert((applied.refused || []).map((item) => item.message).join("\n")
@@ -13334,7 +13335,7 @@ window.bpMotilalApply = async () => {
     await store.upsertHolding(plan.account.id, { ...item.holding, ...item.patch });
     updated += 1;
   }
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIso();
   const account = (await store.listAccounts()).find((a) => a.id === plan.account.id);
   if (account) {
     await store.updateAccount(account.id, { meta: JSON.stringify({ ...metaOf(account),
@@ -13626,7 +13627,7 @@ window.bpConsolidate = async ({ ask = false, sourceId = "", targetId = "" } = {}
     }
     const plan = planConsolidation({ demats: dematRows, sources: sourceRows });
     const n = plan.updates.length;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayIso();
     // A closed position is not a holding. A statement prints it at zero units,
     // and leaving it on the account made a matured bond look live, kept its ISIN
     // "held" so the portfolio could never merge, and put the same security on
@@ -13783,7 +13784,7 @@ window.bpCasManualPreview = async (hostId, assetId) => {
   const store = await import("./db.js");
   const existing = await store.listHoldings(assetId);
   const account = (await store.listAccounts()).find((item) => item.id === assetId);
-  const importDay = new Date().toISOString().slice(0, 10);
+  const importDay = todayIso();
   // A positive-unit folio row is never the manual demat's row, and its movement
   // is not the manual demat's event. The writer reads the same two lists.
   const holdings = casManualTargetRows(card.cas.holdings, importDay);
@@ -14109,7 +14110,7 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
   // security appear twice: once at zero units and once in the portfolio that
   // cost it. They are dropped, unless the label carries a maturity in the past:
   // that row is history and belongs in the page's "Matured bonds" group.
-  const importDay = new Date().toISOString().slice(0, 10);
+  const importDay = todayIso();
   if (route.groups.length) {
     for (const [groupAssetId, rows] of casGroupByAsset({ holdings: cas.holdings,
       groups: route.groups, importDay, picked: card.picked || null })) {
@@ -14170,7 +14171,7 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
       holding.kind === "mf" && holding.folio && Number(holding.quantity) > 0
       && !writtenFolios.has(normalizeFolio(holding.folio)));
     const events = casManualTargetEvents(cas.transactions, withheldRows);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayIso();
     // An event outside every target's scope is dropped without a trace. Ask
     // the same scoping question the per-target plans ask, and refuse the whole
     // write when one movement has no account or folio that could record it.
@@ -14339,7 +14340,7 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
       ask.innerHTML = casConfirmHtml({ key, depository: cas.depository || "",
         demo: window.bp.demo,
         places,
-        statementAsOf: String(cas.asOf || "").slice(0, 10),
+        statementAsOf: isoDay(cas.asOf),
         accountAsOf: staleAsOf, incoming, adding, replacing: ownedReplacing,
         keeping, removing, staying, stale,
         appliedKinds, reflectedKinds, linked: linkedWrites,
@@ -15153,7 +15154,7 @@ async function renderRealAssets(host) {
     const lockerMap = selecting ? new Map() : new Map(await Promise.all(
       (bankGroup?.rows || []).map(async (acc) =>
         [acc.id, await store.listLockers(acc.id)])));
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const localToday = todayIso();
     const fdByAccount = new Map((bankGroup?.rows || []).map((a) => [a.id, []]));
     const maturedByAccount = new Map((bankGroup?.rows || []).map((a) => [a.id, []]));
     const unlinkedFds = [];
@@ -15161,7 +15162,7 @@ async function renderRealAssets(host) {
     const fdSum = (list) => list.reduce((t, fd) => t + (assetValue(fd).paise || 0), 0);
     for (const fd of (fdGroup?.rows || [])) {
       const linked = fdLinks.get(fd.id);
-      const matured = fdMatured(fd, todayIso);
+      const matured = fdMatured(fd, localToday);
       const bucket = matured ? maturedByAccount : fdByAccount;
       if (linked && bucket.has(linked)) bucket.get(linked).push(fd);
       else (matured ? maturedUnlinked : unlinkedFds).push(fd);
@@ -15190,10 +15191,10 @@ async function renderRealAssets(host) {
     // then accounts without FDs by label; matured FDs stay in their own group.
     const fdGroups = buildFdGroups({
       accounts: orderAccountsByFdTotal(bankGroup?.rows || [], fdGroup?.rows || [],
-        fdLinks, todayIso),
+        fdLinks, localToday),
       fds: fdGroup?.rows || [],
       links: fdLinks,
-      today: todayIso,
+      today: localToday,
     });
     const maturedGroup = fdGroups.find((g) => g.kind === "matured") || null;
     const activeFdGroups = fdGroups.filter((g) => g.kind !== "matured");
@@ -15221,7 +15222,7 @@ async function renderRealAssets(host) {
       ${filterBtn("fds", "Only FDs", "Show only fixed deposits, grouped under their bank account")}</div>`;
     const fdSubRow = (fd, history) => {
       const value = assetValue(fd).paise;
-      const matured = fdMatured(fd, todayIso);
+      const matured = fdMatured(fd, localToday);
       return `<a class="subrow" href="#" onclick="bpAssetView(${jsArg(fd.id)});return false">
         <span class="nm">${esc(fd.label || fd.number || "Fixed deposit")}${matured
           ? ` <span class="muted fd-maturity-tag">(awaiting payment)</span>` : ""}</span>
@@ -15370,7 +15371,7 @@ async function renderRealAssets(host) {
       const pickRow = (a) => assetRow(a, "", null,
         { selecting: true, selected: sel.has(a.id), shown: fullValue.get(a.id) });
       const fdPickRow = (fd) => selectableSubRow(fd, { selected: sel.has(fd.id),
-        note: fdMatured(fd, todayIso)
+        note: fdMatured(fd, localToday)
           ? ` <span class="muted fd-maturity-tag">(awaiting payment)</span>` : "" });
       const placed = new Set();
       const bankRows = (bankGroup?.rows || []).map((acc) => {
@@ -15695,7 +15696,7 @@ function holdingsCard(allRows, assetId, account) {
   // shared bond rule. The disclosure prints the account sentences first and then
   // the per-bond missing facts.
   const importGaps = importAccountGaps(account, rows, dateLabel,
-    new Date().toISOString().slice(0, 10),
+    todayIso(),
     { accounts: window.bpGapAccountRows || [],
       formatMoney: (paise) => money(paise) });
   const views = rows.map(bondRowView).sort((a, b) => {
@@ -16229,7 +16230,7 @@ window.bpBondCsvPreview = async (id) => {
   const store = await import("./db.js");
   const before = await store.listHoldings(id);
   const asset = (await store.listAccounts()).find((a) => a.id === id);
-  const asOf = new Date().toISOString().slice(0, 10);
+  const asOf = todayIso();
   const projection = mergeHoldingsFile({
     account: asset, holdings: before, rows, defaultCategory: "bond",
     file: window.bpBondCsvName || "", asOf, acceptAsk: true,
@@ -16294,7 +16295,7 @@ window.bpBondCsvApply = async (id, acceptAsk = null) => {
     const all = await store.listAccounts();
     const asset = all.find((a) => a.id === id);
     if (!asset) throw new Error("asset not found");
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayIso();
     try {
       await requireSnapshot(store, "Before bond CSV import", "imported");
     } catch (e) {
@@ -16827,7 +16828,7 @@ function assetForm(a, factCount, defaultCat, holdings, costTask) {
 function bondLabelParts(h) {
   const p = parseBondLabel(h?.label);
   const storedCoupon = Number(h?.coupon_pct);
-  const storedMaturity = String(h?.maturity || "").slice(0, 10);
+  const storedMaturity = isoDay(h?.maturity);
   return {
     name: bondLabelName(h?.label || "") || h?.label || "",
     coupon: Number.isFinite(storedCoupon) && storedCoupon > 0
@@ -17069,8 +17070,8 @@ function renderBondHoldingForm() {
         <input id="bh-value" value="${moneyIn(h?.value_paise)}" inputmode="decimal"
           data-prior="${esc(String(h?.value_paise ?? ""))}"></label>
       <label class="field">Value as of
-        <input id="bh-value-date" type="date" value="${esc(String(h?.as_of || "").slice(0, 10))}"
-          data-prior="${esc(String(h?.as_of || "").slice(0, 10))}"></label>
+        <input id="bh-value-date" type="date" value="${esc(isoDay(h?.as_of))}"
+          data-prior="${esc(isoDay(h?.as_of))}"></label>
       <label class="field">Next interest (${currency()})
         <input id="bh-payout" value="${moneyIn(h?.payout_paise)}" inputmode="decimal"></label>
       <label class="field">Next interest date
@@ -17222,7 +17223,7 @@ window.bpBondFetch = async (assetId, holdingId, overwrite = false) => {
   window.bpHoldingFetchedTerms = fields && ("bh-coupon" in applied || "bh-maturity" in applied)
     ? { coupon: applied["bh-coupon"], maturity: applied["bh-maturity"],
       source: data.details?.source === "BSE" ? "BSE" : "SMEST",
-      asOf: new Date().toISOString().slice(0, 10) }
+      asOf: todayIso() }
     : null;
   const market = data.market;
   // A lot is worth face × units × price. SMEST knows the face; without it,
@@ -17254,7 +17255,7 @@ window.bpBondFetch = async (assetId, holdingId, overwrite = false) => {
   }
   if (market) {
     bits.push(`BSE ${inr(Math.round(market.ltp * 100))} per ₹100 face on ${dateLabel(market.date)}`);
-    if (valuePaise) set("bh-value-date", String(market.date || "").slice(0, 10));
+    if (valuePaise) set("bh-value-date", isoDay(market.date));
     if (valuePaise) bits.push(`this lot ${money(valuePaise)}`);
     else if (!units) bits.push("add units to value this lot");
   } else {
@@ -17328,7 +17329,7 @@ window.bpBondHoldingSave = async (assetId, holdingId) => {
   // A value the lookup put in the form keeps the lookup as its source. A value
   // the person changed is theirs, even when it started from a fetched number.
   const fetched = window.bpHoldingFetchedTerms || null;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIso();
   const termSource = (changed, value, fetchedValue) => {
     if (!changed) return "";
     return fetched && String(fetchedValue ?? "") === String(value ?? "")
@@ -17490,12 +17491,12 @@ function renderManualHoldingForm() {
         <label class="field">Invested (${currency()}) <span class="muted">optional</span>
           <input id="mh-cost" value="${moneyIn(h?.cost_paise)}" inputmode="decimal"></label>
         <label class="field">Purchase date
-          <input id="mh-bought" type="date" value="${esc(String(val("purchase_date")).slice(0, 10))}"></label>
+          <input id="mh-bought" type="date" value="${esc(isoDay(val("purchase_date")))}"></label>
         <label class="field">Current value (${currency()}) <span class="muted">optional</span>
           <input id="mh-value" value="${moneyIn(h?.value_paise)}" inputmode="decimal"></label>
         <label class="field">Value as of
           <input id="mh-value-date" type="date"
-            value="${esc(String(val("as_of")).slice(0, 10))}"></label>
+            value="${esc(isoDay(val("as_of")))}"></label>
       </div>
       <div id="mherr" class="form-error"></div>
       <div class="holding-head-actions manual-holding-actions">
@@ -17647,7 +17648,7 @@ window.bpHoldingsSave = async (id) => {
     }
   }
   if (bad) { const el = document.getElementById("hverr"); if (el) el.textContent = bad; return; }
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIso();
   for (const [hid, paise] of values) await store.updateHoldingValue(hid, paise, today, "Manual");
   window.bpState = { ...(window.bpState || {}), asset: id };
   go("asset");
@@ -19286,11 +19287,11 @@ async function renderRealUpcoming(host) {
   try {
     const store = await import("./db.js");
     const assets = await store.listAccounts();
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayIso();
     const shift = (n) => {
       const d = new Date(today + "T00:00:00Z");
       d.setUTCDate(d.getUTCDate() + n);
-      return d.toISOString().slice(0, 10);
+      return isoDay(d);
     };
     const accountItems = assets.filter((a) => a.maturity_date).map((a) => {
       const cat = categoryOf(a);

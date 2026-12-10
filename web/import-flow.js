@@ -339,7 +339,7 @@ function parseTradebookRows(rows, source = {}) {
       const row = rows[i] || [];
       if (tradebookBlank(row)) { skipped++; continue; }
       const parsed = readDate(row, cols, "date",
-        { where, schema: TRADEBOOK_SCHEMA, rowNumber: i + 1, required: true });
+        { where, schema: TRADEBOOK_SCHEMA, rowNumber: i + 1, required: true, past: true });
       if (parsed.ambiguous) ambiguousDates++;
       const type = tradeType(cellText(row, cols, "type"));
       if (!type) {

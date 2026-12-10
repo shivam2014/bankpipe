@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { groupBundles, importNoWorkCopy, planImportChains } from "./import-flow.js";
+import { todayIso } from "./dates.js";
 
 // The card's warning list is composed in index.html. The test reads the page and
 // runs its own function, so the sentence under test is the one the card shows.
@@ -30,11 +31,11 @@ function pagePlanner(accountRow = null, withCard = false) {
     ? "return { bpImportPlanForBundles, bpImportCardWarnings };"
     : "return { bpImportPlanForBundles };";
   return new Function("planImportChains", "importNoWorkCopy", "bpImportAccountRow",
-    "bpImportInboxState", `${source}
+    "bpImportInboxState", "todayIso", `${source}
      ${exposed}`)(
     planImportChains, importNoWorkCopy,
     (id) => (accountRow && accountRow.account.id === id ? accountRow : null),
-    () => ({ accountRows: [] }));
+    () => ({ accountRows: [] }), todayIso);
 }
 
 const ACCOUNT = "1200000000000001";

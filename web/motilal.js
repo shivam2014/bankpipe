@@ -12,7 +12,7 @@
 // the parser working when a section prints a different set of columns.
 
 import { parseMoney, parseNumber } from "./holding-import.js";
-import { parseDate as parseAnyDate, dayLabel } from "./dates.js";
+import { parseDate as parseAnyDate, parsePastDate, dayLabel } from "./dates.js";
 import { tableWhere } from "./table-schema.js";
 import { parseBondLabel, bondLabelName } from "./bonds.js";
 
@@ -349,7 +349,7 @@ function rowFromBand(band, columns, section, sourceRow) {
     section,
     label,
     quantity,
-    purchase_date: parseAnyDate(value("purchaseDate")),
+    purchase_date: parsePastDate(value("purchaseDate")),
     cost_paise: cost,
     coupon_pct: numberIn(value("coupon")),
     frequency: frequencyOf(value("frequency")),

@@ -12,7 +12,7 @@ import { parseBondLabel, inferFace } from "./bonds.js";
 import { findHeaderRow, headerKey, headerMessage, cellText, readDate,
   readNumber, readMoney, refusalResult, refusalOf, tableWhere,
   looksLikeIsin } from "./table-schema.js";
-import { parseDate, parseDateDetail, growYear, isoFromParts, todayIso }
+import { parseDate, parseDateDetail, pastPivot, growYear, isoFromParts, todayIso }
   from "./dates.js";
 
 const norm = (s) => cleanCell(s).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -185,7 +185,8 @@ function portalDate(row, cols, field, options) {
   if (!match) return parsed;
   const month = Number(match[1]);
   const day = Number(match[2]);
-  const iso = isoFromParts(growYear(match[3]), month, day);
+  const year = growYear(match[3], options.past ? pastPivot() : 79);
+  const iso = isoFromParts(year, month, day);
   if (!iso) return parsed;
   return { ...parsed, ambiguous: false, iso };
 }
@@ -226,7 +227,7 @@ function portfolioFromRows(matrix, fileName = "", sheet = "") {
         continue;
       }
       const purchase = readDate(row, cols, "purchase_date",
-        { where, schema: PORTFOLIO_SCHEMA, rowNumber: r + 1 });
+        { where, schema: PORTFOLIO_SCHEMA, rowNumber: r + 1, past: true });
       if (purchase.ambiguous) ambiguousDates++;
       const quantity = readNumber(row, cols, "quantity",
         { where, schema: PORTFOLIO_SCHEMA, rowNumber: r + 1, required: true });
@@ -311,7 +312,7 @@ export function parseInvestmentReport(text, fileName = "") {
       if (!label || norm(label) === "total") continue;
       const parsed = parseBondLabel(label);
       const purchase = portalDate(row, cols, "purchase_date",
-        { where, schema: INVESTMENT_SCHEMA, rowNumber: r + 1 });
+        { where, schema: INVESTMENT_SCHEMA, rowNumber: r + 1, past: true });
       if (purchase.ambiguous) ambiguousDates++;
       const stated = portalDate(row, cols, "maturity",
         { where, schema: INVESTMENT_SCHEMA, rowNumber: r + 1 });
@@ -587,7 +588,7 @@ export function parseTransactionReport(text, fileName = "") {
       const type = cellText(row, cols, "type").toUpperCase();
       if (!/^IN[A-Z0-9]{10}$/.test(isin) || !type) { skipped++; unidentified++; continue; }
       const date = readDate(row, cols, "date",
-        { where, schema: TRANSACTIONS_SCHEMA, rowNumber: r + 1 });
+        { where, schema: TRANSACTIONS_SCHEMA, rowNumber: r + 1, past: true });
       if (date.ambiguous) ambiguousDates++;
       out.push({
         isin,

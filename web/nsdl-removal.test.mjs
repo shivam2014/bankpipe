@@ -5,6 +5,7 @@ import { casReplacePlan, casSafety, casWritableHoldings } from "./cas-apply.js";
 import { duplicateFundPositions } from "./folio.js";
 import { accountFieldState, importNoWorkCopy, planImportChains, planMerge,
   statementAccounts } from "./import-flow.js";
+import { todayIso } from "./dates.js";
 
 // The inbox planner and its card copy live in index.html, so the test reads the
 // page and runs its own functions. Nothing here reimplements the rule under
@@ -109,7 +110,7 @@ function pagePlanner() {
   const page = new Function(
     "statementAccounts", "planImportChains", "importNoWorkCopy", "accountFieldState",
     "planMerge", "duplicateFundPositions", "money", "bpImportAccountRow",
-    "bpImportInboxState",
+    "bpImportInboxState", "todayIso",
     `${source}
      return { bpImportDematPlanRows, bpImportPlanFor, bpImportPlanForBundles,
        bpImportPrimaryLabel, bpImportRemovalLine, bpImportRemovals,
@@ -117,7 +118,7 @@ function pagePlanner() {
   )(statementAccounts, planImportChains, importNoWorkCopy, accountFieldState,
     planMerge, duplicateFundPositions, (paise) => String(paise),
     (id) => (accountRow && accountRow.account.id === id ? accountRow : null),
-    () => ({ accountRows }));
+    () => ({ accountRows }), todayIso);
   return { page, setRows: (row, rows) => { accountRow = row; accountRows = rows; } };
 }
 

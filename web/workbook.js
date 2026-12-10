@@ -5,7 +5,8 @@
 // Header words are read locally, from the workbook in this browser, only to
 // tell a debit column from a credit or balance column. They never leave.
 
-import { parseDate, parseDateInText } from "./dates.js";
+import { parseDate, parseDateInText, parsePastDate, parsePastDateInText }
+  from "./dates.js";
 import { parseMoney } from "./parse.js";
 
 export function colIndex(letter) {
@@ -77,7 +78,7 @@ export function parseTransactions(matrix, sheet) {
     // them; rows that are entirely empty are formatting, not source rows.
     if (nonEmpty) rowsRead++;
     const rawDate = cell(row, dateCol);
-    let date = parseDate(rawDate) || parseDateInText(rawDate);
+    let date = parsePastDate(rawDate) || parsePastDateInText(rawDate);
     const desc = String(cell(row, descCol) || "").trim();
     const money = {};
     for (const c of amountCols) {
@@ -168,7 +169,7 @@ export function parseHoldings(matrix, sheet) {
       quantity,
       cost_paise: cost,
       value_paise: value,
-      purchase_date: dateCols[0] === undefined ? "" : parseDate(cell(row, dateCols[0])),
+      purchase_date: dateCols[0] === undefined ? "" : parsePastDate(cell(row, dateCols[0])),
       interest_date: dateCols[1] === undefined ? "" : parseDate(cell(row, dateCols[1])),
       source_row: r + 1,
     });
@@ -281,7 +282,7 @@ function parseRegisterRow(row, cols, sectionInstitution, rawRow) {
     get(cols.bank), get(cols.contact));
   const text = [desc, get(cols.notes), get(cols.bank), get(cols.contact), number].join(" ");
   let category = classifyRegisterCategory(text);
-  let start = parseDateInText(get(cols.start));
+  let start = parsePastDateInText(get(cols.start));
   if (!start && category === "insurance") {
     // Insurance rows often put the policy start in the notes, not the date
     // column: "Nov 6, 2011 Policy No: ...". Take the first date before the
@@ -432,9 +433,9 @@ export function applyAssetPlan(matrix, plan, rawMatrix) {
           if (v !== null) { principal = v; break; }
         }
       }
-      let start = parseDateInText(get(section.start_col)) || parseDateInText(get("C"));
+      let start = parsePastDateInText(get(section.start_col)) || parsePastDateInText(get("C"));
       if (!start && kind === "insurance") {
-        start = parseDateInText(get("E")) || parseDateInText(get("K"));
+        start = parsePastDateInText(get("E")) || parsePastDateInText(get("K"));
       }
       let maturity = "";
       if (kind !== "demat" && kind !== "gold") {

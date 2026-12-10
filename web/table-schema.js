@@ -14,7 +14,7 @@
 // Two-digit years 00-79 are 2000-2079 and 80-99 are 1980-1999, the same rule
 // bond labels already use.
 
-import { parseDateDetail } from "./dates.js";
+import { parseDateDetail, parsePastDateDetail } from "./dates.js";
 
 // A cell that says "no value" rather than holding an unreadable one. These are
 // the markers a report prints for a closed position or an empty term.
@@ -341,7 +341,8 @@ export function readMoney(row, columns, field, options = {}) {
  * report a day-first reading it had to choose; the stored value is still a
  * string and cannot carry it.
  */
-export function readDate(row, columns, field, { where, schema, rowNumber, required = false } = {}) {
+export function readDate(row, columns, field, { where, schema, rowNumber,
+  required = false, past = false } = {}) {
   const raw = cellAt(row, columns, field);
   const column = nameOf(schema, field);
   if (isBlank(raw)) {
@@ -349,7 +350,7 @@ export function readDate(row, columns, field, { where, schema, rowNumber, requir
       reason: "is empty, and a date is required" });
     return { iso: "", ambiguous: false };
   }
-  const parsed = parseDateDetail(raw);
+  const parsed = past ? parsePastDateDetail(raw) : parseDateDetail(raw);
   if (!parsed.iso) {
     refuse(where, { column, row: rowNumber, value: raw,
       reason: "is not a readable date" });

@@ -6,7 +6,7 @@
 
 import { parseAmount, resolveColumns, readNumber, refusalResult }
   from "./table-schema.js";
-import { parseDate } from "./dates.js";
+import { parseDate, parsePastDate } from "./dates.js";
 
 // Every spelling a holdings table may print for a field. `loose` accepts a
 // header that starts or ends with the alias, for "Quantity (Units)" and
@@ -89,7 +89,7 @@ export function parseHoldingsMatrix(matrix, source = {}) {
         quantity,
         cost_paise: cost === null ? null : Math.round(cost * 100),
         value_paise: value === null ? null : Math.round(value * 100),
-        purchase_date: parseDate(cell("purchase_date")),
+        purchase_date: parsePastDate(cell("purchase_date")),
         interest_date: parseDate(cell("interest_date")),
         source_row: r + 1,
       });

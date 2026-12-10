@@ -9,7 +9,7 @@
 import { findHeaderRow, headerMessage, cellText, readDate, readNumber,
   readMoney, refusalResult, refusalOf, columnLetter,
   isBlank } from "./table-schema.js";
-import { parseDate, todayIso } from "./dates.js";
+import { parseDate, parsePastDate, todayIso } from "./dates.js";
 
 const STOP = new Set(["LTD", "LIMITED", "PVT", "PRIVATE", "FINANCE", "FINANCIAL",
   "INDIA", "NCD", "BOND", "BONDS", "SERIES", "TRANCHE", "PAYOUT"]);
@@ -274,7 +274,7 @@ export function parseCashflow(text, fileName = "", today = todayIso()) {
       frequency: cleanCell(values[labels.frequency]),
       maturity: parseDate(values[labels.maturity]),
       investment_paise: parseMoney(rawInvest),
-      investment_date: parseDate(rawDate),
+      investment_date: parsePastDate(rawDate),
       source_col: c + 1,
     };
     let first = null;

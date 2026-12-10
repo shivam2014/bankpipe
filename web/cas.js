@@ -29,7 +29,7 @@
 // DOM, no storage, no network.
 
 import { boId } from "./bo-id.js";
-import { parseDate } from "./dates.js";
+import { parseDate, parsePastDate } from "./dates.js";
 import { categoryOf } from "./assets.js";
 import { folioAdoptedHome, folioOwnership, isFolioAccount,
   normalizeFolio } from "./folio.js";
@@ -130,12 +130,21 @@ function quantity(text) {
 // A CAS prints a date as 29-Nov-2028, 29-11-2028 or 29112028. The shape gate
 // stays here because it is the depository's format; the calendar rules and the
 // two-digit-year pivot come from dates.js.
+const CAS_DATE_SHAPE =
+  /^(?:\d{1,2}-[A-Za-z]{3}-\d{4}|\d{1,2}[-/]\d{1,2}[-/]\d{4}|\d{8})$/;
+
 function casDate(text) {
   const s = String(text).replace(/\s+/g, "");
-  if (!/^(?:\d{1,2}-[A-Za-z]{3}-\d{4}|\d{1,2}[-/]\d{1,2}[-/]\d{4}|\d{8})$/.test(s)) {
-    return "";
-  }
+  if (!CAS_DATE_SHAPE.test(s)) return "";
   return parseDate(s);
+}
+
+// A transaction cannot be in the future, so a two-digit year uses the past
+// pivot. A holding's maturity keeps the neutral pivot above.
+function casPastDate(text) {
+  const s = String(text).replace(/\s+/g, "");
+  if (!CAS_DATE_SHAPE.test(s)) return "";
+  return parsePastDate(s);
 }
 
 // A demat table can print a bond without a maturity column: the date is then in
@@ -664,7 +673,7 @@ function readTransactions(items, tables, headers) {
           openingPaise = closingPaise - creditPaise + debitPaise;
         }
       }
-      const date = casDate(anchor.str);
+      const date = casPastDate(anchor.str);
       const quantity = Math.max(Math.abs(creditPaise), Math.abs(debitPaise)) / 100;
       const balanced = openingPaise !== null && closingPaise !== null
         && openingPaise + creditPaise - debitPaise === closingPaise;
@@ -775,7 +784,7 @@ function readMfTransactions(items, tables) {
       const description = tidy(texts
         .filter((i) => !/^(opening|closing)\s+balance\b/i.test(i.str))
         .map((i) => i.str).join(" "));
-      const date = casDate(anchor.str);
+      const date = casPastDate(anchor.str);
       const quantity = unitsCell
         ? Math.abs(Number(String(unitsCell.str).replace(/,/g, ""))) : 0;
       const side = /switch\s*out|redeem|redemption|withdraw|sale|sold|sell/i.test(description)

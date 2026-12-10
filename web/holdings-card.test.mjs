@@ -12,6 +12,7 @@ import { bondBookSummary, bondCardHtml, bondCoverageText, bondDateLabel,
 import { bondGapBanner, bondImportOf, importAccountGaps } from "./import-flow.js";
 import { holdingDeleteBarText, holdingSelectionSummary } from "./holding-selection.js";
 import { escapeHtml as esc, jsArg } from "./escape.js";
+import { todayIso } from "./dates.js";
 
 // The page's own holdings card, run with the module imports it calls. The
 // fixture is synthetic: one lot has a BSE price and one carries only its cost.
@@ -27,7 +28,7 @@ const holdingsCard = new Function(
   "importAccountGaps", "dateLabel", "bondGapBanner", "bondRowView",
   "bondSortValue", "bondCoverageText", "bondBookSummary", "bondImportOf",
   "currency", "bondCardHtml", "bondGapBannerHtml", "money", "esc", "jsArg",
-  "bondFetchPanelBody",
+  "bondFetchPanelBody", "todayIso",
   `${html.slice(from, to)}
    return holdingsCard;`,
 )({ bpBondSortState: null, bpGapAccountRows: [], bpBondFetchStatus: null,
@@ -37,7 +38,7 @@ const holdingsCard = new Function(
   bondNeedsDetails, holdingSelectionSummary, holdingDeleteBarText,
   importAccountGaps, bondDateLabel, bondGapBanner, bondRowView, bondSortValue,
   bondCoverageText, bondBookSummary, bondImportOf, () => "₹", bondCardHtml,
-  bondGapBannerHtml, moneyText, esc, jsArg, () => "");
+  bondGapBannerHtml, moneyText, esc, jsArg, () => "", todayIso);
 
 const base = {
   category: "bond", quantity: 800, face_paise: 100000,
