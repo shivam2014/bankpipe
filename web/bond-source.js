@@ -11,6 +11,14 @@ import { isoDay, parseDate } from "./dates.js";
 
 const NEXT_DATA = /<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/;
 
+/**
+ * A maturity cell as an ISO day. The market page imports this module, and a
+ * maturity keeps the neutral pivot, so 55 reads 2055 rather than 1955.
+ */
+export function isoDate(text) {
+  return parseDate(text);
+}
+
 // Rupee amounts arrive as "100000 RUPEES" or "1,000 RUPEES".
 function firstAmount(text) {
   const m = String(text ?? "").match(/\d[\d,]*(?:\.\d+)?/);
