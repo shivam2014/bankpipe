@@ -97,18 +97,36 @@ export function strategyFor(request, origin) {
   return "cache-first";
 }
 
+/**
+ * A page load answered with a redirected response is rejected by the browser,
+ * and this origin answers `/page.html` with a permanent redirect to `/page`.
+ * So a navigation that was redirected is fetched again at its final URL.
+ */
+export function followsPageRedirect(request, response) {
+  return request.mode === "navigate" && !!(response && response.redirected);
+}
+
 async function networkFirst(request) {
   const cache = await caches.open(CACHE_NAME);
   try {
     // Built from the URL rather than the Request: a navigate request cannot
     // carry init options, and this one must skip the HTTP cache. A cached
     // index.html is exactly the stale build this worker exists to avoid.
-    const response = await fetch(request.url, {
+    let response = await fetch(request.url, {
       cache: "no-store",
       credentials: "same-origin",
       headers: request.headers,
     });
-    if (response && response.ok) await cache.put(request, response.clone());
+    if (followsPageRedirect(request, response)) {
+      response = await fetch(response.url, {
+        cache: "no-store",
+        credentials: "same-origin",
+      });
+    }
+    if (response && response.ok) {
+      // A cache write must never sink a page load.
+      try { await cache.put(request, response.clone()); } catch { /* ignore */ }
+    }
     return response;
   } catch (error) {
     const hit = await cache.match(request, { ignoreSearch: true });

@@ -16,6 +16,7 @@ import {
 } from "./pwa.js";
 import {
   BUILD, CACHE_PREFIX, CACHE_NAME, cacheName, PRECACHE, PRECACHE_TIMEOUT_MS, isPrivatePath, strategyFor,
+  followsPageRedirect,
 } from "./sw.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -195,6 +196,14 @@ test("a browser without the storage API is reported, not crashed", async () => {
   const result = await ensurePersistence({ storage: null });
   assert.equal(result.persisted, false);
   assert.equal(result.supported, false);
+});
+
+test("a redirected page load is fetched again at its final URL", () => {
+  const page = { mode: "navigate" };
+  assert.equal(followsPageRedirect(page, { redirected: true }), true);
+  assert.equal(followsPageRedirect(page, { redirected: false }), false);
+  assert.equal(followsPageRedirect({ mode: "cors" }, { redirected: true }), false);
+  assert.equal(followsPageRedirect(page, null), false);
 });
 
 test("the shell links the manifest and registers the worker", () => {
