@@ -342,11 +342,38 @@ test("two lots that cannot be told apart refuse the block instead of taking the 
   assert.equal(applied.changed, 0);
   assert.equal(applied.rows[0].payout_paise, 1, "the first lot is left as it was");
   assert.equal(applied.rows[1].payout_paise, 2, "the second lot is left as it was");
-  assert.equal(applied.refused.length, 1);
+  assert.equal(applied.refused.length, 2, "each skipped lot is named once");
   assert.equal(applied.refused[0].isin, groups[0].isin);
   assert.equal(applied.refused[0].message,
-    `${groups[0].isin}: 2 payout blocks cannot be matched to its lots `
-      + "by amount or units; no schedule was saved.");
+    `${groups[0].isin}: BOND LOT A (10 units) was skipped; `
+      + "more than one payout block matched it equally.");
+  assert.equal(applied.refused[1].message,
+    `${groups[0].isin}: BOND LOT B (10 units) was skipped; `
+      + "more than one payout block matched it equally.");
+});
+
+test("a partial refusal names the lot it skipped, not the lot it saved", () => {
+  const groups = cashflowLots({
+    0: { units: 10, quantity: 10, investment_paise: 10000000, amount_paise: 80000 },
+    1: { units: 30, quantity: 30, investment_paise: 30000000, amount_paise: 240000 },
+  });
+  const positions = [
+    { security_id: groups[0].isin, label: "BOND LOT 10", category: "bond",
+      quantity: 10, cost_paise: 10000000, payout_paise: 1 },
+    { security_id: groups[0].isin, label: "BOND LOT 20", category: "bond",
+      quantity: 20, cost_paise: 20000000, payout_paise: 2 },
+  ];
+  const applied = applyPayoutSchedule({
+    positions, groups, fileName: "upcoming-cashflows.xlsx",
+    source: "cashflow", today: TODAY,
+  });
+  assert.equal(applied.matched, 1);
+  assert.equal(applied.rows[0].payout_paise, 80000, "the matched lot saves");
+  assert.equal(applied.rows[1].payout_paise, 2, "the unmatched lot is untouched");
+  assert.equal(applied.refused.length, 1);
+  assert.equal(applied.refused[0].message,
+    `${groups[0].isin}: BOND LOT 20 (20 units) was skipped; `
+      + "no payout block matched its invested amount or units.");
 });
 
 test("one lot still takes its one block, unchanged", () => {
@@ -386,6 +413,33 @@ test("the units-only payouts file matches each lot by its units", () => {
   assert.deepEqual(applied.refused, []);
 });
 
+test("the inbox keeps every block of one ISIN so each lot gets its own", () => {
+  const groups = cashflowLots();
+  const file = { kind: "digifinn-cashflow", name: "upcoming-cashflows.xlsx",
+    accountKey: "", accountKind: "", rows: [], trades: [],
+    parsed: { groups } };
+  const bundles = groupBundles([file]);
+  assert.equal(bundles.length, 1);
+  const payout = bundles[0].payout;
+  assert.ok(payout);
+  const positions = [
+    { security_id: groups[0].isin, label: "BOND LOT 10", category: "bond",
+      quantity: 10, cost_paise: 10000000 },
+    { security_id: groups[1].isin, label: "BOND LOT 25", category: "bond",
+      quantity: 25, cost_paise: 25000000 },
+  ];
+  const applied = applyPayoutSchedule({
+    positions, groups: payout.groups, fileName: payout.fileName,
+    source: payout.source, today: TODAY,
+  });
+  assert.equal(applied.rows[0].payout_paise, 80000, "the inbox kept the first lot's block");
+  assert.equal(applied.rows[1].payout_paise, 200000, "the inbox kept the second lot's block");
+  assert.equal(applied.lots, 2, "the plan counts two lots, not one ISIN");
+  assert.equal(payout.groups.length, 2);
+  assert.deepEqual(payout.isins, [groups[0].isin],
+    "the distinct ISIN count is one, not the block count");
+});
+
 test("the account-page preview counts two lots as the save writes them", () => {
   const groups = cashflowLots();
   const positions = [
@@ -401,6 +455,7 @@ test("the account-page preview counts two lots as the save writes them", () => {
   });
   assert.equal(preview.matched, 2);
   assert.equal(preview.matched, applied.matched, "the press count is the saved row count");
+  assert.equal(preview.lots, 2);
   assert.equal(preview.frequency, 2);
   assert.equal(preview.next, 2);
   assert.equal(preview.schedule, 2);
@@ -424,11 +479,12 @@ test("the preview refuses the same two-lot tie the save refuses", () => {
     source: "cashflow", today: TODAY,
   });
   assert.equal(preview.matched, 0);
+  assert.equal(preview.lots, 2);
   assert.equal(preview.frequency, 0);
   assert.equal(preview.next, 0);
   assert.equal(preview.schedule, 0);
   assert.deepEqual(preview.refused, applied.refused);
-  assert.match(preview.refused[0].message, /no schedule was saved/);
+  assert.match(preview.refused[0].message, /BOND LOT A \(10 units\) was skipped/);
 });
 
 // --- the page wiring --------------------------------------------------------
@@ -470,6 +526,15 @@ test("the account page counts its payout preview through the writer", () => {
   assert.match(preview, /preview\.frequency/);
   assert.doesNotMatch(preview, /const matched = live\.filter/,
     "the preview no longer counts the map's last block");
+  assert.doesNotMatch(preview, /category \|\| ""\) === "bond"/,
+    "the preview uses the same holdings the save does");
+});
+
+test("the payout consequence counts lots, not distinct ISINs", () => {
+  const consequence = between("function bpImportEntryConsequence",
+    "const receipt = plan.head === bundle");
+  assert.match(consequence, /const lots = Number\(plan\.payoutLots \|\| 0\)/);
+  assert.match(consequence, /matched} of \$\{lots} payout schedule/);
 });
 
 test("a saved payout plan leaves the queue and its ready count", () => {

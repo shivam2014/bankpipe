@@ -33,8 +33,30 @@ function lotBlock(row, candidates) {
   });
   const costPick = byCost.length === 1 ? byCost[0] : null;
   const unitsPick = byUnits.length === 1 ? byUnits[0] : null;
-  if (costPick && unitsPick && costPick !== unitsPick) return null;
-  return costPick || unitsPick;
+  if (costPick && unitsPick && costPick !== unitsPick) return { reason: "conflict" };
+  if (costPick || unitsPick) return { group: costPick || unitsPick };
+  if (byCost.length > 1 || byUnits.length > 1) return { reason: "tie" };
+  return { reason: "none" };
+}
+
+const REFUSAL_REASONS = {
+  none: "no payout block matched its invested amount or units",
+  tie: "more than one payout block matched it equally",
+  conflict: "its invested amount and units point at different blocks",
+  claim: "the same payout block matched more than one lot",
+};
+
+function lotName(row) {
+  const label = String(row?.label || "").trim();
+  const quantity = numberOrNull(row?.quantity);
+  const units = quantity === null ? "" : `${quantity} unit${quantity === 1 ? "" : "s"}`;
+  if (label && units) return `${label} (${units})`;
+  return label || units || "the lot";
+}
+
+function refusalMessage(row, reason) {
+  return `${upper(row?.security_id)}: ${lotName(row)} was skipped; `
+    + `${REFUSAL_REASONS[reason] || REFUSAL_REASONS.none}.`;
 }
 
 // Every field the schedule may write. `changed` is read from this list, so a
@@ -100,37 +122,38 @@ function assignLots(positions, groups) {
   // meaning and lands on every row that holds the ISIN.
   const picks = new Map();
   const claims = new Map();
-  const refusedIsins = new Map();
+  const refusals = [];
+  let lots = 0;
   (positions || []).forEach((row, index) => {
     if (!isLive(row)) return;
     const candidates = byIsin.get(isinOf(row));
     if (!candidates) return;
-    const group = candidates.length === 1 ? candidates[0] : lotBlock(row, candidates);
-    if (!group) {
-      refusedIsins.set(isinOf(row), candidates.length);
+    lots += 1;
+    const outcome = candidates.length === 1
+      ? { group: candidates[0] } : lotBlock(row, candidates);
+    if (!outcome.group) {
+      refusals.push({ index, reason: outcome.reason });
       return;
     }
-    picks.set(index, group);
+    picks.set(index, outcome.group);
     if (candidates.length === 1) return;
-    if (!claims.has(group)) claims.set(group, []);
-    claims.get(group).push(index);
+    if (!claims.has(outcome.group)) claims.set(outcome.group, []);
+    claims.get(outcome.group).push(index);
   });
   // A block belongs to one lot. Two lots claiming the same block is not a
   // match, even when its amount is the only one that fits either of them.
   for (const indexes of claims.values()) {
     if (indexes.length < 2) continue;
     for (const index of indexes) {
-      const isin = isinOf(positions[index]);
       picks.delete(index);
-      refusedIsins.set(isin, (byIsin.get(isin) || []).length);
+      refusals.push({ index, reason: "claim" });
     }
   }
-  const refused = [...refusedIsins].map(([isin, blocks]) => ({
-    isin,
-    message: `${isin}: ${blocks} payout blocks cannot be matched to its lots `
-      + "by amount or units; no schedule was saved.",
-  }));
-  return { picks, unheld, refused };
+  const refused = refusals.map(({ index, reason }) => {
+    const row = positions[index];
+    return { isin: isinOf(row), message: refusalMessage(row, reason) };
+  });
+  return { picks, unheld, refused, lots };
 }
 
 /**
@@ -138,11 +161,12 @@ function assignLots(positions, groups) {
  * the number on the press is a number the save produces.
  */
 export function previewPayoutSchedule({ positions = [], groups = [] } = {}) {
-  const { picks, refused } = assignLots(positions || [], groups || []);
+  const { picks, refused, lots } = assignLots(positions || [], groups || []);
   const matched = [...picks.values()];
   const has = (value) => value !== null && value !== undefined;
   return {
     matched: matched.length,
+    lots,
     refused,
     frequency: matched.filter((group) => !!group.frequency).length,
     next: matched.filter((group) => has(group.amount_paise)).length,
@@ -163,12 +187,13 @@ export function previewPayoutSchedule({ positions = [], groups = [] } = {}) {
  *   source?: string, brokerLabel?: string, today?: string}} input
  * @returns {{rows: Array<object>, matched: number, changed: number,
  *   unheld: Array<string>, refused: Array<{isin: string, message: string}>,
- *   meta: {payout_source: string, payout_file: string, payout_at: string}}}
+ *   lots: number, meta: {payout_source: string, payout_file: string,
+ *   payout_at: string}}}
  */
 export function applyPayoutSchedule({ positions = [], groups = [], fileName = "",
   source = "", brokerLabel = "DigiFinn",
   today = new Date().toISOString().slice(0, 10) } = {}) {
-  const { picks, unheld, refused } = assignLots(positions || [], groups || []);
+  const { picks, unheld, refused, lots } = assignLots(positions || [], groups || []);
   let matched = 0;
   let changed = 0;
   const rows = (positions || []).map((row, index) => {
@@ -182,7 +207,7 @@ export function applyPayoutSchedule({ positions = [], groups = [], fileName = ""
   const payoutSource = source === "cashflow"
     ? `${brokerLabel} Cashflow Future` : `${brokerLabel} Upcoming Payouts`;
   return {
-    rows, matched, changed, unheld, refused,
+    rows, matched, changed, unheld, refused, lots,
     meta: { payout_source: payoutSource, payout_file: fileName || "",
       payout_at: today },
   };

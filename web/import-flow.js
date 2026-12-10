@@ -566,17 +566,20 @@ function payoutBundleFor(files, base) {
   if (base) return null;
   const list = (files || []).filter((file) => PAYOUT_KINDS.has(file.kind));
   if (!list.length || list.length !== (files || []).length) return null;
-  const groups = new Map();
+  // One ISIN can print one block per lot. Keep every block: the writer needs
+  // them all to match each lot, and a distinct ISIN list for the account
+  // chooser is a separate question from how many schedules the file carries.
+  const groups = [];
   for (const file of list) {
     for (const group of file.parsed?.groups || []) {
       const isin = upper(group?.isin);
-      if (ISIN_RE.test(isin)) groups.set(isin, { ...group, isin });
+      if (ISIN_RE.test(isin)) groups.push({ ...group, isin });
     }
   }
-  if (!groups.size) return null;
+  if (!groups.length) return null;
   return {
-    groups: [...groups.values()],
-    isins: [...groups.keys()],
+    groups,
+    isins: payoutFileIsins(groups),
     source: list.some((file) => file.kind === "digifinn-cashflow") ? "cashflow" : "payouts",
     fileName: list[0].name || "",
     files: list,

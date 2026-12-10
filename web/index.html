@@ -8362,6 +8362,7 @@ function bpImportPayoutPlan(group, bundle) {
     warnings.push(`${count} bond${count === 1 ? " is" : "s are"} in this file but not `
       + `held here; ${count === 1 ? "its" : "their"} schedule is not saved.`);
   }
+  for (const item of applied.refused || []) warnings.push(item.message);
   bundle.noWork = false;
   return {
     key: group.key,
@@ -8388,6 +8389,7 @@ function bpImportPayoutPlan(group, bundle) {
     splitCas: false,
     payout: true,
     payoutMatched: matched,
+    payoutLots: applied?.lots || 0,
   };
 }
 
@@ -9430,11 +9432,12 @@ function bpImportEntryConsequence(entry, plan, bundle = plan.head) {
     return consequence({ kind: "bank", parsed: entry.parsed });
   }
   if (bundle?.payout) {
-    const total = (bundle.payout.isins || []).length;
+    const groups = (bundle.payout.groups || []).length;
     const matched = Number(plan.payoutMatched || 0);
+    const lots = Number(plan.payoutLots || 0);
     return matched
-      ? `${matched} of ${total} payout schedule${total === 1 ? "" : "s"} match`
-      : `${total} payout schedule${total === 1 ? "" : "s"}`;
+      ? `${matched} of ${lots} payout schedule${lots === 1 ? "" : "s"} match`
+      : `${groups} payout schedule${groups === 1 ? "" : "s"}`;
   }
   const receipt = plan.head === bundle ? bundle.plan
     : (plan.extras || []).find((item) => item.bundleKey === bundle.key)?.plan;
@@ -12825,8 +12828,7 @@ window.bpCashflowFile = async (file, opts = {}) => {
       fail(`The ${esc(broker.label)} payout report has no rows. Download it again.`);
       return;
     }
-    const positions = (await store.listHoldings(id))
-      .filter((h) => String(h.category || "") === "bond");
+    const positions = await store.listHoldings(id);
     const preview = previewPayoutSchedule({ positions, groups: parsed.groups });
     if (!preview.matched) {
       fail(preview.refused?.[0]?.message
