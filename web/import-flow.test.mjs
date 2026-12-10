@@ -729,7 +729,7 @@ test("two holdings files for one account use the newer date and the extra bond l
   assert.equal(composed.chains[0].rows.length, 3);
   assert.ok(composed.chains[0].rows.some((row) => row.security_id === other(3)),
     "the bond added in the newer report is present");
-  assert.match(bundle.warnings.join(" "), /newest by date/);
+  assert.match(bundle.warnings.join(" "), /newest dated file that can be imported/);
 });
 
 test("an older holdings file that sorts first by name still loses to the newer date", () => {
@@ -762,6 +762,53 @@ test("a losing snapshot with no date or an unreadable date is named", () => {
   const unreadableBundle = groupBundles([dated, unreadable])[0];
   assert.match(unreadableBundle.warnings.join(" "),
     /holdings-report\.xlsx has a date that cannot be read\. The rows of holdings-report\.xlsx are not imported\./);
+});
+
+test("a readable date beats an unreadable date that sorts first by name", () => {
+  const broken = snapshotFile("holdings-report-a.xlsx", "not-a-date", [1, 2]);
+  const dated = snapshotFile("holdings-report-b.xlsx", "2026-11-05", [1, 2, 3]);
+  const bundle = groupBundles([broken, dated])[0];
+  assert.equal(bundle.base.name, "holdings-report-b.xlsx");
+  assert.equal(bundle.rows.length, 3);
+  assert.match(bundle.warnings.join(" "),
+    /holdings-report-a\.xlsx has a date that cannot be read\. The rows of holdings-report-a\.xlsx are not imported\./);
+});
+
+test("a three-file set picks the newest readable date and names every skipped file", () => {
+  const older = snapshotFile("holdings-report-1-oct.xlsx", "2026-10-31", [1, 2]);
+  const broken = snapshotFile("holdings-report-2-broken.xlsx", "not-a-date", [1, 2]);
+  const newer = snapshotFile("holdings-report-3-nov.xlsx", "2026-11-05", [1, 2, 3]);
+  const bundle = groupBundles([older, broken, newer])[0];
+  assert.equal(bundle.base.name, "holdings-report-3-nov.xlsx");
+  assert.equal(bundle.rows.length, 3);
+  assert.match(bundle.warnings.join(" "),
+    /holdings-report-3-nov\.xlsx is the newest dated file that can be imported\./);
+  assert.match(bundle.warnings.join(" "),
+    /holdings-report-2-broken\.xlsx has a date that cannot be read\./);
+  assert.match(bundle.warnings.join(" "),
+    /The rows of holdings-report-1-oct\.xlsx and holdings-report-2-broken\.xlsx are not imported\./);
+  assert.match(bundle.warnings.join(" "),
+    /Remove the extra files if they are the wrong account\./);
+});
+
+const casSnapshot = (name, asOf, isins) => ({
+  kind: "cas", name, accountKey: DEMAT_A, accountKind: "bo", asOf,
+  rows: isins.map((n) => ({ isin: other(n), label: `TEST BOND ${n}`, category: "bond",
+    quantity: 10, costPaise: 100000, purchaseDate: "2026-10-23" })),
+  trades: [], firstBuyByIsin: {}, firstBuyBySymbol: {}, termsByIsin: [], termsByLabel: [],
+  parsed: { transactions: [{ isin: other(isins[0]), side: "buy", date: "2026-10-15" }] },
+});
+
+test("two CAS statements for one account keep one bundle and name the skipped movements", () => {
+  const older = casSnapshot("statements-oct.pdf", "2026-10-31", [1, 2]);
+  const newer = casSnapshot("statements-nov.pdf", "2026-11-05", [1, 2, 3]);
+  const bundles = groupBundles([older, newer]);
+  assert.equal(bundles.length, 1, "one account is one bundle");
+  assert.equal(bundles[0].files.length, 2, "both statements stay on the card");
+  assert.equal(bundles[0].base.name, "statements-nov.pdf");
+  assert.equal(bundles[0].rows.length, 3, "the newer statement owns the rows");
+  assert.match(bundles[0].warnings.join(" "),
+    /The rows and movements in statements-oct\.pdf are not imported/);
 });
 
 test("one holdings file for an account is unchanged and carries no snapshot warning", () => {

@@ -8402,6 +8402,7 @@ function bpImportPlanForBundles(group, bundles) {
       && (head.files || []).some((file) => file.kind === "zerodha-tradebook"),
   }) : null;
   for (const bundle of bundles) bundle.noWork = noWork;
+  const bundleWarnings = bundles.flatMap((bundle) => bundle.warnings || []);
   return {
     key: group.key,
     head,
@@ -8417,8 +8418,9 @@ function bpImportPlanForBundles(group, bundles) {
     removalPaise: removal.paise,
     removalRows: removal.rows,
     removalDuplicates: removal.duplicates,
+    bundleWarnings,
     warnings: [...new Set([...(head.plan?.warnings || []),
-      ...bundles.flatMap((bundle) => bundle.warnings || []),
+      ...bundleWarnings,
       ...composed.warnings,
       ...(movements ? [hasDebit
         ? "This statement records disposals. A broker report for the same account "
@@ -9004,6 +9006,12 @@ function bpImportPrimaryLabel(plan, planned = 0) {
   return `Remove ${count} demat holding${count === 1 ? "" : "s"} and import`;
 }
 
+// A no-work plan still has to say which staged file was left out. The other
+// plan warnings stay behind the no-work copy.
+function bpImportCardWarnings(plan) {
+  return plan.noWork ? (plan.bundleWarnings || []) : (plan.warnings || []);
+}
+
 function bpImportPlanHtml(plan) {
   const state = bpImportInboxState();
   const bundle = plan.head;
@@ -9068,7 +9076,7 @@ function bpImportPlanHtml(plan) {
         need${summary.ask === 1 ? "s" : ""} your decision.</b>
       <div class="muted import-reason">${esc(askReason)}</div>
       ${bpImportDecisionsHtml(askItems)}</div>` : "";
-  const warnings = plan.noWork ? [] : (plan.warnings || []);
+  const warnings = bpImportCardWarnings(plan);
   // A gate or a missing account already has its own pill and button. Only a
   // warning with no other visible carrier earns a sentence on the card. A
   // pending decision already has its one reason line, so the rest stay in More.

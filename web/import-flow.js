@@ -583,46 +583,40 @@ function payoutBundleFor(files, base) {
   };
 }
 
-// One sentence for a bundle that holds more than one holdings snapshot. It
-// names the file whose rows are used, then every file whose rows are not
-// imported. A date that cannot be read is named here because the card is the
-// only place the skipped file is explained.
-function multiSnapshotWarning(baseFiles) {
+// One sentence for a bundle that holds more than one holdings snapshot. A
+// readable dated file always wins; an undated, unreadable or future-dated file
+// is named with the reason, and every skipped file is named in the rows clause.
+// The name only orders files the date cannot separate.
+function multiSnapshotWarning(baseFiles, family) {
   const base = baseFiles[0];
   const others = baseFiles.slice(1);
   const name = (file) => file?.name || "the first file";
-  const skipped = others.length === 1
-    ? `The rows of ${name(others[0])} are not imported`
-    : `The rows of ${others.map(name).join(", ")} are not imported`;
   const stateOf = (file) => snapshotAsOf(file?.asOf || "").state;
-  const next = baseFiles[1];
-  const unreadable = [base, next]
-    .filter((file) => ["undated", "invalid"].includes(stateOf(file)))
-    .map((file) => `${name(file)} ${stateOf(file) === "invalid"
-      ? "has a date that cannot be read" : "has no date"}`);
-  const note = unreadable.length ? `${unreadable.join(" and ")}. ` : "";
-  const future = [base, next].find((file) => stateOf(file) === "future");
-  if (future) {
-    return `More than one holdings snapshot is in this set. ${name(future)} is dated `
-      + `${future.asOf}, in the future, so the dates cannot be ordered; `
-      + `${name(base)} wins by name. ${note}${skipped}.`;
-  }
-  if (stateOf(base) === "dated" && stateOf(next) === "dated"
-    && compareAsOf(base.asOf || "", next.asOf || "").relation === "same") {
-    const both = others.length === 1 ? "Both are dated" : "The newest files are dated";
-    return `More than one holdings snapshot is in this set. ${both} ${base.asOf}, `
-      + `so ${name(base)} wins by name. ${skipped}.`;
-  }
-  if (stateOf(base) === "dated") {
-    return `More than one holdings snapshot is in this set. ${name(base)} is the newest `
-      + `by date. ${note}${skipped}.`;
-  }
-  if (stateOf(base) === "undated" && stateOf(next) === "undated") {
-    return `More than one holdings snapshot is in this set. Neither file has a date, `
-      + `so ${name(base)} wins by name. ${skipped}.`;
-  }
-  return `More than one holdings snapshot is in this set. ${name(base)} wins by name. `
-    + `${note}${skipped}.`;
+  const join = (parts) => (parts.length <= 1
+    ? (parts[0] || "")
+    : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`);
+  const baseState = stateOf(base);
+  const nextState = stateOf(baseFiles[1]);
+  const order = baseState !== "dated"
+    ? (baseState === "undated" && nextState === "undated" && baseFiles.length === 2
+      ? `Neither file has a date, so ${name(base)} wins by name`
+      : `${name(base)} wins by name`)
+    : (nextState === "dated"
+      && compareAsOf(base.asOf || "", baseFiles[1].asOf || "").relation === "same"
+      ? `Both are dated ${base.asOf}, so ${name(base)} wins by name`
+      : `${name(base)} is the newest dated file that can be imported`);
+  const bad = baseFiles
+    .filter((file) => ["undated", "invalid", "future"].includes(stateOf(file)))
+    .map((file) => {
+      const state = stateOf(file);
+      if (state === "future") return `${name(file)} is dated ${file.asOf}, in the future`;
+      return `${name(file)} ${state === "invalid"
+        ? "has a date that cannot be read" : "has no date"}`;
+    });
+  const what = family === "cas" ? "rows and movements in" : "rows of";
+  const skipped = `The ${what} ${join(others.map(name))} are not imported`;
+  return `More than one holdings snapshot is in this set. ${order}. `
+    + `${bad.length ? `${join(bad)}. ` : ""}${skipped}.`;
 }
 
 export function groupBundles(files = []) {
@@ -697,14 +691,20 @@ export function groupBundles(files = []) {
     const filesInBundle = [...bundle.files].sort((a, b) =>
       (KIND_RANK[a.kind] ?? 9) - (KIND_RANK[b.kind] ?? 9)
       || String(a.name || "").localeCompare(String(b.name || "")));
-    // The newest dated holdings file owns the rows. compareAsOf is the same
-    // order the merge rule uses, so an undated, same-date or unreadable pair
-    // falls back to the name order and the warning says why.
+    // A readable dated holdings file owns the rows. Unreadable, undated or
+    // future-dated files come after it, and the name only orders files the
+    // date cannot separate. Without this total order three files can compare
+    // through an unreadable one and leave an older dated file on top.
     const baseFiles = filesInBundle.filter((file) => baseKind(file.kind))
       .sort((a, b) => {
-        const relation = compareAsOf(a.asOf || "", b.asOf || "").relation;
-        if (relation === "newer") return -1;
-        if (relation === "older") return 1;
+        const aDated = snapshotAsOf(a.asOf || "").state === "dated";
+        const bDated = snapshotAsOf(b.asOf || "").state === "dated";
+        if (aDated !== bDated) return aDated ? -1 : 1;
+        if (aDated) {
+          const relation = compareAsOf(a.asOf || "", b.asOf || "").relation;
+          if (relation === "newer") return -1;
+          if (relation === "older") return 1;
+        }
         return String(a.name || "").localeCompare(String(b.name || ""));
       });
     let base = baseFiles[0] || null;
@@ -758,8 +758,10 @@ export function groupBundles(files = []) {
       bundle.warnings.push("No holdings report in this set, so there is nothing to import yet.");
     }
     if (baseFiles.length > 1) {
-      bundle.warnings.push(`${multiSnapshotWarning(baseFiles)} `
-        + "Remove the extra file if it is the wrong account.");
+      bundle.warnings.push(`${multiSnapshotWarning(baseFiles, bundle.family)} `
+        + (baseFiles.length > 2
+          ? "Remove the extra files if they are the wrong account."
+          : "Remove the extra file if it is the wrong account."));
     }
     if (base && !base.asOf) {
       bundle.warnings.push("The holdings report has no date. It will fill empty fields but will not overwrite dated data.");
