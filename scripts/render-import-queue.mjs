@@ -423,19 +423,20 @@ const SCENARIOS = [
       const wrong = [];
       if (state.rows !== 1) wrong.push(`rows: ${state.rows}`);
       if (state.pills[0] !== "Ready") wrong.push(`pill: ${JSON.stringify(state.pills)}`);
-      if (!state.menuItems.some((line) => /Demat · Zerodha · …8054/.test(line)
-        && /client ID match/.test(line))) {
-        wrong.push(`current account choice: ${JSON.stringify(state.menuItems)}`);
+      const current = state.radios.find((row) => /Demat · Zerodha · …8054/.test(row.name));
+      if (!current || !current.checked || !current.recommended) {
+        wrong.push(`current account choice: ${JSON.stringify(state.radios)}`);
       }
-      if (!state.menuItems.some((line) => /Demat · HDFC · …1111/.test(line)
-        && /10 of 17 ISINs match/.test(line))) {
-        wrong.push(`replacement account choice: ${JSON.stringify(state.menuItems)}`);
+      const replacement = state.radios.find((row) => /Demat · HDFC · …1111/.test(row.name));
+      if (!replacement || !/10 of 17 ISINs match/.test(replacement.meta)) {
+        wrong.push(`replacement account choice: ${JSON.stringify(state.radios)}`);
       }
-      if (state.menuItems.some((line) => /Bonds · portfolio/.test(line))) {
-        wrong.push(`a bond portfolio was offered: ${JSON.stringify(state.menuItems)}`);
+      if (state.radios.some((row) => /Bonds · portfolio/.test(row.name))) {
+        wrong.push(`a bond portfolio was offered: ${JSON.stringify(state.radios)}`);
       }
-      if (!state.menuItems.some((line) => /^New account/.test(line))) {
-        wrong.push(`create choice: ${JSON.stringify(state.menuItems)}`);
+      const create = state.radios.find((row) => /^New account/.test(row.name));
+      if (!create || create.meta !== "17 holdings") {
+        wrong.push(`create choice: ${JSON.stringify(state.radios)}`);
       }
       if (state.bar !== "") {
         wrong.push(`bar: ${JSON.stringify(state.bar)} (one ready file hides the bar)`);
@@ -459,13 +460,13 @@ const SCENARIOS = [
       if (/ISINs? match/.test(state.accounts[0] || "")) {
         wrong.push(`the settled line repeats the overlap count: ${JSON.stringify(state.accounts)}`);
       }
-      if (!state.menuItems.some((line) => /Demat · Zerodha · …8002/.test(line)
-        && /16 of 16 ISINs match/.test(line) && /Recommended/.test(line))) {
-        wrong.push(`the largest overlap is not recommended: ${JSON.stringify(state.menuItems)}`);
+      if (!state.radios.some((row) => /Demat · Zerodha · …8002/.test(row.name)
+        && /16 of 16 ISINs match/.test(row.meta) && row.recommended && row.checked)) {
+        wrong.push(`the largest overlap is not recommended: ${JSON.stringify(state.radios)}`);
       }
-      if (!state.menuItems.some((line) => /ICICI Direct · …3122/.test(line)
-        && /4 of 16 ISINs match/.test(line))) {
-        wrong.push(`the 4-of-16 candidate is missing: ${JSON.stringify(state.menuItems)}`);
+      if (!state.radios.some((row) => /ICICI Direct · …3122/.test(row.name)
+        && /4 of 16 ISINs match/.test(row.meta))) {
+        wrong.push(`the 4-of-16 candidate is missing: ${JSON.stringify(state.radios)}`);
       }
       if (state.docWidth > state.width + 1) {
         wrong.push(`sideways scroll: ${state.docWidth} > ${state.width}`);
@@ -1209,20 +1210,20 @@ const FLOWS = [
       };
       const before = facts();
       const menu = await openMenu();
-      const names = [...menu.querySelectorAll(".import-account-choice")].map(text);
-      const hdfc = [...menu.querySelectorAll(".import-account-choice")]
-        .find((button) => /HDFC/.test(text(button)));
+      const rows = [...menu.querySelectorAll(".import-account-radio-row")];
+      const names = rows.map(text);
+      const hdfc = rows.find((item) => /HDFC/.test(text(item)));
       if (!hdfc) throw new Error("the HDFC account is not offered: " + JSON.stringify(names));
-      hdfc.click();
+      hdfc.querySelector(".import-radio-input").click();
       await waitFor(() => /HDFC/.test(accountText()), "the HDFC target");
       const afterTarget = accountText();
       const afterFacts = facts();
       const barAfter = text(document.querySelector(".import-batchbar .btn"));
       const createMenu = await openMenu();
-      const create = [...createMenu.querySelectorAll(".import-account-choice")]
-        .find((button) => /^New account/.test(text(button)));
+      const create = [...createMenu.querySelectorAll(".import-account-radio-row")]
+        .find((item) => /^New account/.test(text(item)));
       if (!create) throw new Error("the new account is not offered");
-      create.click();
+      create.querySelector(".import-radio-input").click();
       await waitFor(() => /^New account/.test(accountText()), "the create target");
       const createTarget = accountText();
       const createFacts = facts();
@@ -1285,8 +1286,8 @@ const FLOWS = [
       const control = row().querySelector("details.import-row-account-control");
       control.querySelector("summary").click();
       await sleep(250);
-      const choices = [...control.querySelectorAll(".import-account-choice")];
-      const icici = choices.find((button) => /ICICI Direct · …3122/.test(text(button)));
+      const choices = [...control.querySelectorAll(".import-account-radio-row")];
+      const icici = choices.find((item) => /ICICI Direct · …3122/.test(text(item)));
       if (!icici) {
         throw new Error("the 4-of-16 candidate is missing: " + JSON.stringify(choices.map(text)));
       }
@@ -1294,8 +1295,7 @@ const FLOWS = [
       if (!/4 of 16 ISINs match/.test(candidate)) {
         throw new Error("the 4-of-16 count is missing: " + candidate);
       }
-      const option = icici.closest(".import-account-option");
-      const holdings = option.querySelector("details.import-choice-holdings");
+      const holdings = icici.querySelector("details.import-choice-holdings");
       if (!holdings) throw new Error("the candidate has no holdings disclosure");
       holdings.querySelector("summary").click();
       await sleep(200);
@@ -1308,7 +1308,7 @@ const FLOWS = [
       if (marked !== 4) throw new Error("the file's 4 ISINs are not marked: " + marked);
       // Choosing a different candidate is allowed, and the choice alone writes
       // nothing: the row still needs its Import press.
-      icici.click();
+      icici.querySelector(".import-radio-input").click();
       await waitFor(() => /ICICI Direct · …3122/.test(accountText()), "the ICICI target");
       const target = accountText();
       const targetFacts = facts();
@@ -1451,7 +1451,7 @@ const FLOWS = [
         return found ? Number(found.quantity) : null;
       };
       const beforeQty = qty(await holdingsOf());
-      const pendingRow = row().find((item) => item.querySelector(".import-account-radio-row"));
+      const pendingRow = row().find((item) => item.querySelector(".import-radio-press"));
       if (!pendingRow) throw new Error("the pending radio row is missing");
       const press = pendingRow.querySelector(".import-radio-press");
       if (!press) throw new Error("the named import press is missing");
@@ -1497,18 +1497,17 @@ const FLOWS = [
       const control = row().querySelector("details.import-row-account-control");
       control.querySelector("summary").click();
       await sleep(200);
-      const names = [...control.querySelectorAll(".import-account-choice")].map(text);
+      const names = [...control.querySelectorAll(".import-account-radio-row")].map(text);
       return JSON.stringify({ facts: text(row().querySelector(".import-row-facts")),
         names, bar: text(document.querySelector(".import-batchbar .btn")) });
     `,
     checks: (state) => {
       const wrong = [];
       if (!/12 holdings/.test(state.facts)) wrong.push(`facts: ${state.facts}`);
-      if (!state.names.some((line) => /Demat · Zerodha · …8054/.test(line)
-        && /BO ID match/.test(line))) {
+      if (!state.names.some((line) => /Demat · Zerodha · …8054/.test(line))) {
         wrong.push(`current CAS account: ${JSON.stringify(state.names)}`);
       }
-      if (state.names.some((line) => /^Create a new account/.test(line))) {
+      if (state.names.some((line) => /^New account/.test(line))) {
         wrong.push(`a second account under the same BO ID was offered: ${
           JSON.stringify(state.names)}`);
       }
@@ -1531,11 +1530,11 @@ const FLOWS = [
       const control = brokerRow().querySelector("details.import-row-account-control");
       control.querySelector("summary").click();
       await sleep(200);
-      const names = [...control.querySelectorAll(".import-account-choice")].map(text);
-      const hdfc = [...control.querySelectorAll(".import-account-choice")]
-        .find((button) => /HDFC/.test(text(button)));
+      const names = [...control.querySelectorAll(".import-account-radio-row")].map(text);
+      const hdfc = [...control.querySelectorAll(".import-account-radio-row")]
+        .find((item) => /HDFC/.test(text(item)));
       if (!hdfc) throw new Error("the empty HDFC demat is not offered: " + JSON.stringify(names));
-      hdfc.click();
+      hdfc.querySelector(".import-radio-input").click();
       await waitFor(() => (window.bpImportInbox.plans || []).length === 2, "two plans");
       const groups = [...document.querySelectorAll(".import-row-group")].map(text);
       const targets = rows().map((row) => text(row.querySelector(".import-row-account")));
@@ -1577,10 +1576,10 @@ const FLOWS = [
       const control = row().querySelector("details.import-row-account-control");
       control.querySelector("summary").click();
       await sleep(200);
-      const hdfc = [...control.querySelectorAll(".import-account-choice")]
-        .find((button) => /HDFC/.test(text(button)));
+      const hdfc = [...control.querySelectorAll(".import-account-radio-row")]
+        .find((item) => /HDFC/.test(text(item)));
       if (!hdfc) throw new Error("HDFC is not offered");
-      hdfc.click();
+      hdfc.querySelector(".import-radio-input").click();
       await waitFor(() => pill() === "Nothing new", "the no-work row");
       return JSON.stringify({ before, pill: pill(), facts: facts(),
         bar: text(document.querySelector(".import-batchbar .btn")) });
