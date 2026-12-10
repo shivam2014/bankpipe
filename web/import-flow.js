@@ -539,7 +539,8 @@ export function dedupeImportFiles(files = []) {
  * One bundle per account. The base holdings file decides the account; optional
  * reports ride along and only fill the facts they carry. Files are sorted by
  * kind before merging, so dropping the same set in another order gives the same
- * plan.
+ * plan. Two holdings files for one account are two dates: the newer one is the
+ * base, and a pair the date cannot order keeps the deterministic name order.
  */
 // The bundle key compares the account, not its spelling. A demat printed with
 // spaces or dashes is the same demat; a client code is not a BO ID and stays
@@ -654,7 +655,17 @@ export function groupBundles(files = []) {
     const filesInBundle = [...bundle.files].sort((a, b) =>
       (KIND_RANK[a.kind] ?? 9) - (KIND_RANK[b.kind] ?? 9)
       || String(a.name || "").localeCompare(String(b.name || "")));
-    let base = filesInBundle.find((file) => baseKind(file.kind)) || null;
+    // The newest dated holdings file owns the rows. compareAsOf is the same
+    // order the merge rule uses, so an undated, same-date or unreadable pair
+    // falls back to the name order and the warning says why.
+    const baseFiles = filesInBundle.filter((file) => baseKind(file.kind))
+      .sort((a, b) => {
+        const relation = compareAsOf(a.asOf || "", b.asOf || "").relation;
+        if (relation === "newer") return -1;
+        if (relation === "older") return 1;
+        return String(a.name || "").localeCompare(String(b.name || ""));
+      });
+    let base = baseFiles[0] || null;
     let optionals = filesInBundle.filter((file) => !baseKind(file.kind));
     // The investment report carries the bond terms but no ISIN and no units.
     // It is an enrichment when a holdings report is present and the base when
@@ -704,8 +715,17 @@ export function groupBundles(files = []) {
     if (!base && !payout) {
       bundle.warnings.push("No holdings report in this set, so there is nothing to import yet.");
     }
-    if (filesInBundle.filter((file) => baseKind(file.kind)).length > 1) {
-      bundle.warnings.push("More than one holdings snapshot is in this set. The first file by name is used; remove the extra one if it is the wrong account.");
+    if (baseFiles.length > 1) {
+      const relation = compareAsOf(base.asOf || "", baseFiles[1].asOf || "").relation;
+      const order = relation === "same"
+        ? `Both are dated ${base.asOf}, so ${base.name || "the first file"} wins by name`
+        : relation === "undated"
+          ? `Neither has a date, so ${base.name || "the first file"} wins by name`
+          : relation === "newer"
+            ? `${base.name || "The first file"} is the newest by date`
+            : `The dates cannot be ordered, so ${base.name || "the first file"} wins by name`;
+      bundle.warnings.push(`More than one holdings snapshot is in this set. ${order}; `
+        + "remove the extra one if it is the wrong account.");
     }
     if (base && !base.asOf) {
       bundle.warnings.push("The holdings report has no date. It will fill empty fields but will not overwrite dated data.");

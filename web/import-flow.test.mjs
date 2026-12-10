@@ -698,6 +698,67 @@ test("an unnamed transactions report stays unplaced when two demats are staged",
   assert.equal(orphan.base, null);
 });
 
+// Two holdings files for one account are two dates, not two files to pick by
+// name. The bundle and the chain both have to land the newer file's rows.
+const snapshotFile = (name, asOf, isins) => bundleFile("digifinn-portfolio", {
+  name, accountKey: DEMAT_A, accountKind: "bo", asOf,
+  rows: isins.map((n) => ({ isin: other(n), label: `TEST BOND ${n} 31 Dec 2030`,
+    category: "bond", quantity: 10, costPaise: 100000, purchaseDate: "2026-10-23" })),
+});
+
+const snapshotPlan = (bundle) => planImportChains({
+  chains: [{
+    accountId: "", account: null, holdings: [],
+    contributions: [{
+      family: bundle.family, label: "DigiFinn holdings report",
+      asOf: bundle.asOf, portfolioAsOf: bundle.portfolioAsOf,
+      identity: { kind: "bo", value: bundle.accountKey },
+      rows: bundle.rows, trades: bundle.trades,
+    }],
+  }],
+  today: "2026-12-10",
+});
+
+test("two holdings files for one account use the newer date and the extra bond lands", () => {
+  const older = snapshotFile("holdings-report.xlsx", "2026-10-31", [1, 2]);
+  const newer = snapshotFile("holdings-report-2.xlsx", "2026-11-05", [1, 2, 3]);
+  const bundle = groupBundles([older, newer])[0];
+  assert.equal(bundle.base.name, "holdings-report-2.xlsx");
+  assert.equal(bundle.rows.length, 3);
+  const composed = snapshotPlan(bundle);
+  assert.equal(composed.chains[0].rows.length, 3);
+  assert.ok(composed.chains[0].rows.some((row) => row.security_id === other(3)),
+    "the bond added in the newer report is present");
+  assert.match(bundle.warnings.join(" "), /newest by date/);
+});
+
+test("an older holdings file that sorts first by name still loses to the newer date", () => {
+  const older = snapshotFile("holdings-report-2026-10-31.xlsx", "2026-10-31", [1, 2]);
+  const newer = snapshotFile("holdings-report-2026-11-05.xlsx", "2026-11-05", [1, 2, 3]);
+  assert.ok(older.name.localeCompare(newer.name) < 0, "the older name sorts first");
+  const bundle = groupBundles([older, newer])[0];
+  assert.equal(bundle.base.name, "holdings-report-2026-11-05.xlsx");
+  assert.equal(bundle.rows.length, 3);
+});
+
+test("a same-date pair picks the first by name and the warning says so", () => {
+  const first = snapshotFile("holdings-report-a.xlsx", "2026-11-05", [1, 2]);
+  const second = snapshotFile("holdings-report-b.xlsx", "2026-11-05", [1, 2, 3]);
+  const bundle = groupBundles([second, first])[0];
+  assert.equal(bundle.base.name, "holdings-report-a.xlsx");
+  assert.equal(bundle.rows.length, 2);
+  assert.match(bundle.warnings.join(" "),
+    /Both are dated 2026-11-05, so holdings-report-a\.xlsx wins by name/);
+});
+
+test("one holdings file for an account is unchanged and carries no snapshot warning", () => {
+  const only = snapshotFile("holdings-report.xlsx", "2026-10-31", [1, 2]);
+  const bundle = groupBundles([only])[0];
+  assert.equal(bundle.base.name, "holdings-report.xlsx");
+  assert.equal(bundle.rows.length, 2);
+  assert.doesNotMatch(bundle.warnings.join(" "), /More than one holdings snapshot/);
+});
+
 // The tests above hand the bundler an account key. The inbox gets that key from
 // the report's own preamble, so these walk the same detect and parse calls the
 // page makes and prove the header, not the staging order, decides the bundle.
