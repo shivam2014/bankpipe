@@ -13,8 +13,8 @@ import { folioAdoptionPlan, folioKey, folioTail, isFolioAccount, normalizeFolio 
   from "./folio.js";
 import { casSoldLines } from "./sold-view.js";
 import { escapeHtml as esc, jsArg } from "./escape.js";
-import { createProposal } from "./import-queue.js";
-import { categoryOf } from "./assets.js";
+import { createProposal, tail } from "./import-queue.js";
+import { categoryOf, isDepositoryAccount } from "./assets.js";
 import { todayIso } from "./dates.js";
 
 // The inbox planner and its card live in index.html. This reads the page and
@@ -46,7 +46,8 @@ function pageHarness(state) {
     between("function bpImportAggregatePlans", "function bpImportResolveBroker"),
     between("function bpImportDematPlanRows", "function bpImportResolveCas"),
     between("function bpImportResolveCas", "function bpImportPlanFiles"),
-    between("function bpImportCasAccountsHtml", "function bpImportFieldLabel"),
+    between("function bpImportCasTargetLabel", "function bpImportFieldLabel"),
+    between("function bpImportFileIsins", "function bpImportAccountControlHtml"),
     between("function casFolioOfferHtml", "// In-memory only"),
     between("function casEventLines", "function casSaleHtml"),
     between("function bpImportCasRow(", "function bpImportInboxPassword"),
@@ -56,9 +57,10 @@ function pageHarness(state) {
     "bpImportInboxState", "folioAdoptionPlan", "folioKey", "casClosedRow",
     "casManualTargetEvents", "casWritableHoldings", "casReplacePlan",
     "linkedCostPortfolios", "planLinkedSales", "casPreviewAccounts",
-    "movementAccountGap", "casSafety", "isFolioAccount", "normalizeFolio",
-    "folioTail", "esc", "jsArg", "money", "casSoldLines", "casHoldingLabel", "boId",
-    "createProposal", "casAccountAsOf", "metaOf", "categoryOf", "todayIso",
+    "movementAccountGap", "casSafety", "isFolioAccount", "isDepositoryAccount",
+    "normalizeFolio", "folioTail", "esc", "jsArg", "money", "casSoldLines",
+    "casHoldingLabel", "boId", "createProposal", "tail", "casAccountAsOf", "metaOf",
+    "categoryOf", "todayIso",
     `${source}
      return { bpImportResolveCas, bpImportCasRow, bpImportCasAccountsHtml };`,
   )(accountMatches, planMerge, accountFieldState,
@@ -66,8 +68,9 @@ function pageHarness(state) {
     () => state, folioAdoptionPlan, folioKey, casClosedRow, casManualTargetEvents,
     casWritableHoldings, casReplacePlan, linkedCostPortfolios, planLinkedSales,
     casPreviewAccounts, movementAccountGap, casSafety, isFolioAccount,
-    normalizeFolio, folioTail, esc, jsArg, money, casSoldLines, casHoldingLabel, boId,
-    createProposal, casAccountAsOf, metaOf, categoryOf, todayIso);
+    isDepositoryAccount, normalizeFolio, folioTail, esc, jsArg, money, casSoldLines,
+    casHoldingLabel, boId, createProposal, tail, casAccountAsOf, metaOf, categoryOf,
+    todayIso);
   return page;
 }
 
@@ -148,11 +151,13 @@ test("a near-match CAS asks before it writes, then lands every row in one demat"
   assert.equal(bundle.create, false, "creation is not the default beside a candidate");
 
   const card = page.bpImportCasAccountsHtml(bundle);
-  assert.match(card, /ISIN overlap/);
-  assert.match(card, /17 of 23/);
+  assert.match(card, /17 of 23 ISINs match/, "the card shows the overlap count");
   assert.match(card, /__create__/, "the explicit create answer stays available");
+  assert.match(card, /Recommended/);
+  assert.equal((card.match(/ checked/g) || []).length, 1,
+    "the recommended account is preselected");
   assert.doesNotMatch(card, /import-account-choice on/,
-    "neither the candidate nor Create is preselected");
+    "the old option card is gone");
 
   // The explicit Create answer releases the plan without an account.
   state.choices[`${bundle.key}:${BO}`] = "__create__";
@@ -171,9 +176,8 @@ test("a near-match CAS asks before it writes, then lands every row in one demat"
   assert.equal(bundle.needsChoice, false);
   assert.equal(chosen.plan.identityChange?.value, BO,
     "the plan attaches the statement's BO ID to the chosen account");
-  assert.match(page.bpImportCasAccountsHtml(bundle),
-    /Update Demat · Test Broker · 9990001 · 17 of 23 ISINs match/,
-    "the card names the chosen account instead of offering a second one");
+  assert.equal(page.bpImportCasAccountsHtml(bundle), "",
+    "a settled target is not asked again");
 
   // The writer's account patch fills the empty number, then routes and writes.
   // Scope and group with the shipped functions the inbox writer calls.
@@ -220,8 +224,13 @@ test("a tie and a near match are the same question", () => {
   assert.equal(target.needsChoice, true, "a tie is not a reason to create either");
   assert.equal(bundle.create, false);
   assert.equal(bundle.ready, false);
-  assert.doesNotMatch(page.bpImportCasAccountsHtml(bundle), /import-account-choice on/,
-    "the tie leaves both accounts and Create unselected");
+  const tieCard = page.bpImportCasAccountsHtml(bundle);
+  assert.match(tieCard, /import-account-radios/);
+  assert.match(tieCard, /Recommended/);
+  assert.equal((tieCard.match(/ checked/g) || []).length, 1,
+    "the recommended account is preselected");
+  assert.doesNotMatch(tieCard, /import-account-choice on/,
+    "the old option card is gone");
 
   state.choices[`${bundle.key}:${BO}`] = "__create__";
   page.bpImportResolveCas(bundle);

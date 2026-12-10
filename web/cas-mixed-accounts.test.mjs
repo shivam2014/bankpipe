@@ -13,8 +13,8 @@ import { folioAdoptionPlan, folioKey, folioTail, isFolioAccount, normalizeFolio 
   from "./folio.js";
 import { casSoldLines } from "./sold-view.js";
 import { escapeHtml as esc, jsArg } from "./escape.js";
-import { createProposal } from "./import-queue.js";
-import { categoryOf } from "./assets.js";
+import { createProposal, tail } from "./import-queue.js";
+import { categoryOf, isDepositoryAccount } from "./assets.js";
 import { todayIso } from "./dates.js";
 
 // A statement can name four demats where one is already on file. The one on
@@ -45,7 +45,8 @@ function pageHarness(state) {
     between("function bpImportAggregatePlans", "function bpImportResolveBroker"),
     between("function bpImportDematPlanRows", "function bpImportResolveCas"),
     between("function bpImportResolveCas", "function bpImportPlanFiles"),
-    between("function bpImportCasAccountsHtml", "function bpImportFieldLabel"),
+    between("function bpImportCasTargetLabel", "function bpImportFieldLabel"),
+    between("function bpImportFileIsins", "function bpImportAccountControlHtml"),
     between("function casFolioOfferHtml", "// In-memory only"),
     between("function casEventLines", "function casSaleHtml"),
     between("function bpImportCasRow(", "function bpImportInboxPassword"),
@@ -55,9 +56,10 @@ function pageHarness(state) {
     "bpImportInboxState", "folioAdoptionPlan", "folioKey", "casClosedRow",
     "casManualTargetEvents", "casWritableHoldings", "casReplacePlan",
     "linkedCostPortfolios", "planLinkedSales", "casPreviewAccounts",
-    "movementAccountGap", "casSafety", "isFolioAccount", "normalizeFolio",
-    "folioTail", "esc", "jsArg", "money", "casSoldLines", "casHoldingLabel", "boId",
-    "createProposal", "casAccountAsOf", "metaOf", "categoryOf", "todayIso",
+    "movementAccountGap", "casSafety", "isFolioAccount", "isDepositoryAccount",
+    "normalizeFolio", "folioTail", "esc", "jsArg", "money", "casSoldLines",
+    "casHoldingLabel", "boId", "createProposal", "tail", "casAccountAsOf", "metaOf",
+    "categoryOf", "todayIso",
     `${source}
      return { bpImportResolveCas, bpImportCasRow, bpImportCasAccountsHtml };`,
   )(accountMatches, planMerge, accountFieldState,
@@ -65,8 +67,9 @@ function pageHarness(state) {
     () => state, folioAdoptionPlan, folioKey, casClosedRow, casManualTargetEvents,
     casWritableHoldings, casReplacePlan, linkedCostPortfolios, planLinkedSales,
     casPreviewAccounts, movementAccountGap, casSafety, isFolioAccount,
-    normalizeFolio, folioTail, esc, jsArg, money, casSoldLines, casHoldingLabel, boId,
-    createProposal, casAccountAsOf, metaOf, categoryOf, todayIso);
+    isDepositoryAccount, normalizeFolio, folioTail, esc, jsArg, money, casSoldLines,
+    casHoldingLabel, boId, createProposal, tail, casAccountAsOf, metaOf, categoryOf,
+    todayIso);
 }
 
 // planMerge is only called by the plan builder the page already ships. The
@@ -191,13 +194,7 @@ test("one press attaches the matched demat and creates the other three", () => {
   }
 
   const card = page.bpImportCasAccountsHtml(bundle);
-  assert.match(card, /1 matched · 3 new/, "the card states the split before the press");
-  assert.match(card, /Matched Demat · Test DP One · …4321/,
-    "the matched account line says it is matched");
-  assert.equal((card.match(/New demat account/g) || []).length, 3,
-    "each new account line says it is new");
-  assert.doesNotMatch(card, /__create__/,
-    "no create button is needed for an account with no candidate");
+  assert.equal(card, "", "a settled statement leaves the chooser empty");
 
   const assets = [{ ...account, holdings: account.rows }];
   const written = writeAll(parsed, bundle.casTargets, assets);
@@ -247,8 +244,13 @@ test("two existing candidates still ask, even beside three new accounts", () => 
   assert.equal(bundle.createAccounts, 3, "the three new accounts do not answer the tie");
 
   const card = page.bpImportCasAccountsHtml(bundle);
-  assert.match(card, /3 new · 1 to choose/, "the card names the creates and the question");
+  assert.match(card, /import-account-radios/, "the tie is one radio list");
+  assert.match(card, /3 of 3 ISINs match/, "the card shows the overlap");
   assert.match(card, /__create__/, "the tie still offers the explicit create answer");
+  assert.match(card, /New account/);
+  assert.match(card, /Recommended/);
+  assert.equal((card.match(/ checked/g) || []).length, 1,
+    "the recommended account is preselected");
   assert.doesNotMatch(card, /import-account-choice on/,
-    "the tie preselects neither account");
+    "the old option card is gone");
 });

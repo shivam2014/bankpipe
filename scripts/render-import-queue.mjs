@@ -97,6 +97,25 @@ const payoutEntry = () => ({
     interest_date: "2026-12-01", amount_paise: 100000 }] },
 });
 
+const payoutSecondAccount = () => ({
+  ...payoutAccount,
+  id: "demat-bonds-7002",
+  label: "Demat · Bonds · …7002",
+  rows: [{ ...payoutAccount.rows[0], security_id: isin(901),
+    label: "TEST BOND 9.0% 2031" }],
+});
+const payoutPendingEntry = () => ({
+  ...payoutEntry(),
+  id: "inbox-render-payout-pending",
+  name: "upcoming-payouts-two.csv",
+  parsed: { groups: [
+    { isin: isin(900), frequency: "annual", interest_date: "2026-12-01",
+      amount_paise: 100000 },
+    { isin: isin(901), frequency: "annual", interest_date: "2027-01-01",
+      amount_paise: 120000 },
+  ] },
+});
+
 // The same demat already holds every row the file names, with the same
 // quantities and values, so re-pointing to it leaves nothing to import. Its
 // label sorts after the Zerodha account, so the automatic match stays there;
@@ -578,6 +597,52 @@ const SCENARIOS = [
       if (state.barTop != null && state.lastRowBottom != null
         && state.barTop < state.lastRowBottom) {
         wrong.push("the bar covers the rows");
+      }
+      return wrong;
+    },
+  },
+  {
+    name: "payout-pending",
+    seed: [payoutAccount, payoutSecondAccount()],
+    entries: [payoutPendingEntry()],
+    wide: true,
+    checks: (state) => {
+      const wrong = [];
+      if (state.rows !== 1) wrong.push(`rows: ${state.rows}`);
+      if (state.pills[0] !== "Needs an account") {
+        wrong.push(`pill: ${JSON.stringify(state.pills)}`);
+      }
+      if (state.prompts[0]?.text !== "Which account holds this file?") {
+        wrong.push(`prompt: ${JSON.stringify(state.prompts)}`);
+      }
+      if (/80%/.test(state.notes[0] || "")) {
+        wrong.push(`the threshold sentence is back: ${JSON.stringify(state.notes)}`);
+      }
+      if (state.radios.length !== 2) {
+        wrong.push(`payout radios: ${JSON.stringify(state.radios)}`);
+      }
+      if (state.radios.some((row) => row.inputType !== "radio" || !row.label)) {
+        wrong.push(`a payout row is not one radio label: ${JSON.stringify(state.radios)}`);
+      }
+      if (state.radios.some((row) => row.useButtons)) {
+        wrong.push("a payout radio row carries a write button");
+      }
+      if (state.radios.some((row) => row.warning)) {
+        wrong.push("a payout radio row carries a demat warning");
+      }
+      if (!state.radios.some((row) => /1 of 2 ISINs match/.test(row.meta))) {
+        wrong.push(`the overlap count is missing: ${JSON.stringify(state.radios)}`);
+      }
+      const selected = state.radios.find((row) => row.checked);
+      if (!selected || !selected.recommended) {
+        wrong.push(`the recommended payout account is not preselected: ${
+          JSON.stringify(selected)}`);
+      }
+      if (!/^Save to /.test(state.radioPress || "") || !state.radioPressVisible) {
+        wrong.push(`the payout press: ${JSON.stringify(state.radioPress)}`);
+      }
+      if (state.docWidth > state.width + 1) {
+        wrong.push(`sideways scroll: ${state.docWidth} > ${state.width}`);
       }
       return wrong;
     },

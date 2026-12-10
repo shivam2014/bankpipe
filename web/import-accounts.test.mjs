@@ -778,6 +778,12 @@ test("dropping one format drops the copy it was folded into", () => {
   assert.match(entry, /duplicate\.entryId/);
 });
 
+test("the page has no Use this account control", () => {
+  assert.doesNotMatch(html, /Use this account/);
+  assert.doesNotMatch(html, /import-choice-use/);
+  assert.doesNotMatch(html, /bpImportAccountOptionHtml/);
+});
+
 test("a matched row's account line is the control that can change it", () => {
   const row = between("function bpImportPlanRowHtml", "function bpImportLooseType");
   assert.match(row, /bpImportAccountControlHtml\(bundle, target\)/);
@@ -786,10 +792,12 @@ test("a matched row's account line is the control that can change it", () => {
   assert.match(control, /<details class="import-row-account-control">/);
   assert.match(control, /<span class="import-row-account">/);
   assert.match(control, /bpImportAccountMenuHtml\(bundle\)/);
-  const menu = between("function bpImportSingleAccountMenu",
-    "function bpImportAccountMenuHtml");
-  assert.match(menu, /creating: true/);
-  assert.match(menu, /bpImportAccountOptionHtml/);
+  const menu = between("function bpImportAccountMenuHtml",
+    "function bpImportAccountControlHtml");
+  assert.match(menu, /bpImportAccountRadioListHtml/);
+  assert.match(menu, /settled: true/,
+    "the settled Change menu uses the same radio rows");
+  assert.match(menu, /bpImportCasAccountsHtml/);
   const choose = between("window.bpImportChoose = async", "window.bpImportAccept");
   assert.match(choose, /delete state\.acceptAsk\[bundle\.key\]/,
     "a new target cannot inherit an answer for the old one");
@@ -816,52 +824,29 @@ test("the chosen account is a compact line that says Change", () => {
     "opening adds no second green mark");
 });
 
-test("both choosers print the same option row", () => {
-  const option = between("function bpImportAccountOptionHtml",
-    "function bpImportSingleAccountMenu");
-  assert.match(option, /import-pill good">Recommended/);
-  assert.match(option, /chosen \? "Selected" : ""/);
-  assert.match(option, /import-choice-check/, "the chosen row carries a check, not a border");
-  assert.match(option, /import-choice-footer/);
-  assert.match(option, /import-choice-use/);
-  assert.match(option, /Use this account/);
-  assert.match(option, /suggested \? "primary" : "ghost"/,
-    "the recommended option is the primary action");
-  assert.match(option, /import-choice-footer[\s\S]*bpImportChoiceHoldingsHtml\(match, bundle\)/,
-    "View holdings sits beside the select action");
-  assert.doesNotMatch(option, /Current/, "a choice is not a stored state");
-  const menu = between("function bpImportSingleAccountMenu",
-    "function bpImportAccountMenuHtml");
-  assert.match(menu, /bpImportAccountOptionHtml/);
-  assert.doesNotMatch(menu, /listbox/, "the menu keeps the bordered rows");
-  const first = between("function bpImportMatchHtml", "function bpImportCasAccountsHtml");
-  assert.match(first, /bpImportAccountOptionHtml/);
-  assert.doesNotMatch(first, /Best match/, "one word for the suggestion");
-  assert.doesNotMatch(html, /import-account-listbox\{/, "the borderless menu is gone");
-});
+
 
 test("the pending chooser asks once, in body ink", () => {
   const status = between("function bpImportPlanStatus", "function bpImportPlanAccountDetails");
-  assert.match(status, /const radio = bpImportAccountRadioChoice\(bundle\)/);
-  assert.match(status,
-    /note: radio \? "Which account holds this file\?" : "Choose an account for this file\."/);
-  assert.match(status, /noteDetail: radio \? "" : count > 1/,
-    "the radio list has no second count line");
+  assert.match(status, /note: "Which account holds this file\?", noteTone: "prompt"/);
+  assert.doesNotMatch(status, /80%/, "the threshold sentence is gone");
   const details = between("function bpImportPlanAccountDetails",
     "function bpImportPlanReviewDetails");
   assert.match(details, /<div class="import-row-account-picker">/);
   assert.match(details, /bpImportAccountRadioListHtml\(bundle, plan\.key\)/);
+  assert.doesNotMatch(details, /bpImportMatchHtml/,
+    "the old card renderer is gone");
   assert.doesNotMatch(details, /<summary>Choose the account<\/summary>/,
     "the chooser is not a second prompt");
   assert.match(html, /\.import-row-note\.prompt\{[^}]*color:var\(--ink\)/);
-  assert.match(html, /\.import-row-note-detail\{[^}]*color:var\(--muted\)/);
 });
 
 test("the pending account chooser is a preselected radio list with one press", () => {
   const list = between("function bpImportAccountRadioListHtml",
-    "function bpImportAccountOptionHtml");
+    "function bpImportAccountMenuHtml");
   assert.match(list, /role="radiogroup"/);
-  assert.match(list, /selectedId = bpImportPendingTargetId\(bundle\)/);
+  assert.match(list, /bpImportPendingTargetId\(bundle, \{/,
+    "a payout and a holdings file use the same preselection");
   assert.match(list, /bpImportAccountRadioRowHtml/);
   const row = between("function bpImportAccountRadioRowHtml",
     "function bpImportAccountRadioListHtml");
@@ -931,9 +916,9 @@ test("a broker file that matches something can still start a new account", () =>
   const broker = between("function bpImportResolveBroker", "function bpImportResolveCas");
   assert.match(broker, /bundle\.createOffered = !!bundle\.base/);
   assert.match(broker, /targetId \|\| \(bundle\.createOffered && createChoice\)/);
-  const menu = between("function bpImportSingleAccountMenu",
+  const list = between("function bpImportAccountRadioListHtml",
     "function bpImportAccountMenuHtml");
-  assert.match(menu, /!!bundle\.createOffered && \(bundle\.rows \|\| \[\]\)\.length > 0/,
+  assert.match(list, /bundle\.createOffered/,
     "a matched broker file offers Create when it has a row to put there");
   assert.match(html, /Create a new account/);
 });
@@ -947,15 +932,14 @@ test("a CAS create answer is not taken back by the automatic match", () => {
 });
 
 test("a CAS demat already on file is not offered a second account under the same id", () => {
-  const menu = between("function bpImportSingleAccountMenu",
-    "function bpImportAccountMenuHtml");
-  assert.match(menu, /!target\?\.targetId && \(target\?\.rows \|\| \[\]\)\.length > 0/,
+  const cas = between("function bpImportCasAccountsHtml", "function bpImportFieldLabel");
+  assert.match(cas, /!target\.targetId && \(target\.rows \|\| \[\]\)\.length > 0/,
     "the BO ID is the account identity, so Create only applies when nothing carries it");
 });
 
 test("the change menu adds depository accounts, not bond portfolios", () => {
   const candidates = between("function bpImportAccountCandidates",
-    "function bpImportChoiceEvidence");
+    "function bpImportSuggestedId");
   assert.match(candidates, /!isDepositoryAccount\(row\.account\)/,
     "a bond portfolio cannot receive a demat snapshot");
 });
@@ -1526,78 +1510,13 @@ test("erasing the browser deletes the database file, not just its rows", () => {
     "a locked database is not snapshotted, so erasing never asks for its passphrase");
 });
 
-test("the account card leads with the choice the app would make", () => {
-  const suggest = between("function bpImportSuggestedId",
-    "function bpImportAccountOptionHtml");
-  assert.match(suggest, /\.attachId/,
-    "a match the matcher would attach is the suggestion");
-  assert.match(suggest, /return offered \? "__create__" : ""/,
-    "with no strong match, creating the account is the suggestion");
-  const card = between("function bpImportMatchHtml", "function bpImportCasAccountsHtml");
-  assert.match(card, /const suggested = bpImportSuggestedId\(bundle\)/);
-  assert.ok(card.includes("createFirst\n    ? [createRow, accountDivider, ...accountRows]")
-    || card.includes("createFirst ? [createRow, accountDivider, ...accountRows]"),
-  "the suggested row renders first, divided from the accounts");
-  assert.match(card, /or choose an account on file/,
-    "a leading create card is separated from the accounts on file");
-  assert.ok(!card.includes("None of these fits"),
-    "the create option says what it makes instead of arguing with the file");
-  assert.doesNotMatch(card, /import-section-title">Account/,
-    "the chooser is labelled once, by the disclosure that opens it");
-  const option = between("function bpImportAccountOptionHtml",
-    "function bpImportSingleAccountMenu");
-  assert.ok(option.includes('import-pill good">Recommended'),
-    "the suggested row carries one mark, not a second colour");
-  assert.ok(option.includes('`${rowCount} holding${rowCount === 1 ? "" : "s"}`'),
-    "the create option counts the holdings it would hold");
-});
 
-test("a weak overlap is recommended and every candidate opens its holdings", () => {
-  const suggest = between("function bpImportSuggestedId",
-    "function bpImportChoiceHoldingsHtml");
-  assert.match(suggest, /!forCas && bundle\.match\?\.bestId/,
-    "a weak overlap is still recommended by its own count");
-  assert.doesNotMatch(suggest, /^\s*if \(forCas && bundle\.match\?\.bestId\)/m,
-    "a CAS target keeps its own suggestion rule");
-  const holdings = between("function bpImportChoiceHoldingsHtml",
-    "function bpImportAccountOptionHtml");
-  assert.match(holdings, /View holdings/);
-  assert.match(holdings, /In this file/,
-    "the person can see which stored ISINs this file names");
-  const option = between("function bpImportAccountOptionHtml",
-    "function bpImportSingleAccountMenu");
-  assert.match(option, /bpImportChoiceHoldingsHtml\(match, bundle\)/);
-  assert.match(option, /import-account-option/, "the option is the card");
-  assert.doesNotMatch(option, /import-choice-warning|bpImportDematWarning/,
-    "the Change menu no longer carries a demat warning");
-  assert.match(option, /import-pill good">Recommended/,
-    "the recommendation is the same pill used elsewhere");
-  assert.match(html, /\.import-account-option:focus-within\{[^}]*outline:2px solid var\(--green\)/,
-    "the focus ring sits on the outer card");
-  assert.match(html, /\.import-account-option \.import-account-choice:focus[^{]*\{[^}]*outline:none/,
-    "the inner choice does not draw a second ring");
-});
 
-test("a create option is separated and never invents a depository participant", () => {
-  const menu = between("function bpImportSingleAccountMenu",
-    "function bpImportAccountMenuHtml");
-  assert.match(menu, /or create a new account/);
-  assert.doesNotMatch(menu, /bpImportCreateSourceLine/,
-    "the broker create option prints only its holding count");
-  assert.doesNotMatch(menu, /createProposal\(/, "the broker create option names no DP");
-  const target = between("function bpImportPlanTarget", "function bpImportEntryConsequence");
-  assert.match(target, /text: "New account", evidence: ""/);
-  assert.doesNotMatch(target, /createProposal\(\{ family: bundle\.family/);
-});
 
-test("a suggested create is divided from the accounts on file", () => {
-  const match = between("function bpImportMatchHtml", "function bpImportCasAccountsHtml");
-  assert.match(match, /createFirst/);
-  assert.match(match, /or choose an account on file/,
-    "a leading create card does not read as an account");
-  assert.match(match, /createRow, accountDivider, \.\.\.accountRows/,
-    "the divider follows the leading create card");
-});
+
+
+
+
 
 test("a settled match is a compact line, not a second card", () => {
   const control = between("function bpImportAccountControlHtml", "function bpImportPlanStatus");
@@ -1615,28 +1534,7 @@ test("a settled match is a compact line, not a second card", () => {
     "the settled account name may wrap to a second line");
 });
 
-test("one account option is one bordered card", () => {
-  const card = html.match(/\.import-account-option\{([^}]*)\}/);
-  assert.ok(card, "the option card has a rule");
-  assert.match(card[1], /border:1px solid var\(--line\)/);
-  assert.match(card[1], /border-radius:10px/);
-  const inner = html.match(/\.import-account-option \.import-account-choice\{([^}]*)\}/);
-  assert.ok(inner, "the inner choice has a rule");
-  assert.match(inner[1], /border:0/, "the choice does not draw a second card");
-  const holdings = html.match(/\.import-choice-holdings\{([^}]*)\}/);
-  assert.ok(holdings);
-  assert.match(holdings[1], /border:0/,
-    "the footer carries the hairline, not a second edge");
-  assert.match(holdings[1], /margin:0/);
-  const footer = html.match(/\.import-choice-footer\{([^}]*)\}/);
-  assert.ok(footer);
-  assert.match(footer[1], /border-top:1px solid var\(--hair\)/,
-    "the select action sits inside the card, separated by a hairline");
-  assert.doesNotMatch(html, /\.import-choice-meta \.import-pill\{/,
-    "the recommendation keeps the standard pill, not a second style");
-  assert.doesNotMatch(html, /\.import-batchbar\{[^}]*position:sticky/,
-    "the batch bar sits after the rows, never over them");
-});
+
 
 test("one ready file is not a batch", () => {
   const bar = between("function bpImportBatchBarHtml", "function bpImportInboxRender");

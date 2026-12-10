@@ -617,8 +617,10 @@ test("a payout row has one press, and an unplaced file says what to add", () => 
     "an ambiguous block names every skipped lot");
   assert.match(status, /label: "Unplaced"/);
   assert.match(status, /No account on file holds these ISINs/);
-  assert.match(status, /bundle\.match\.tie/);
-  const suggested = between("function bpImportSuggestedId", "function bpImportAccountOptionHtml");
+  assert.match(status, /Which account holds this file\?/);
+  assert.doesNotMatch(status, /80%/, "the threshold sentence is gone");
+  const suggested = between("function bpImportSuggestedId",
+    "function bpImportChoiceHoldingsHtml");
   assert.match(suggested, /if \(bundle\.payout\) return bundle\.match\?\.bestId/,
     "the best overlap is the recommendation, never a silent pick");
   const actions = between("function bpImportPlanActions", "function bpImportPlanRowHtml");
@@ -669,7 +671,8 @@ test("an unplaced or tied payout file builds its plan without a preview", () => 
   const tiedStatus = bpImportPlanStatus(tied);
   assert.equal(tied.ready, false);
   assert.equal(tiedStatus.label, "Needs an account");
-  assert.match(tiedStatus.noteDetail, /2 accounts share these ISINs/);
+  assert.equal(tiedStatus.note, "Which account holds this file?");
+  assert.equal(tiedStatus.noteDetail, "", "the radio rows carry the counts, not a second note");
   const allSkipped = bpImportPayoutPlan(group, { ...base,
     payoutPreview: { matched: 0, refused: [
       { message: "INE1: first lot was skipped." },
