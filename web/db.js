@@ -8,7 +8,7 @@ import { isSealed, sealBytes, openBytes } from "./dbatrest.js";
 import { receiptTotals } from "./receipt.js";
 import { assetShortIdentity } from "./asset-identity.js";
 import { boId } from "./bo-id.js";
-import { categoryOf } from "./assets.js";
+import { categoryOf, legacyCategory, canonicalCategory } from "./assets.js";
 import { reconPositions, reconSummary } from "./recon.js";
 import { reconInputs } from "./recon-diagnostics.js";
 import { KEEP_KEY, KEEP_DEFAULT, clampKeep, keysToPrune, keysToPruneAfterWrite,
@@ -119,18 +119,13 @@ CREATE TABLE IF NOT EXISTS locker(
 // value in the same session.
 const clean = (value) => String(value ?? "").trim().toLowerCase();
 
-// The legacy type-to-category fill, shared by createAccount and migrate. This is
-// the rule the open-time fill has always used; categoryOf() is the read rule.
+// The legacy type-to-category fill, shared by createAccount and migrate. It uses
+// the same alias table as categoryOf, with the open-time default of bank for a
+// row that has no type at all.
 function categoryFromType(type) {
   const value = clean(type);
-  if (!value || value === "savings" || value === "current") return "bank";
-  if (value === "fd") return "fd";
-  if (value === "demat") return "demat";
-  if (value === "cash") return "cash";
-  if (value === "bond" || value === "bonds") return "bonds";
-  if (value === "gold") return "gold";
-  if (value === "property") return "property";
-  return "other";
+  if (!value) return "bank";
+  return legacyCategory(value) || "other";
 }
 
 // Older databases only have id/label/bank/number/holder/city/type. Add the
@@ -154,6 +149,18 @@ function migrate(conn) {
     + " WHERE category IS NOT NULL AND category <> LOWER(TRIM(category))");
   conn.run("UPDATE account SET type = LOWER(TRIM(type))"
     + " WHERE type IS NOT NULL AND type <> LOWER(TRIM(type))");
+  conn.run("UPDATE account SET subtype = LOWER(TRIM(subtype))"
+    + " WHERE subtype IS NOT NULL AND subtype <> LOWER(TRIM(subtype))");
+  // A category stored as a known alias ("bond", "savings") keeps its meaning
+  // but takes the id the read rule and the report SQL both use.
+  const aliases = conn.exec(
+    "SELECT id, category FROM account WHERE category IS NOT NULL");
+  for (const [id, category] of (aliases[0]?.values || [])) {
+    const mapped = canonicalCategory(category);
+    if (mapped !== category) {
+      conn.run("UPDATE account SET category=? WHERE id=?", [mapped, id]);
+    }
+  }
   const unfilled = conn.exec(
     "SELECT id, type FROM account WHERE category IS NULL OR category = ''");
   for (const [id, type] of (unfilled[0]?.values || [])) {
@@ -578,14 +585,16 @@ export function makeStore(SQLlib, save) {
   // idempotent: adding the same account twice updates it instead of duplicating.
   store.createAccount = (a) => {
     const type = clean(a.type || a.subtype);
-    const category = clean(a.category) || (type ? categoryFromType(type) : "other");
+    const subtype = clean(a.subtype || a.type);
+    const category = canonicalCategory(a.category)
+      || (type ? categoryFromType(type) : "other");
     conn.run("INSERT OR REPLACE INTO account(id,label,bank,number,holder,city,type,"
       + "category,subtype,value_paise,value_date,notes,principal_paise,rate_bps,"
       + "start_date,maturity_date,interest_paid_paise,meta,ifsc,branch,address,state,currency)"
       + " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       [a.id, a.label || a.bank || a.id, a.bank || "", a.number || "",
        a.holder || "", a.city || "", type,
-       category, a.subtype || a.type || "",
+       category, subtype,
        a.value_paise === undefined ? null : a.value_paise,
        a.value_date || "", a.notes || "",
        a.principal_paise === undefined ? null : a.principal_paise,
@@ -599,10 +608,13 @@ export function makeStore(SQLlib, save) {
   store.updateAccount = (id, fields) => {
     if (fields) {
       if (fields.category !== undefined) {
-        fields = { ...fields, category: clean(fields.category) };
+        fields = { ...fields, category: canonicalCategory(fields.category) };
       }
       if (fields.type !== undefined) {
         fields = { ...fields, type: clean(fields.type) };
+      }
+      if (fields.subtype !== undefined) {
+        fields = { ...fields, subtype: clean(fields.subtype) };
       }
     }
     const allowed = ["label", "bank", "number", "holder", "city", "type", "category",

@@ -48,6 +48,17 @@ const LEGACY = {
   insurance: "insurance", policy: "insurance",
 };
 
+/** The one alias table, shared by the read rule and the storage normaliser. */
+export function legacyCategory(type) {
+  return LEGACY[String(type || "").trim().toLowerCase()] || "";
+}
+
+/** A stored category alias becomes the id the read rule uses for it. */
+export function canonicalCategory(category) {
+  const direct = String(category || "").trim().toLowerCase();
+  return legacyCategory(direct) || direct;
+}
+
 const FUND_WORDS = /mutual\s*fund|^mf$/i;
 
 // The meta column is JSON text in the database and an object in tests, so every
@@ -152,8 +163,7 @@ export function assetAtCost(asset) {
 export function categoryOf(asset) {
   const direct = String(asset?.category || "").trim().toLowerCase();
   if (CATEGORIES.some((c) => c.id === direct)) return direct;
-  const legacy = String(asset?.type || asset?.acct_type || "").trim().toLowerCase();
-  return LEGACY[legacy] || "other";
+  return legacyCategory(asset?.type || asset?.acct_type) || "other";
 }
 
 export function categoryLabel(id) {

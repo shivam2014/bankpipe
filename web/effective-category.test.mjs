@@ -8,8 +8,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
-import { categoryOf, isDepositoryAccount, isImportAccount, assetValue,
-  groupAssets, totalAssets, assetSections } from "./assets.js";
+import { categoryOf, isDepositoryAccount, isImportAccount, isFundAccount,
+  assetValue, groupAssets, totalAssets, assetSections } from "./assets.js";
 import { casMovementAccountBos, casPreviewAccounts } from "./cas-apply.js";
 import { casRoute } from "./cas.js";
 import { reconEligible } from "./recon-card.js";
@@ -155,6 +155,60 @@ test("a written category is normalised in the same session", async () => {
     "the register report groups by the normalised category");
   assert.equal(report.register_required.no_principal, 1,
     "the register report counts an FD as needing a principal");
+});
+
+test("a type-only insurance row lands in insurance", async () => {
+  const store = makeStore(SQL, null);
+  await store.open();
+  store.createAccount({ id: "typed-insurance", label: "Policy",
+    type: "insurance", value_paise: 100000 });
+  store.createAccount({ id: "typed-policy", label: "Policy",
+    type: "policy", value_paise: 100000 });
+
+  for (const id of ["typed-insurance", "typed-policy"]) {
+    const row = store.query("SELECT * FROM account WHERE id=?", [id])[0];
+    assert.equal(row.category, "insurance", `${id} lands in insurance`);
+    assert.equal(categoryOf(row), "insurance");
+  }
+});
+
+test("a padded mutual fund subtype is a fund", async () => {
+  const store = makeStore(SQL, null);
+  await store.open();
+  store.createAccount({ id: "padded-fund", label: "Fund", category: "demat",
+    type: "mutual fund", subtype: " Mutual Fund ", number: "123456" });
+  const written = store.query("SELECT * FROM account WHERE id='padded-fund'")[0];
+  assert.equal(written.subtype, "mutual fund", "the write trims and lowercases");
+  assert.equal(isFundAccount(written), true);
+
+  const old = makeStore(SQL, null);
+  await old.open();
+  old.raw().run("INSERT INTO account(id,label,category,type,subtype,number)"
+    + " VALUES('padded-fund-old','Fund','demat','mutual fund',"
+    + "' Mutual Fund ','123456')");
+  const reopened = makeStore(SQL, null);
+  await reopened.open(old.exportBytes());
+  const row = reopened.query("SELECT * FROM account WHERE id='padded-fund-old'")[0];
+  assert.equal(row.subtype, "mutual fund", "the open trims and lowercases");
+  assert.equal(isFundAccount(row), true);
+});
+
+test("a stored category alias is mapped for the raw report SQL", async () => {
+  const first = makeStore(SQL, null);
+  await first.open();
+  first.raw().run("INSERT INTO account(id,label,category,type,subtype,value_paise)"
+    + " VALUES('register-bond-alias','Bond','bond','bond','bond',100000)");
+  const store = makeStore(SQL, null);
+  await store.open(first.exportBytes());
+
+  const row = store.query("SELECT * FROM account WHERE id='register-bond-alias'")[0];
+  assert.equal(row.category, "bonds", "the alias is stored as its class");
+  assert.equal(categoryOf(row), "bonds");
+  const report = store.validation();
+  assert.ok(report.register.some((r) => r.category === "bonds"),
+    "the register report groups the alias by its class");
+  assert.equal(report.register_required.no_principal, 1,
+    "the register required check counts the alias as a bond");
 });
 
 test("the reconcile card and the audit use the effective category", async () => {
