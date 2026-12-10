@@ -812,6 +812,44 @@ test("a missing UCID falls through to a client key the demat carries", () => {
   "an absent UCID does not hide a client key that is on file");
 });
 
+test("a missing UCID needs a UCID on the overlapping demat, not a legacy key", () => {
+  const legacy = { id: "legacy", category: "demat", number: "",
+    meta: JSON.stringify({ demat: "TEST500" }) };
+  const called = { id: "called", category: "demat", number: "",
+    meta: JSON.stringify({ ucid: "9990008" }) };
+  const positionsOf = new Map([
+    ["legacy", [{ security_id: "INE00000001" }]],
+    ["called", [{ security_id: "INE00000001" }]],
+  ]);
+  const lots = [{ security_id: "INE00000001" }];
+  const file = { id: "p1", meta: JSON.stringify({ ucid: "9990001" }) };
+  assert.deepEqual(bondHomeResult(lots, file, [legacy], positionsOf),
+    { id: "", reason: "ucid-missing" },
+    "a legacy key is not a UCID on the demat");
+  assert.deepEqual(bondHomeResult(lots, file, [called], positionsOf),
+    { id: "called", reason: "overlap" },
+    "a different UCID is a holder claim the reconcile can refuse");
+});
+
+test("a missing client key needs a client key on the overlapping demat", () => {
+  const legacy = { id: "legacy", category: "demat", number: "",
+    meta: JSON.stringify({ demat: "TEST500" }) };
+  const called = { id: "called", category: "demat", number: "",
+    meta: JSON.stringify({ clientKey: "TEST501" }) };
+  const positionsOf = new Map([
+    ["legacy", [{ security_id: "INE00000001" }]],
+    ["called", [{ security_id: "INE00000001" }]],
+  ]);
+  const lots = [{ security_id: "INE00000001" }];
+  const file = { id: "p1", meta: JSON.stringify({ client_id: "TEST999" }) };
+  assert.deepEqual(bondHomeResult(lots, file, [legacy], positionsOf),
+    { id: "", reason: "client-missing" },
+    "a legacy key is not a client key on the demat");
+  assert.deepEqual(bondHomeResult(lots, file, [called], positionsOf),
+    { id: "called", reason: "overlap" },
+    "a different client code is a holder claim the reconcile can refuse");
+});
+
 test("a UCID no account carries is named as a UCID, not a demat", () => {
   const demats = [{ id: "d1", category: "demat", number: "IN99990001344321" }];
   assert.deepEqual(bondHomeResult([], { id: "p1",
@@ -829,7 +867,7 @@ test("a UCID carried by two demats is a choice, not a home", () => {
   const positionsOf = new Map([["d1", []], ["d2", []]]);
   assert.deepEqual(bondHomeResult([], { id: "p1",
     meta: JSON.stringify({ ucid: "9990001" }) }, demats, positionsOf),
-  { id: "", reason: "ambiguous" },
+  { id: "", reason: "ambiguous-key", holds: 0 },
   "one client can own several demats, so the app asks");
 });
 

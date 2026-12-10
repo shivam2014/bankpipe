@@ -8,6 +8,7 @@
 
 import { bondHomeResult } from "./bonds.js";
 import { categoryOf, isFundAccount } from "./assets.js";
+import { costIdentity } from "./recon.js";
 import { boId } from "./bo-id.js";
 import { accountIdentity, identityMatch } from "./identity-ladder.js";
 
@@ -112,6 +113,9 @@ export function costRecordTasks({ assets = [], lots = new Map(),
     const printed = accountIdentity(record);
     const clientKey = printed.ucid || printed.clientId;
     let target = demats.find((demat) => demat.id === home.id) || null;
+    // A home whose identity names another holder is a refusal, not a target,
+    // even when the ISIN overlap is strong.
+    if (target && costIdentity(record, target).state === "foreign") target = null;
     // A printed demat number can name an account that holds none of the
     // record's bonds. That is the no-account case, not an attach. A UCID or
     // client code is a different fact: it is the same client, so it stands

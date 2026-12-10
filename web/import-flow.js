@@ -21,8 +21,8 @@ import { PAYOUTS_DETECTION_SCHEMA } from "./digifinn.js";
 import { PORTFOLIO_DETECTION_SCHEMA, INVESTMENT_SCHEMA,
   TRANSACTIONS_DETECTION_SCHEMA, looksLikeDigiFinnPortfolioMatrix,
   looksLikeDigiFinnUpcomingCashflowMatrix } from "./digifinn-reports.js";
-import { accountIdentity, identityMatch, identityMeta, normalizeDemat, printedIdentity }
-  from "./identity-ladder.js";
+import { accountIdentity, identityMatch, identityMeta, normalizeDemat,
+  printedIdentity, printedIdentityMeta } from "./identity-ladder.js";
 
 const norm = (value) => String(value ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const text = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
@@ -3747,6 +3747,7 @@ export function nextAccountMeta(meta, bundle = {}, plan = {}, label = "") {
     if (day || flowAsOf) {
       next.broker_as_of = maxDay(next.broker_as_of, day, flowAsOf);
     }
+    Object.assign(next, printedIdentityMeta(bundle.base?.parsed?.identity || {}));
     if (bundle.accountKey) {
       Object.assign(next, identityMeta(bundle.accountKind || "bo", bundle.accountKey));
     }

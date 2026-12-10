@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { normalizeDemat, accountIdentity, printedIdentity, identityMatch,
-  identityMeta, identityNumber, parsedFileIdentity } from "./identity-ladder.js";
+  identityMeta, identityNumber, parsedFileIdentity, printedIdentityMeta }
+  from "./identity-ladder.js";
 
 const meta = (value) => JSON.stringify(value);
 const DEMAT = "1200000000000001";
@@ -96,6 +97,15 @@ test("an identity is stored under the field its kind names", () => {
     "a UCID is not a demat number");
   assert.equal(identityNumber("client", "TEST500"), "",
     "a client key is not a demat number");
+});
+
+test("every printed key is stored under its own field", () => {
+  assert.deepEqual(printedIdentityMeta({ demat: "1200 0000 0000 0001",
+    boId: "IN99990000123456", ucid: "9990001", clientId: "TEST500" }),
+  { demat: "1200 0000 0000 0001", ucid: "9990001", clientKey: "TEST500" });
+  assert.deepEqual(printedIdentityMeta({ boId: "IN99990000123456" }),
+    { demat: "IN99990000123456" });
+  assert.deepEqual(printedIdentityMeta({}), {});
 });
 
 test("a UCID stored by kind reads back as a UCID, never a demat", () => {

@@ -109,6 +109,13 @@ export function reconHeadline(result) {
     return "This bond portfolio names a client key that no account carries. Add it to the "
       + "right demat or import its holdings report.";
   }
+  if (result.reason === "ambiguous-key") {
+    return Number(result.keyHolds) === 0
+      ? "More than one demat carries this portfolio's key, and none holds its "
+        + "bonds. Choose the right one before auditing."
+      : "More than one demat carries this portfolio's key. "
+        + "Choose the right one before auditing.";
+  }
   if (result.reason === "ambiguous-demat") {
     return "More than one demat holds some of this portfolio. "
       + "Link the right one before auditing.";

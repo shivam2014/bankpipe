@@ -34,6 +34,17 @@ test("a weak or ambiguous link names the gap instead of guessing", () => {
     /More than one demat holds some/);
 });
 
+test("a key tie names the key and whether any holder has the bonds", () => {
+  const none = reconHeadline({ reason: "ambiguous-key", keyHolds: 0 });
+  assert.match(none, /carries this portfolio's key/);
+  assert.match(none, /none holds its bonds/);
+  assert.doesNotMatch(none, /holds some/);
+  const some = reconHeadline({ reason: "ambiguous-key", keyHolds: 1 });
+  assert.match(some, /carries this portfolio's key/);
+  assert.doesNotMatch(some, /none holds its bonds/);
+  assert.doesNotMatch(some, /holds some/);
+});
+
 test("a missing UCID is named as a UCID, not as a demat", () => {
   const head = reconHeadline({ reason: "unlinked-ucid" });
   assert.match(head, /names a UCID that no account carries/);

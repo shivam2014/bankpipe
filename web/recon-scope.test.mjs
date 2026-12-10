@@ -222,6 +222,29 @@ test("two demats that both hold most of a portfolio are ambiguous", async () => 
   assert.match(reconHeadline(result), /More than one demat holds some/);
 });
 
+test("two demats carrying one key are a key tie, not an overlap claim", async () => {
+  const b = (n) => bond(`INE99990000${n}`, 10);
+  await seed([
+    { id: "d1", label: "Demat one", category: "demat", subtype: "equity",
+      number: "IN99990000003122", meta: JSON.stringify({ ucid: "9990001" }) },
+    { id: "d2", label: "Demat two", category: "demat", subtype: "equity",
+      number: "IN99990000009999", meta: JSON.stringify({ ucid: "9990001" }) },
+    { id: "p1", label: "Portfolio one", category: "bonds",
+      meta: JSON.stringify({ ucid: "9990001" }) },
+  ], {
+    d1: [b(1)],
+    d2: [b(2)],
+    p1: [b(3), b(4)],
+  });
+  const result = await reconFor("p1", "2026-11-14");
+  assert.equal(result.reason, "ambiguous-key");
+  assert.equal(result.keyHolds, 0);
+  assert.equal(reconHasCard(result), true);
+  assert.match(reconHeadline(result), /carries this portfolio's key/);
+  assert.match(reconHeadline(result), /none holds its bonds/);
+  assert.doesNotMatch(reconHeadline(result), /holds some/);
+});
+
 test("a newer row date is the statement date, not an older account label", async () => {
   const seller = [
     bond(BOND_A, 10),

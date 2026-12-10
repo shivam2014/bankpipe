@@ -205,7 +205,7 @@ const hasUnits = (row) => row?.quantity === null || row?.quantity === undefined
  * @param {object} asset a bond portfolio
  * @param {Array<object>} demats
  * @param {Map<string, Array<object>>} positionsOf
- * @returns {{id: string, reason: "linked"|"number"|"client"|"client-unconfirmed"|"ucid-missing"|"client-missing"|"overlap"|"ambiguous"|"named-missing"|"none"}}
+ * @returns {{id: string, reason: "linked"|"number"|"client"|"client-unconfirmed"|"ucid-missing"|"client-missing"|"overlap"|"ambiguous"|"ambiguous-key"|"named-missing"|"none", holds?: number}}
  */
 export function bondHomeResult(lots, asset, demats, positionsOf) {
   const meta = assetMeta(asset);
@@ -237,7 +237,10 @@ export function bondHomeResult(lots, asset, demats, positionsOf) {
   for (const key of ["ucid", "clientId"]) {
     if (!printed[key]) continue;
     const hits = demats.filter((demat) => accountKeys(demat).has(printed[key]));
-    if (hits.length > 1) return { id: "", reason: "ambiguous" };
+    if (hits.length > 1) {
+      return { id: "", reason: "ambiguous-key",
+        holds: hits.filter(holdsAny).length };
+    }
     if (hits.length === 1) {
       return holdsAny(hits[0])
         ? { id: hits[0].id, reason: "client" }
@@ -258,10 +261,14 @@ export function bondHomeResult(lots, asset, demats, positionsOf) {
   if (majority.length === 1) {
     const home = demats.find((demat) => demat.id === majority[0][0]);
     const keys = accountIdentity(home);
-    // A missing key with no key on the overlapping demat is the gap to name,
-    // not an ownership claim. A different key on that demat is a holder claim,
-    // so the home is found and the reconcile can refuse it.
-    if (!missing || keys.ucid || keys.clientId || keys.legacy) {
+    // Only the same kind of key on the overlapping demat is comparable. A
+    // legacy demat value or the other kind is not evidence that this key
+    // belongs here. A different comparable key is a holder claim, so the home
+    // is found and the reconcile can refuse it.
+    const comparable = missing === "ucid-missing" ? !!keys.ucid
+      : missing === "client-missing" ? !!keys.clientId
+        : false;
+    if (!missing || comparable) {
       return { id: home.id, reason: "overlap" };
     }
   }

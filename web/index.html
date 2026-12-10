@@ -1890,7 +1890,7 @@ import { casAccountAsOf, casClosedRow, casCostedImportHoldings, casDematRows,
 import { casConfirmHtml } from "./cas-confirm.js";
 import { casSoldLines, soldHoldingsHtml, splitHoldings } from "./sold-view.js";
 import { boId } from "./bo-id.js";
-import { parsedFileIdentity, identityMeta, identityNumber }
+import { parsedFileIdentity, identityMeta, identityNumber, printedIdentityMeta }
   from "./identity-ladder.js";
 import { duplicateFundPositions, folioAdoptionPlan, folioKey, folioOwnership,
   folioTail, isFolioAccount, normalizeFolio } from "./folio.js";
@@ -11154,6 +11154,7 @@ async function bpImportCreateBrokerAccount(bundle) {
       : bundle.family === "zerodha" ? "Zerodha"
         : bundle.family === "icici" ? "ICICI Direct" : "DigiFinn",
   };
+  Object.assign(meta, printedIdentityMeta(bundle.base?.parsed?.identity || {}));
   Object.assign(meta, identityMeta(kind, bundle.accountKey));
   await store.createAccount({
     id, label, bank: bpImportBrokerName(bundle.family), category: "demat",

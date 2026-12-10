@@ -46,6 +46,25 @@ export function identityMeta(kind, value) {
   return field && raw ? { [field]: raw } : {};
 }
 
+/**
+ * The meta fragment for every key a parsed report prints. A report may name a
+ * demat and a UCID; both are stored so a later file printing either finds the
+ * account.
+ * @param {{demat?: string, boId?: string, ucid?: string, clientId?: string}} identity
+ * @returns {object}
+ */
+export function printedIdentityMeta(identity = {}) {
+  const out = {};
+  const add = (kind, value) => {
+    const raw = String(value ?? "").trim();
+    if (raw) Object.assign(out, identityMeta(kind, raw));
+  };
+  add("bo", identity.demat || identity.boId);
+  add("ucid", identity.ucid);
+  add("client", identity.clientId);
+  return out;
+}
+
 /** The account number a kind fills. Only a custody number is a number. */
 export function identityNumber(kind, value) {
   const field = identityField(kind);

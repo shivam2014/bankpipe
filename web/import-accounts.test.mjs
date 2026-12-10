@@ -361,6 +361,13 @@ test("a created or updated broker account stores identity by its kind", () => {
     "a later report fills the number only when it prints a demat");
 });
 
+test("a created broker account keeps every key its report printed", () => {
+  const create = between("async function bpImportCreateBrokerAccount",
+    "async function bpImportApplyBroker");
+  assert.match(create, /printedIdentityMeta\(bundle\.base\?\.parsed\?\.identity/,
+    "the create path stores every key, not only the chosen one");
+});
+
 test("a broker file attaches or creates only on the shared match rule", () => {
   const broker = between("function bpImportResolveBroker", "function bpImportResolveCas");
   assert.match(broker, /bundle\.match\.attachId/, "the broker resolver uses the shared attach id");

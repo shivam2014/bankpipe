@@ -36,6 +36,20 @@ test("the linked cost portfolio is found through the demat link", () => {
   assert.deepEqual(linkedCostPortfolios("demat-a", [demat], rowsOf), []);
 });
 
+test("a foreign holder's demat does not take the portfolio's sale", () => {
+  const called = { ...demat, meta: JSON.stringify({ ucid: "9990001" }) };
+  const portfolio = { ...costA, meta: JSON.stringify({ linked_asset: "demat-a",
+    ucid: "9990002" }) };
+  const accounts = [called, portfolio];
+  const holdings = new Map([
+    ["demat-a", [{ security_id: ISIN, category: "bond", quantity: 100 }]],
+    ["cost-a", [lot()]],
+  ]);
+  const rowsOf = (id) => holdings.get(id) || [];
+  assert.deepEqual(linkedCostPortfolios("demat-a", accounts, rowsOf), [],
+    "a different UCID names another holder, so the sale cannot use its lots");
+});
+
 test("a disposed lot does not decide which demat a portfolio feeds", () => {
   const OTHER = "INE000000032";
   const portfolio = { id: "cost-a", label: "Cost portfolio A", category: "bonds" };

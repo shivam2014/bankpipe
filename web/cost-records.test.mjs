@@ -189,6 +189,20 @@ test("a UCID with no shared bond asks instead of attaching", () => {
     "the key-carrying demat is named as holding none of the bonds");
 });
 
+test("a foreign holder's demat is not the cost target", () => {
+  const foreign = { ...dematOne, meta: meta({ ucid: "9990001" }) };
+  const orphan = record("cost-foreign", { meta: { ucid: "9990002" } });
+  const tasks = costRecordTasks({
+    assets: [foreign, orphan],
+    lots: new Map([["cost-foreign", [lot("INE999900001")]]]),
+    positions: positions([["demat-one", [lot("INE999900001")]]]),
+  });
+  assert.equal(tasks[0].target, null,
+    "a different UCID names another holder, so the overlap is not a target");
+  assert.deepEqual(tasks[0].targets.map((demat) => demat.id), ["demat-one"],
+    "the account stays a choice for the person");
+});
+
 test("two demats carrying one UCID are a choice, not a chosen home", () => {
   const ucid = "9990001";
   const one = { ...dematOne, meta: meta({ ucid }) };

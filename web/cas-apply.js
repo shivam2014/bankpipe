@@ -7,6 +7,7 @@
 import { casTotals } from "./cas.js";
 import { categoryOf } from "./assets.js";
 import { bondHomeOf, bondMaturity, carryBrokerFields, isLiveBondRow } from "./bonds.js";
+import { costIdentity } from "./recon.js";
 import { boId } from "./bo-id.js";
 import { folioKey, normalizeFolio } from "./folio.js";
 import { compareAsOf, provisionalMeta } from "./import-flow.js";
@@ -1382,7 +1383,8 @@ export function casCostedImportHoldings({ holdings = [], targets = [] } = {}) {
 /**
  * The bond cost portfolios that feed one demat. The link is the same one the
  * bond reconcile uses: the explicit linked_asset, then the demat number, then
- * the demat holding most of the portfolio's ISINs.
+ * the demat holding most of the portfolio's ISINs. A portfolio whose identity
+ * names another holder never feeds this demat.
  * @param {string} dematId
  * @param {Array<object>} accounts
  * @param {(id: string) => Array<object>} holdingsOf
@@ -1404,7 +1406,8 @@ export function linkedCostPortfolios(dematId, accounts = [], holdingsOf = () => 
   return accounts.filter((account) => categoryOf(account) === "bonds")
     .filter((account) => liveLots(account.id).length > 0)
     .filter((account) => bondHomeOf(liveLots(account.id), account, demats,
-      positionsOf) === dematId);
+      positionsOf) === dematId)
+    .filter((account) => costIdentity(account, demat).state !== "foreign");
 }
 
 /**

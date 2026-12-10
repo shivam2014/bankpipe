@@ -1890,8 +1890,8 @@ export async function reconFor(assetId, today = todayIso()) {
   const cat = categoryOf(me);
   const isBondPortfolio = cat === "bonds";
   const isDemat = cat === "demat" && !isFundDemat(me);
-  const hidden = (reason) => ({ asset: me, seller: null, custodian: null, reason,
-    lines: [], inputs: reconInputs([], []), ...reconSummary([]) });
+  const hidden = (reason, extra = {}) => ({ asset: me, seller: null, custodian: null,
+    reason, ...extra, lines: [], inputs: reconInputs([], []), ...reconSummary([]) });
   if (!isBondPortfolio && !isDemat) return hidden("not-applicable");
 
   const myBonds = (await listHoldings(me.id)).filter(isLiveBondRow);
@@ -1909,8 +1909,11 @@ export async function reconFor(assetId, today = todayIso()) {
       // A weak overlap is not a link, and a guess would compare the portfolio
       // with an account most of its bonds are not in. Say which gap it is: a
       // demat the portfolio names but that is not on file, a UCID or client key
-      // no account carries, or two accounts that both hold enough of it to be
-      // plausible.
+      // no account carries, two accounts that both hold enough of it to be
+      // plausible, or several that carry its key.
+      if (home.reason === "ambiguous-key") {
+        return hidden("ambiguous-key", { keyHolds: home.holds || 0 });
+      }
       const reason = home.reason === "ambiguous" ? "ambiguous-demat"
         : home.reason === "named-missing" ? "unlinked-demat"
           : home.reason === "ucid-missing" ? "unlinked-ucid"
