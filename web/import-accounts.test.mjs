@@ -702,7 +702,9 @@ test("a plan with nothing to write says so on its own row and offers no import",
   assert.match(status, /if \(plan\.noWork\)/);
   assert.match(status, /label: "Nothing new"/);
   assert.match(status, /plan\.noWorkCopy\?\.reason/);
-  assert.match(html, /const noWork = !splitCas && !extraBlocked/);
+  assert.match(html, /const emptyPlan = !splitCas && !extraBlocked/);
+  assert.match(html, /const recordOnly = emptyPlan && sourceCount > 0/);
+  assert.match(html, /const noWork = emptyPlan && !recordOnly/);
   assert.match(html, /const removal = bpImportRemovals\(head\)/);
   assert.match(html, /\+ \(composed\.summary\.ask \|\| 0\) \+ removal\.count/);
   assert.match(html, /writes === 0 && !identityChange/);
@@ -1266,6 +1268,13 @@ test("a sold-sale ask keeps its consequence behind the decision", () => {
   assert.match(parts, /sold-conflict/);
   assert.match(parts, /decision\.reason/,
     "the row detail keeps the consequence of accepting a sold decision");
+});
+
+test("a record-only plan's press names the cost file", () => {
+  assert.equal(importPlanPrimary({ family: "motilal", recordOnly: true }),
+    "Record this cost file");
+  assert.equal(importPlanPrimary({ family: "motilal", recordOnly: true, recordCount: 2 }),
+    "Record these cost files");
 });
 
 test("a plan of one holding says holding, not holdings", () => {

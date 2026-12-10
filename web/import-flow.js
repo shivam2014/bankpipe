@@ -1725,7 +1725,11 @@ export function bondImportOf(account, assetId = "") {
  */
 export function importPlanPrimary({ family = "", identityOnly = false, planned = 0,
   sales = 0, create = false, createAccounts = 0, soldCost = 0,
-  attachIdentity = false, categories = [] } = {}) {
+  attachIdentity = false, categories = [], recordOnly = false,
+  recordCount = 1 } = {}) {
+  if (recordOnly) {
+    return Number(recordCount) > 1 ? "Record these cost files" : "Record this cost file";
+  }
   if (family === "cas") {
     if (identityOnly) return "Attach identity and fill empty values";
     const creates = Number(createAccounts) || 0;

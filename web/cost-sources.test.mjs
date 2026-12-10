@@ -6,7 +6,9 @@ import { createRequire } from "node:module";
 import { makeStore, useDemoStore, listAccounts, listHoldings, moveDealerCost,
   costSources, recordCostSource, reconFor } from "./db.js";
 import { pricedIsins, mergeCostSource, dealerMoveSentence, importSourceEntry,
-  costSourcesKey, noWorkSourceBundles, brokerCreatedAccount } from "./cost-sources.js";
+  costSourcesKey, noWorkSourceBundles, brokerCreatedAccount, quietSourceEntries,
+  sourceRecordableAccount } from "./cost-sources.js";
+import { planHasWork } from "./import-flow.js";
 
 const require = createRequire(import.meta.url);
 const initSqlJs = require("./vendor/sql-wasm.js");
@@ -284,6 +286,67 @@ test("a legacy broker account without the flag shows no dealer row", async () =>
     "a depositary statement can receive a dealer file");
 });
 
+test("an ambiguous account hides the row and keeps every costed holding", async () => {
+  await seed([
+    { id: "ambiguous", label: "Demat with no source identity", category: "demat",
+      subtype: "equity", number: "", holder: "MINENDER BHALLA",
+      meta: meta({ cost_source: "Motilal report", cost_file: "motilal.pdf",
+        cost_as_of: "2026-11-25", broker_source: "motilal" }) },
+  ], { ambiguous: [bond(BOND, 10, { cost_paise: 90000 })] });
+  const before = await listHoldings("ambiguous");
+  assert.deepEqual(await costSources("ambiguous"), [], "no locked row is invented");
+  assert.deepEqual(await listHoldings("ambiguous"), before,
+    "the cost stays on the holding");
+});
+
+test("the apply's quiet-source step records a no-change dealer beside a writing file", async () => {
+  const depositary = { id: "deposit", label: "ICICI demat", holder: "BABITA BHALLA",
+    category: "demat", subtype: "equity",
+    meta: meta({ identity_source: "cas", holdings_source: "cas" }) };
+  const dealer = { key: "dealer", family: "motilal", targetId: "deposit",
+    holder: "MINENDER BHALLA", base: { name: "motilal.pdf" },
+    asOf: "2026-11-25", accountKey: "9999002",
+    rows: [{ isin: BOND, cost_paise: 90000 }],
+    plan: { summary: { added: 0, updated: 0 } } };
+  const cashflow = { key: "cash", family: "digifinn", targetId: "deposit",
+    plan: { summary: { added: 2, updated: 0 } } };
+  const entries = await quietSourceEntries({
+    bundles: [dealer, cashflow],
+    hasWork: planHasWork,
+    accounts: [depositary],
+    existingOf: async () => [],
+    labelOf: () => "Motilal Oswal Portfolio Holding Summary",
+  });
+  assert.equal(entries.length, 1, "the writing cashflow file is not a source");
+  assert.equal(entries[0].targetId, "deposit");
+  assert.deepEqual(entries[0].entry.isins, [BOND]);
+
+  await seed([depositary], { deposit: [bond(BOND, 10, { cost_paise: 90000 })] });
+  await recordCostSource(entries[0].targetId, entries[0].entry);
+  const [source] = await costSources("deposit");
+  assert.equal(source.origin, "import", "the quiet dealer file is now movable");
+});
+
+test("the quiet-source step skips a legacy broker account without the flag", async () => {
+  const entries = await quietSourceEntries({
+    bundles: [{ key: "dealer", family: "motilal", targetId: "legacy",
+      holder: "MINENDER BHALLA", base: { name: "motilal.pdf" },
+      asOf: "2026-11-25", rows: [{ isin: BOND, cost_paise: 90000 }],
+      plan: { summary: { added: 0 } } }],
+    hasWork: planHasWork,
+    accounts: [{ id: "legacy", category: "demat", subtype: "equity",
+      holder: "MINENDER BHALLA",
+      meta: meta({ identity_source: "motilal", holdings_source: "motilal" }) }],
+    existingOf: async () => [],
+    labelOf: () => "Motilal report",
+  });
+  assert.deepEqual(entries, [], "the broker's own rows gain no dealer source");
+  assert.equal(sourceRecordableAccount({ meta: meta({ identity_source: "motilal",
+    holdings_source: "motilal" }) }), false);
+  assert.equal(sourceRecordableAccount({ meta: meta({ identity_source: "cas",
+    holdings_source: "cas" }) }), true);
+});
+
 test("the dealer files card lists the spliced source and wires its move", () => {
   const ui = readFileSync(new URL("./index.html", import.meta.url), "utf8");
   assert.match(ui, /kind: "dealer"/, "the card has a spliced-source row");
@@ -293,5 +356,6 @@ test("the dealer files card lists the spliced source and wires its move", () => 
   assert.match(ui, /Priced:/, "a backfilled row lists what it priced");
   assert.match(ui, /bpImportRecordNoChangeSources/,
     "a no-change re-import records its source before the queue stops");
-  assert.match(ui, /noWorkSourceBundles/, "the record is per bundle, not only all-noop");
+  assert.match(ui, /quietSourceEntries/, "the record is per bundle, not only all-noop");
+  assert.match(ui, /recordOnly/, "a lone dealer file is ready as a record-only plan");
 });

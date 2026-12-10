@@ -1839,7 +1839,7 @@ import { isCostRecord, liveDemats, unattachedCostRecords, costRecordTasks,
   costRecordSentence, attachActionLabel, NO_DEMAT_SENTENCE } from "./cost-records.js";
 import { costSourceDate, moveCostPlan, moveSentence } from "./cost-move.js";
 import { dealerMoveSentence, dealerMovePlan, importSourceEntry,
-  noWorkSourceBundles, BACKFILL_REFUSAL } from "./cost-sources.js";
+  noWorkSourceBundles, quietSourceEntries, BACKFILL_REFUSAL } from "./cost-sources.js";
 import { costIdentity } from "./recon.js";
 import { ACCEPT_KEPT_QUANTITY, ACCEPT_INCOMPLETE_STATEMENT,
   acceptanceReceipt, currentAcceptances } from "./recon-verbs.js";
@@ -8478,8 +8478,13 @@ function bpImportPlanForBundles(group, bundles) {
   // A plan with no row, no ask and no identity to attach is not an import. A
   // tradebook alone is the common case: it can only fill a date on a holding
   // another file names.
-  const noWork = !splitCas && !extraBlocked && !dateBlocked && !head.movementBlocked
+  const emptyPlan = !splitCas && !extraBlocked && !dateBlocked && !head.movementBlocked
     && writes === 0 && !identityChange;
+  const sourceCount = bundles.filter((bundle) => bundle.sourcePending).length;
+  // One no-change dealer file whose source is not recorded yet is still work:
+  // the press records the source and finishes. It is not a row import.
+  const recordOnly = emptyPlan && sourceCount > 0;
+  const noWork = emptyPlan && !recordOnly;
   const noWorkCopy = noWork ? importNoWorkCopy({
     hasBase: !!head.base,
     tradebook: !head.base
@@ -8517,6 +8522,8 @@ function bpImportPlanForBundles(group, bundles) {
     extras,
     noWork,
     noWorkCopy,
+    recordOnly,
+    sourceCount,
     ready: !!head.ready && !splitCas && !extraBlocked && !noWork,
     needsChoice: !!head.needsChoice,
     splitCas,
@@ -8563,6 +8570,26 @@ function bpImportPlans(bundles = []) {
   return plans;
 }
 
+// True when this bundle's dealer file has no recorded source yet. The plan is
+// ready as a record-only press even when no row changes.
+async function bpImportSourcePending(bundle) {
+  if (!bundle?.targetId || bundle.family === "cas") return false;
+  const row = (bpImportInboxState().accountRows || [])
+    .find((item) => item.account.id === bundle.targetId);
+  const account = row?.account;
+  if (!account || !sourceRecordableAccount(account)) return false;
+  const entry = importSourceEntry({
+    bundle: { ...bundle, holder: bundle.holder || account.holder || "" },
+    label: bpImportBundleLabel(bundle),
+  });
+  if (!entry) return false;
+  const store = await import("./db.js");
+  const existing = await store.costSources(bundle.targetId);
+  return !existing.some((source) => source.origin === "import"
+    && source.file === entry.file && source.asOf === entry.asOf
+    && source.label === entry.label);
+}
+
 async function bpImportInboxPrepare(force = false) {
   const state = bpImportInboxState();
   if (state.preparing) { state.pending = true; return; }
@@ -8607,7 +8634,10 @@ async function bpImportInboxPrepare(force = false) {
       bundle.choice = state.choices[bundle.key] || "";
       bundle.acceptAsk = !!state.acceptAsk[bundle.key];
       if (bundle.family === "cas") bpImportResolveCas(bundle);
-      else bpImportResolveBroker(bundle);
+      else {
+        bpImportResolveBroker(bundle);
+        bundle.sourcePending = await bpImportSourcePending(bundle);
+      }
     }
     state.plans = bpImportPlans(state.bundles);
   } finally {
@@ -9133,6 +9163,8 @@ function bpImportPlanHtml(plan) {
                 create: (bundle.create || bundle.createChoice) && !bundle.targetId,
                 createAccounts: bundle.createAccounts || 0,
                 categories,
+                recordOnly: !!plan.recordOnly,
+                recordCount: plan.sourceCount || 1,
               });
   const noWork = plan.noWorkCopy || null;
   // The pill already says nothing can be imported. The line carries the reason
@@ -9144,7 +9176,10 @@ function bpImportPlanHtml(plan) {
   const noWorkHtml = noWork
     ? `<div class="import-nowork"><div class="muted import-note">${esc(noWorkLine)}</div></div>`
     : "";
-  const changeBlock = plan.noWork ? "" : `<div class="import-change">
+  const recordNote = plan.recordOnly
+    ? `<div class="muted import-note">Records the report's source and date. No holding row changes.</div>`
+    : "";
+  const changeBlock = plan.noWork || plan.recordOnly ? "" : `<div class="import-change">
       <b>What will change</b><ul>${changes.change.map((item) =>
         `<li>${esc(item)}</li>`).join("")}</ul>
       ${changes.updateMore ? `<div class="import-change-note">${esc(changes.updateMore)}</div>` : ""}
@@ -9181,6 +9216,7 @@ function bpImportPlanHtml(plan) {
       ${pill}
     </div>
     ${noWorkHtml}
+    ${recordNote}
     ${showWhere ? where : ""}
     ${ask}
     ${warning}
@@ -9198,7 +9234,7 @@ function bpImportPlanHtml(plan) {
       ${bundle.movementMissing?.length ? `<button class="btn"
         onclick="bpAssetNew('demat', { number: ${jsArg(bundle.movementMissing[0])} })">
         Add the demat account</button>` : ""}
-      ${plan.noWork ? "" : `<button class="btn"
+      ${plan.noWork || plan.recordOnly ? "" : `<button class="btn"
         onclick="bpImportReview(${jsArg(plan.key)})">Review differences</button>`}
       <button class="btn ghost" onclick="bpImportDropPlan(${jsArg(plan.key)})">Discard file</button>
     </div>
@@ -11118,26 +11154,17 @@ async function bpImportCreateBrokerAccount(bundle) {
 // step, because the row writer is only reached when something changes.
 async function bpImportRecordNoChangeSources(bundles = []) {
   const store = await import("./db.js");
-  let recorded = 0;
-  for (const bundle of bundles || []) {
-    if (!bundle || bundle.family === "cas" || !bundle.targetId) continue;
-    const account = (await store.listAccounts())
-      .find((item) => item.id === bundle.targetId);
-    if (!account || String(metaOf(account).broker_only || "") === "1") continue;
-    const entry = importSourceEntry({
-      bundle: { ...bundle, holder: bundle.holder || account.holder || "" },
-      label: bpImportBundleLabel(bundle),
-    });
-    if (!entry) continue;
-    const existing = await store.costSources(bundle.targetId);
-    const same = existing.some((source) => source.origin === "import"
-      && source.file === entry.file && source.asOf === entry.asOf
-      && source.label === entry.label);
-    if (same) continue;
-    await store.recordCostSource(bundle.targetId, entry);
-    recorded += 1;
+  const entries = await quietSourceEntries({
+    bundles,
+    hasWork: planHasWork,
+    accounts: await store.listAccounts(),
+    existingOf: (id) => store.costSources(id),
+    labelOf: (bundle) => bpImportBundleLabel(bundle),
+  });
+  for (const { targetId, entry } of entries) {
+    await store.recordCostSource(targetId, entry);
   }
-  return recorded;
+  return entries.length;
 }
 
 async function bpImportApplyBroker(bundle, opts = {}) {
@@ -11654,11 +11681,24 @@ window.bpImportApplyPlan = async (key, opts = {}) => {
       noWorkSourceBundles(plan.bundles, planHasWork));
     if (allNoop) {
       if (quietSources) {
+        const receipt = {
+          headline: "Cost file recorded",
+          facts: ["The report's source and date are on file. No holding row changed."],
+        };
+        const recordedAt = new Date().toISOString();
+        state.receipts = state.receipts || [];
+        receiptFiles.forEach((name, index) => {
+          state.receipts.push(index === 0
+            ? { name, at: recordedAt, headline: receipt.headline,
+              facts: receipt.facts, accountId: plan.head.targetId || "" }
+            : { name, at: recordedAt, headline: "Recorded with the file above",
+              facts: [], accountId: plan.head.targetId || "" });
+        });
         const ids = new Set(plan.files.map((file) => file.entryId));
         state.entries = state.entries.filter((entry) => !ids.has(entry.id));
         await bpImportInboxPrepare(true);
-        bpImportInboxStatus(`Cost source recorded for ${quietSources} file${
-          quietSources === 1 ? "" : "s"}. Every holding row already matched.`);
+        bpImportInboxStatus("Cost file recorded. The source and date are on file; "
+          + "no holding row changed.");
         return;
       }
       bpImportInboxStatus("Nothing to change: every fact in these files is already on the account.");

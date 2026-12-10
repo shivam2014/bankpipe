@@ -62,6 +62,33 @@ export function noWorkSourceBundles(bundles = [], hasWork = () => false) {
 }
 
 /**
+ * The sources a mixed plan records for its quiet dealer files. The apply step
+ * runs this same list, so a writing file does not hide a dealer file's source.
+ * @param {{bundles?: Array<object>, hasWork?: Function, accounts?: Array<object>,
+ *   existingOf?: Function, labelOf?: Function}} input
+ * @returns {Promise<Array<{targetId: string, entry: object}>>}
+ */
+export async function quietSourceEntries({ bundles = [], hasWork = () => false,
+  accounts = [], existingOf = async () => [], labelOf = (bundle) => bundle?.label || "" } = {}) {
+  const out = [];
+  for (const bundle of noWorkSourceBundles(bundles, hasWork)) {
+    const account = (accounts || []).find((item) => item.id === bundle.targetId);
+    if (!account || !sourceRecordableAccount(account)) continue;
+    const entry = importSourceEntry({
+      bundle: { ...bundle, holder: bundle.holder || account.holder || "" },
+      label: labelOf(bundle),
+    });
+    if (!entry) continue;
+    const existing = (await existingOf(bundle.targetId)) || [];
+    const same = existing.some((source) => source.origin === "import"
+      && source.file === entry.file && source.asOf === entry.asOf
+      && source.label === entry.label);
+    if (!same) out.push({ targetId: bundle.targetId, entry });
+  }
+  return out;
+}
+
+/**
  * True for an account a broker file created, not a depositary statement. The
  * flag is the strongest evidence; the source pair covers accounts written
  * before the flag existed.
@@ -88,6 +115,11 @@ export function brokerCreatedUncertain(account) {
   const holdings = String(meta.holdings_source || "").trim().toLowerCase();
   if (identity === "cas" || holdings === "cas") return false;
   return !!(meta.cost_source || meta.cost_file || meta.broker_source);
+}
+
+/** True when this account can own a dealer file written into statement rows. */
+export function sourceRecordableAccount(account) {
+  return !brokerCreatedAccount(account) && !brokerCreatedUncertain(account);
 }
 
 /** The stored list, or [] for an empty or damaged setting. */
@@ -183,7 +215,7 @@ export function backfillSource(account, rows) {
   const meta = metaOf(account);
   // A broker-created account holds the broker's own rows. There is no separate
   // dealer file written into a statement, so there is nothing to move.
-  if (brokerCreatedAccount(account) || brokerCreatedUncertain(account)) return null;
+  if (!sourceRecordableAccount(account)) return null;
   // Only a named dealer source can be backfilled. Costed rows with no source
   // are a hand-entered price, not a file that can be moved.
   if (!meta.cost_source && !meta.cost_file && !meta.broker_source) return null;
