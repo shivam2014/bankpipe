@@ -239,6 +239,7 @@ import {
 import { toCsv, toJson, snapshotRows } from "./export.js";
 import { openDb, dbStatus, currentStore, makeStore } from "./db.js";
 import { escapeHtml as esc } from "./escape.js";
+import { todayIso } from "./dates.js";
 import {
   autoBackupOn, setAutoBackup, runAutoBackup, lastAutoBackup,
   autoBackupError, lastAutoBackupBytes, forgetAutoCopy,
@@ -777,12 +778,12 @@ function wire() {
   $("exportCsv").onclick = () => {
     const rows = snapshotRows(store);
     downloadBytes(new TextEncoder().encode(toCsv(rows)),
-      `bankpipe-${new Date().toISOString().slice(0, 10)}.csv`, "text/csv");
+      `bankpipe-${todayIso()}.csv`, "text/csv");
   };
   $("exportJson").onclick = () => {
     const rows = snapshotRows(store);
     downloadBytes(new TextEncoder().encode(toJson(rows)),
-      `bankpipe-${new Date().toISOString().slice(0, 10)}.json`, "application/json");
+      `bankpipe-${todayIso()}.json`, "application/json");
   };
 }
 

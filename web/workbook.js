@@ -288,7 +288,7 @@ function parseRegisterRow(row, cols, sectionInstitution, rawRow) {
     // column: "Nov 6, 2011 Policy No: ...". Take the first date before the
     // maturity date.
     for (const part of [get(cols.notes), get(cols.recurring), get(cols.bank), get(cols.contact)]) {
-      const d = parseDateInText(part);
+      const d = parsePastDateInText(part);
       if (d) { start = d; break; }
     }
   }

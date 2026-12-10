@@ -319,6 +319,19 @@ test("a stray date with no amount, balance or description is not a transaction",
   assert.equal(out.skipped, 1);
 });
 
+test("an insurance policy start in the notes reads a two-digit past year", () => {
+  const matrix = [
+    ["Description", "Amount", "Date of Commencement", "Policy No.", "Extras",
+      "Bank Details", "Contact", "Recurring", "Date", "Amt Paid",
+      "Date of Payment Last", "Amt Paid"],
+    ["LIC policy 1", "300000", "", "900000002", "Start 6 Nov 75", "PAID",
+      "Policy upto July 2042", "50896.2", "", "0", "", "0"],
+  ];
+  const out = parseRegister(matrix, { purpose: "register", header_row: 1 });
+  assert.equal(out.rows[0].category, "insurance");
+  assert.equal(out.rows[0].start_date, "1975-11-06");
+});
+
 test("a maturity date repeated in two free-text cells is accepted", () => {
   const matrix = [
     ["Description", "Amount", "Date of Commencement", "Policy No.", "Extras",

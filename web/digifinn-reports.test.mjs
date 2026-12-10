@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parsePortfolioReport, parseInvestmentReport, parsePayoutReport,
-  parseReportFile, buildBondSync, scorePortfolio } from "./digifinn-reports.js";
+  parseReportFile, buildBondSync, scorePortfolio, parseUpcomingCashflowMatrix }
+  from "./digifinn-reports.js";
 
 const portfolioCsv = `"DIGIFINN - HOLDINGS REPORT"
 "Name","TEST USER"
@@ -118,6 +119,21 @@ test("investment parser reads coupon and purchase yield", () => {
   assert.equal(i.rows[0].invested_paise, 20000000);
   assert.equal(i.rows[0].maturity, "2030-12-31");
   assert.equal(i.asOf, "2026-10-26");
+});
+
+test("an upcoming cashflow purchase printed 75 reads 1975", () => {
+  const matrix = [
+    ["", "TEST BOND", "INE000000001", "31/12/55", "10", "Annual"],
+    ["", "Issuer Name", "ISIN", "Maturity Date", "Coupon", "Frequency"],
+    ["", "TEST BOND", "INE000000001", "31/12/55", "10", "Annual"],
+    ["", "Date", "Amount", "Accrued Interest", "Settlement Amount", "Quantity"],
+    ["", "01/01/75", "100", "0", "100", "10", "BUY"],
+    ["Month", "Interest", "TDS", "Interest After TDS", "Principal", "Total"],
+    ["31/01/2026", "10", "0", "10", "0", "10"],
+  ];
+  const parsed = parseUpcomingCashflowMatrix(matrix, "cashflow.xlsx", "2026-01-01");
+  assert.equal(parsed.groups[0].investment_date, "1975-01-01");
+  assert.equal(parsed.groups[0].maturity, "2055-12-31");
 });
 
 test("payout parser keeps the earliest amount per unit series", () => {

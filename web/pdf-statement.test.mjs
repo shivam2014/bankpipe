@@ -124,6 +124,15 @@ test("2024 layout: returns the transaction block and skips a zero-row term depos
   assert.deepEqual(statement.warnings, []);
 });
 
+test("a PDF row printed 75 reads 1975", () => {
+  const statement = pdfToStatement([page2024([{
+    number: "1234567890", name: "ALICE", opening: "1,000.00", closing: "900.00",
+    rows: [{ date: "01/01/75", description: "OLD CHEQUE", withdrawal: "100.00",
+      balance: "900.00" }],
+  }])]);
+  assert.equal(statement.accounts[0].rows[0].date, "1975-01-01");
+});
+
 test("a scanned page with no text items is refused", () => {
   const statement = pdfToStatement([{ items: [], scanned: true }]);
   assert.equal(statement.scanned, true);

@@ -12,7 +12,7 @@ import { parseBondLabel, inferFace } from "./bonds.js";
 import { findHeaderRow, headerKey, headerMessage, cellText, readDate,
   readNumber, readMoney, refusalResult, refusalOf, tableWhere,
   looksLikeIsin } from "./table-schema.js";
-import { parseDate, parseDateDetail, pastPivot, growYear, isoFromParts, todayIso }
+import { parseDate, parseDateDetail, parsePastDateDetail, pastPivot, growYear, isoFromParts, todayIso }
   from "./dates.js";
 
 const norm = (s) => cleanCell(s).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -486,7 +486,7 @@ export function parseUpcomingCashflowMatrix(matrix, fileName = "",
       const rawCoupon = parseNumber(values[start + 3]);
       const coupon = rawCoupon === null ? null
         : Math.abs(rawCoupon) <= 1 ? Math.round(rawCoupon * 10000) / 100 : rawCoupon;
-      const purchaseDate = purchase ? parseDateDetail(purchase[start]) : null;
+      const purchaseDate = purchase ? parsePastDateDetail(purchase[start]) : null;
       const invested = purchase ? parseMoney(purchase[start + 1]) : null;
       const quantity = purchase ? parseNumber(purchase[start + 4]) : null;
       let nextDate = "";

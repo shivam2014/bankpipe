@@ -111,6 +111,14 @@ test("a parse late at night keeps the day the clock shows", () => {
   assert.equal(todayIso(late), "2026-12-10");
 });
 
+test("backup export names read the local day", () => {
+  const backup = readFileSync(join(here, "backup.html"), "utf8");
+  assert.match(backup, /import \{[^}]*todayIso[^}]*\} from "\.\/dates\.js"/);
+  assert.match(backup, /bankpipe-\$\{todayIso\(\)\}\.csv/);
+  assert.match(backup, /bankpipe-\$\{todayIso\(\)\}\.json/);
+  assert.doesNotMatch(backup, /toISOString\(\)\.slice/);
+});
+
 test("date slicing lives only in the date module", () => {
   // payout-file.js is outside this change's walls; every other module and the
   // page itself read a day through dates.js.
@@ -121,7 +129,9 @@ test("date slicing lives only in the date module", () => {
     .filter((name) => /\.slice\(\s*0,\s*10\s*\)|toISOString\(\)\.slice/
       .test(readFileSync(join(here, name), "utf8")));
   const html = readFileSync(join(here, "index.html"), "utf8");
+  const backup = readFileSync(join(here, "backup.html"), "utf8");
   assert.match(html, /import \{[^}]*todayIso[^}]*\} from "\.\/dates\.js"/);
   assert.doesNotMatch(html, /\.slice\(\s*0,\s*10\s*\)|toISOString\(\)\.slice/);
+  assert.doesNotMatch(backup, /\.slice\(\s*0,\s*10\s*\)|toISOString\(\)\.slice/);
   assert.deepEqual(offenders, [], "date slicing outside dates.js");
 });

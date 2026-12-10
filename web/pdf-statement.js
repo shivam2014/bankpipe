@@ -9,7 +9,7 @@
 //         with DR/CR in the Type column and no opening/closing line.
 
 import * as pdfjs from "./vendor/pdfjs/pdf.min.mjs";
-import { parseDate } from "./dates.js";
+import { parsePastDate } from "./dates.js";
 import { parseMoney } from "./parse.js";
 
 pdfjs.GlobalWorkerOptions.workerSrc =
@@ -273,7 +273,7 @@ const DATE_TOKEN = new RegExp(
 
 function dateAtStart(text) {
   const match = String(text || "").match(DATE_TOKEN);
-  return match ? parseDate(match[1]) : "";
+  return match ? parsePastDate(match[1]) : "";
 }
 
 function isPageFooter(text) {
