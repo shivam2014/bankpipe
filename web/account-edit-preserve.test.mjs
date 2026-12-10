@@ -64,6 +64,24 @@ async function routedStore() {
   return store;
 }
 
+// A database the old on-open backfill already damaged: a bank and a demat,
+// both holding the ids it derived from their own numbers.
+async function backfilledBytes() {
+  const first = makeStore(SQL, null);
+  await first.open();
+  first.createAccount({ id: "bank-old", label: "Bank",
+    number: "9999000000001234", category: "bank", type: "savings",
+    subtype: "savings" });
+  first.createAccount({ id: "demat-old", label: "Demat",
+    number: "IN30047612345678", category: "demat", type: "equity",
+    subtype: "equity" });
+  first.updateAccount("bank-old", { bo_id: "9999000000001234",
+    dp_id: "99990000", client_id: "00001234" });
+  first.updateAccount("demat-old", { bo_id: "IN30047612345678",
+    dp_id: "IN300476", client_id: "12345678" });
+  return first.exportBytes();
+}
+
 // What assetForm() renders for an existing account, so a save with one changed
 // field is a real round trip through the page's inputs.
 const moneyIn = (paise) => (paise == null ? "" : inr(paise));
@@ -436,6 +454,38 @@ test("a reopen does not give a bank a depository identity", async () => {
 
   const demat = store.query("SELECT * FROM account WHERE id='demat-16'")[0];
   assert.equal(demat.bo_id, "IN30047612345678", "a demat row still derives");
+  assert.equal(demat.dp_id, "IN300476");
+  assert.equal(demat.client_id, "12345678");
+});
+
+test("a reopen clears depository ids the old backfill put on a bank", async () => {
+  const store = makeStore(SQL, null);
+  await store.open(await backfilledBytes());
+
+  const bank = store.query("SELECT * FROM account WHERE id='bank-old'")[0];
+  assert.equal(bank.bo_id, "", "the bank BO ID is cleared");
+  assert.equal(bank.dp_id, "", "the bank DP ID is cleared");
+  assert.equal(bank.client_id, "", "the bank client ID is cleared");
+
+  const demat = store.query("SELECT * FROM account WHERE id='demat-old'")[0];
+  assert.equal(demat.bo_id, "IN30047612345678", "a demat keeps its BO ID");
+  assert.equal(demat.dp_id, "IN300476");
+  assert.equal(demat.client_id, "12345678");
+});
+
+test("a restore clears depository ids the old backfill put on a bank", async () => {
+  const bytes = await backfilledBytes();
+  const store = makeStore(SQL, null);
+  await store.open();
+  await store.replaceWith(bytes);
+
+  const bank = store.query("SELECT * FROM account WHERE id='bank-old'")[0];
+  assert.equal(bank.bo_id, "", "the bank BO ID is cleared");
+  assert.equal(bank.dp_id, "", "the bank DP ID is cleared");
+  assert.equal(bank.client_id, "", "the bank client ID is cleared");
+
+  const demat = store.query("SELECT * FROM account WHERE id='demat-old'")[0];
+  assert.equal(demat.bo_id, "IN30047612345678", "a demat keeps its BO ID");
   assert.equal(demat.dp_id, "IN300476");
   assert.equal(demat.client_id, "12345678");
 });

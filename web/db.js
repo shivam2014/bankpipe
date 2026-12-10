@@ -139,6 +139,23 @@ function migrate(conn) {
     WHERE category IS NULL OR category = ''`);
   conn.run(`UPDATE account SET subtype = type
     WHERE (subtype IS NULL OR subtype = '') AND type IS NOT NULL`);
+  // The old backfill derived the parts from any number, including a bank's
+  // 16-digit account number. Clear them on a non-depository row only when the
+  // stored BO ID equals the one its own number derives, which proves the old
+  // backfill wrote it. Every other row is left alone.
+  try {
+    const rows = conn.exec(
+      "SELECT id, number, bo_id FROM account"
+      + " WHERE category NOT IN ('demat','bonds')"
+      + " AND bo_id IS NOT NULL AND bo_id <> ''");
+    for (const [id, number, bo] of (rows[0]?.values || [])) {
+      const idn = boId(number);
+      if (idn.kind === "bo" && idn.boId === String(bo || "")) {
+        conn.run("UPDATE account SET bo_id='', dp_id='', client_id='' WHERE id=?",
+          [id]);
+      }
+    }
+  } catch {}
   // A depository account's identity is the BO ID the depository prints, not the
   // string a person typed. Fill it once, after the category fill, for demat and
   // bonds only. A bank's 16-digit number only has the same shape, and a client
