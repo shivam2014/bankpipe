@@ -741,14 +741,27 @@ test("an older holdings file that sorts first by name still loses to the newer d
   assert.equal(bundle.rows.length, 3);
 });
 
-test("a same-date pair picks the first by name and the warning says so", () => {
+test("a same-date pair picks the first by name and says what is skipped", () => {
   const first = snapshotFile("holdings-report-a.xlsx", "2026-11-05", [1, 2]);
   const second = snapshotFile("holdings-report-b.xlsx", "2026-11-05", [1, 2, 3]);
   const bundle = groupBundles([second, first])[0];
   assert.equal(bundle.base.name, "holdings-report-a.xlsx");
   assert.equal(bundle.rows.length, 2);
   assert.match(bundle.warnings.join(" "),
-    /Both are dated 2026-11-05, so holdings-report-a\.xlsx wins by name/);
+    /Both are dated 2026-11-05, so holdings-report-a\.xlsx wins by name\. The rows of holdings-report-b\.xlsx are not imported\./);
+});
+
+test("a losing snapshot with no date or an unreadable date is named", () => {
+  const dated = snapshotFile("holdings-report-2.xlsx", "2026-11-05", [1, 2, 3]);
+  const undated = { ...snapshotFile("holdings-report.xlsx", "2026-10-31", [1, 2]), asOf: "" };
+  const undatedBundle = groupBundles([dated, undated])[0];
+  assert.match(undatedBundle.warnings.join(" "),
+    /holdings-report\.xlsx has no date\. The rows of holdings-report\.xlsx are not imported\./);
+
+  const unreadable = snapshotFile("holdings-report.xlsx", "not-a-date", [1, 2]);
+  const unreadableBundle = groupBundles([dated, unreadable])[0];
+  assert.match(unreadableBundle.warnings.join(" "),
+    /holdings-report\.xlsx has a date that cannot be read\. The rows of holdings-report\.xlsx are not imported\./);
 });
 
 test("one holdings file for an account is unchanged and carries no snapshot warning", () => {

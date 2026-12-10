@@ -8417,7 +8417,9 @@ function bpImportPlanForBundles(group, bundles) {
     removalPaise: removal.paise,
     removalRows: removal.rows,
     removalDuplicates: removal.duplicates,
-    warnings: [...new Set([...(head.plan?.warnings || []), ...composed.warnings,
+    warnings: [...new Set([...(head.plan?.warnings || []),
+      ...bundles.flatMap((bundle) => bundle.warnings || []),
+      ...composed.warnings,
       ...(movements ? [hasDebit
         ? "This statement records disposals. A broker report for the same account "
           + "stays its own card; import it first to keep its cost on the disposal."

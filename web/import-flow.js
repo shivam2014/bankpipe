@@ -583,6 +583,48 @@ function payoutBundleFor(files, base) {
   };
 }
 
+// One sentence for a bundle that holds more than one holdings snapshot. It
+// names the file whose rows are used, then every file whose rows are not
+// imported. A date that cannot be read is named here because the card is the
+// only place the skipped file is explained.
+function multiSnapshotWarning(baseFiles) {
+  const base = baseFiles[0];
+  const others = baseFiles.slice(1);
+  const name = (file) => file?.name || "the first file";
+  const skipped = others.length === 1
+    ? `The rows of ${name(others[0])} are not imported`
+    : `The rows of ${others.map(name).join(", ")} are not imported`;
+  const stateOf = (file) => snapshotAsOf(file?.asOf || "").state;
+  const next = baseFiles[1];
+  const unreadable = [base, next]
+    .filter((file) => ["undated", "invalid"].includes(stateOf(file)))
+    .map((file) => `${name(file)} ${stateOf(file) === "invalid"
+      ? "has a date that cannot be read" : "has no date"}`);
+  const note = unreadable.length ? `${unreadable.join(" and ")}. ` : "";
+  const future = [base, next].find((file) => stateOf(file) === "future");
+  if (future) {
+    return `More than one holdings snapshot is in this set. ${name(future)} is dated `
+      + `${future.asOf}, in the future, so the dates cannot be ordered; `
+      + `${name(base)} wins by name. ${note}${skipped}.`;
+  }
+  if (stateOf(base) === "dated" && stateOf(next) === "dated"
+    && compareAsOf(base.asOf || "", next.asOf || "").relation === "same") {
+    const both = others.length === 1 ? "Both are dated" : "The newest files are dated";
+    return `More than one holdings snapshot is in this set. ${both} ${base.asOf}, `
+      + `so ${name(base)} wins by name. ${skipped}.`;
+  }
+  if (stateOf(base) === "dated") {
+    return `More than one holdings snapshot is in this set. ${name(base)} is the newest `
+      + `by date. ${note}${skipped}.`;
+  }
+  if (stateOf(base) === "undated" && stateOf(next) === "undated") {
+    return `More than one holdings snapshot is in this set. Neither file has a date, `
+      + `so ${name(base)} wins by name. ${skipped}.`;
+  }
+  return `More than one holdings snapshot is in this set. ${name(base)} wins by name. `
+    + `${note}${skipped}.`;
+}
+
 export function groupBundles(files = []) {
   const list = dedupeImportFiles(files).filter((file) => IMPORT_KINDS[file?.kind]?.family
     && IMPORT_KINDS[file.kind].family !== "bank");
@@ -716,16 +758,8 @@ export function groupBundles(files = []) {
       bundle.warnings.push("No holdings report in this set, so there is nothing to import yet.");
     }
     if (baseFiles.length > 1) {
-      const relation = compareAsOf(base.asOf || "", baseFiles[1].asOf || "").relation;
-      const order = relation === "same"
-        ? `Both are dated ${base.asOf}, so ${base.name || "the first file"} wins by name`
-        : relation === "undated"
-          ? `Neither has a date, so ${base.name || "the first file"} wins by name`
-          : relation === "newer"
-            ? `${base.name || "The first file"} is the newest by date`
-            : `The dates cannot be ordered, so ${base.name || "the first file"} wins by name`;
-      bundle.warnings.push(`More than one holdings snapshot is in this set. ${order}; `
-        + "remove the extra one if it is the wrong account.");
+      bundle.warnings.push(`${multiSnapshotWarning(baseFiles)} `
+        + "Remove the extra file if it is the wrong account.");
     }
     if (base && !base.asOf) {
       bundle.warnings.push("The holdings report has no date. It will fill empty fields but will not overwrite dated data.");
