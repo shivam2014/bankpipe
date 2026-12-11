@@ -12,6 +12,7 @@ import { bondHoldingPatch } from "./bond-holding.js";
 import { adoptionReset } from "./holdings.js";
 import { bondAnalytics, bondMaturity } from "./bonds.js";
 import { summaryNotice, SUMMARY_REASON } from "./excluded.js";
+import { costSourcesKey } from "./cost-sources.js";
 
 const require = createRequire(import.meta.url);
 const initSqlJs = require("./vendor/sql-wasm.js");
@@ -220,6 +221,9 @@ test("a summary row is hidden on open, absent from every total, and Undo restore
   assert.equal(store.listIssues().length, 0, "their balance issues are gone");
   assert.equal(store.appAudit().accounts.find((a) => a.account_id === "bank").n, 2,
     "the audit counts live rows");
+  const validation = store.validation().accounts.find((a) => a.account_id === "bank");
+  assert.equal(validation.delta, 0,
+    "the opening and closing balances both ignore the hidden row");
   assert.equal(store.monthFlow("2027-01-01").n, 1,
     "cash flow ignores the hidden rows and keeps the narrated one");
 
@@ -396,6 +400,24 @@ test("deleting an asset removes its facts, issues and lockers, not other assets"
   assert.equal(store.getSetting("pan.salt"), "abc", "a global setting is not an account row");
 });
 
+test("deleting an asset clears its own cost sources and acceptances", async () => {
+  const store = makeStore(SQL, null);
+  await store.open();
+  store.createAccount({ id: "bank", label: "Bank", category: "bank", type: "savings" });
+  store.createAccount({ id: "demat", label: "Demat", category: "demat", type: "equity" });
+  store.setSetting(costSourcesKey("bank"), JSON.stringify([{ source: "report" }]));
+  store.setSetting(costSourcesKey("demat"), JSON.stringify([{ source: "cas" }]));
+  store.setSetting("bp.recon.accepted.bank", JSON.stringify({ ISIN: { asOf: "2026-01-01" } }));
+  store.setSetting("bp.recon.accepted.demat", JSON.stringify({ OTHER: { asOf: "2026-01-01" } }));
+  store.deleteAccount("bank");
+  assert.equal(store.getSetting(costSourcesKey("bank")), null);
+  assert.equal(store.getSetting("bp.recon.accepted.bank"), null);
+  assert.ok(store.getSetting(costSourcesKey("demat")),
+    "another account keeps its cost sources");
+  assert.ok(store.getSetting("bp.recon.accepted.demat"),
+    "another account keeps its acceptances");
+});
+
 test("clearing every row removes lockers and saved settings", async () => {
   const store = makeStore(SQL, null);
   await store.open();
@@ -439,6 +461,19 @@ test("Home shows the hidden-row notice and offers Undo", () => {
     "the notice can undo the hidden rows");
   assert.match(source, /ignored: renderIgnored/,
     "the hidden rows have their own view");
+});
+
+test("both delete dialogs and the receipts name lockers and the vault", () => {
+  const source = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+  const single = source.slice(source.indexOf("window.bpAssetDelete = async"),
+    source.indexOf("// The automatic Drive copy"));
+  assert.match(single, /locker/i, "the single delete names lockers");
+  assert.match(single, /bank-login vault/i, "the single delete names the vault");
+  assert.match(single, /vault was kept/i, "the single receipt says the vault stayed");
+  const bulk = source.slice(source.indexOf("function bulkReceiptHtml"),
+    source.indexOf("window.bpAssetBulkReceiptDismiss"));
+  assert.match(bulk, /locker/i, "the bulk receipt names lockers");
+  assert.match(bulk, /bank-login vault/i, "the bulk receipt names the vault");
 });
 
 test("financial fields survive a round trip", async () => {

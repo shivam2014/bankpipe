@@ -19023,6 +19023,7 @@ function bulkReceiptHtml(result, facts) {
   const deleted = new Set(result.deleted);
   const rows = facts.rows.filter((row) => deleted.has(row.asset.id));
   const holdings = rows.reduce((sum, row) => sum + row.holdings, 0);
+  const lockers = rows.reduce((sum, row) => sum + (row.lockers || 0), 0);
   const transactions = rows.reduce((sum, row) => sum + row.transactions, 0);
   const total = facts.accounts.length;
   const lines = [];
@@ -19033,14 +19034,17 @@ function bulkReceiptHtml(result, facts) {
     title = "Those assets are no longer here.";
   } else {
     title = `Deleted ${result.deleted.length} asset${result.deleted.length === 1 ? "" : "s"}`
-      + (holdings ? ` and ${holdings} holding${holdings === 1 ? "" : "s"}` : "") + ".";
+      + (holdings ? ` and ${holdings} holding${holdings === 1 ? "" : "s"}` : "")
+      + (lockers ? ` and ${lockers} locker${lockers === 1 ? "" : "s"}` : "") + ".";
   }
   if (result.failed) {
     lines.push(`The delete stopped there${result.error ? `: ${result.error}` : ""}.`);
     if (result.deleted.length) {
       lines.push(`${result.deleted.length} of ${total} assets were deleted`
-        + (holdings ? ` and ${holdings} holding${holdings === 1 ? "" : "s"} went with them`
-          : "") + ".");
+        + (holdings ? ` and ${holdings} holding${holdings === 1 ? "" : "s"}` : "")
+        + (lockers ? ` and ${lockers} locker${lockers === 1 ? "" : "s"}` : "")
+        + " went with them.");
+      lines.push("The bank-login vault was kept.");
     } else {
       lines.push(`None of the ${total} selected assets were deleted.`);
     }
@@ -19050,10 +19054,18 @@ function bulkReceiptHtml(result, facts) {
         + `${result.remaining.length === 1 ? "was" : "were"} not touched.`);
     }
   } else if (result.deleted.length) {
+    if (holdings) {
+      lines.push(`${holdings} holding${holdings === 1 ? "" : "s"} went with them.`);
+    }
     if (transactions) {
       lines.push(`${transactions} imported transaction`
         + `${transactions === 1 ? "" : "s"} went with them.`);
     }
+    if (lockers) {
+      lines.push(`${lockers} locker record${lockers === 1 ? "" : "s"} and the contents `
+        + `recorded in ${lockers === 1 ? "it" : "them"} went with them.`);
+    }
+    lines.push("The bank-login vault was kept.");
     if (facts.linkedFds) {
       lines.push(`${facts.linkedFds} linked fixed deposit`
         + `${facts.linkedFds === 1 ? "" : "s"} stayed and `
@@ -19112,8 +19124,8 @@ window.bpAssetBulkDelete = async () => {
   }
   const count = facts.accounts.length;
   if (!confirm(bulkDeleteConfirmText({ count, holdings: facts.holdings,
-    transactions: facts.transactions, linkedFds: facts.linkedFds,
-    linkedFdNames: facts.linkedFdNames }))) return;
+    transactions: facts.transactions, lockers: facts.lockers,
+    linkedFds: facts.linkedFds, linkedFdNames: facts.linkedFdNames }))) return;
   const button = document.getElementById("asset-bulk-delete");
   if (button) {
     button.disabled = true;
@@ -19149,12 +19161,18 @@ window.bpAssetDelete = async (id) => {
   // A demat account carries its holdings, not transactions. Saying so before the
   // delete is the difference between a considered action and an accident.
   const held = (await store.listHoldings(id)).length;
+  const lockers = (await store.listLockers(id)).length;
   const what = `${account?.label || id}${account?.number ? ` (${account.number})` : ""}`
     + `${held ? ` and its ${held} holding${held === 1 ? "" : "s"}` : ""}`
     + `${n ? ` and its ${n} imported transaction${n === 1 ? "" : "s"}` : ""}`;
   const fds = (await store.listAccounts()).filter((a) => categoryOf(a) === "fd"
     && metaOf(a).linked_account_id === id).length;
   if (!confirm(`Delete ${what}?\n\n`
+    + (lockers
+      ? `${lockers} locker record${lockers === 1 ? "" : "s"} and the contents `
+        + `recorded in ${lockers === 1 ? "it" : "them"} will be deleted.\n\n`
+      : "No locker records are linked to this asset.\n\n")
+    + `The bank-login vault is kept.\n\n`
     + (fds ? `${fds} linked fixed deposit${fds === 1 ? "" : "s"} will stay and become unlinked.\n\n` : "")
     + `A snapshot of the database is taken first, so this can be restored from Settings.`)) return;
   try {
@@ -19164,6 +19182,16 @@ window.bpAssetDelete = async (id) => {
     alert(restorePointMessage(e, "deleted"));
     return;
   }
+  const label = esc(account?.label || id);
+  window.bpAssetBulkReceipt = `<div class="card pad bulk-receipt" role="status">
+    <b>Deleted ${label}.</b>
+    <p class="muted">${lockers
+      ? `${lockers} locker record${lockers === 1 ? "" : "s"} and the contents `
+        + `recorded in ${lockers === 1 ? "it" : "them"} went with it.`
+      : "No locker records were linked to it."}</p>
+    <p class="muted">The bank-login vault was kept.</p>
+    <div class="bulk-actions"><button class="btn ghost"
+      onclick="bpAssetBulkReceiptDismiss()">Dismiss</button></div></div>`;
   go("assets");
 };
 // The automatic Drive copy is optional and silent. Starting it here means the

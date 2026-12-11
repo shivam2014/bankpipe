@@ -19,12 +19,13 @@ const costRecord = {
 };
 const meta = (value) => JSON.stringify(value);
 
-function fakeStore(accounts, { holdings = {}, totals = {}, failOn = "" } = {}) {
+function fakeStore(accounts, { holdings = {}, totals = {}, lockers = {}, failOn = "" } = {}) {
   const calls = { snapshots: [], deletes: [] };
   return {
     calls,
     listAccounts: async () => accounts,
     listHoldings: async (id) => holdings[id] || [],
+    listLockers: async (id) => lockers[id] || [],
     accountDetail: async (id) => ({ totals: { n: totals[id] || 0 } }),
     snapshotDb: async (label) => {
       calls.snapshots.push(label);
@@ -107,10 +108,12 @@ test("the bar text carries the ticked count and the summed value", () => {
 
 // --- what the confirm says --------------------------------------------------
 
-test("the confirm names assets, holdings, transactions and linked FDs", () => {
+test("the confirm names assets, holdings, transactions, lockers and linked FDs", () => {
   const text = bulkDeleteConfirmText({ count: 3, holdings: 12, transactions: 240,
-    linkedFds: 2 });
+    lockers: 2, linkedFds: 2 });
   assert.match(text, /^Delete 3 assets and their 12 holdings and 240 imported transactions\?/);
+  assert.match(text, /2 locker records and the contents recorded in them will be deleted\./);
+  assert.match(text, /The bank-login vault is kept\./);
   assert.match(text, /2 linked fixed deposits will stay and become unlinked\./);
   assert.match(text, /snapshot of the database is taken first/);
   assert.match(text, /restored from Settings/);
@@ -155,11 +158,13 @@ test("a linked FD that is itself ticked does not count as staying behind", async
   const store = fakeStore(accounts, {
     holdings: { "bank-1": [{ id: 1 }, { id: 2 }] },
     totals: { "bank-1": 40, "fd-goes": 2 },
+    lockers: { "bank-1": [{ id: "L-1" }] },
   });
   const facts = await bulkDeleteFacts(store, ["bank-1", "fd-goes"]);
   assert.deepEqual(facts.accounts.map((asset) => asset.id), ["bank-1", "fd-goes"]);
   assert.equal(facts.holdings, 2);
   assert.equal(facts.transactions, 42);
+  assert.equal(facts.lockers, 1);
   assert.equal(facts.linkedFds, 1);
   assert.deepEqual(facts.linkedFdNames, ["FD stays"]);
 });

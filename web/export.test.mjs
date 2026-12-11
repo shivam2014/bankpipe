@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { makeStore } from "./db.js";
 import { toCsv, toJson, snapshotRows } from "./export.js";
+import { SUMMARY_REASON } from "./excluded.js";
 
 const require = createRequire(import.meta.url);
 const initSqlJs = require("./vendor/sql-wasm.js");
@@ -16,7 +17,7 @@ test("csv quotes commas, quotes and newlines the way spreadsheets expect", () =>
     { account: "a", date: "2024-04-02", amount: -1, balance: 1, narration: "two\nlines", ref: "R1", source_row: 4 },
   ]);
   const lines = csv.split("\n");
-  assert.equal(lines[0], "account,date,amount,balance,narration,ref,source_row");
+  assert.equal(lines[0], "account,date,amount,balance,narration,ref,source_row,excluded");
   assert.match(csv, /"SALARY, ""APRIL"""/);
   assert.match(csv, /"two\nlines"/);
   assert.ok(csv.endsWith("\n"), "a trailing newline is what POSIX tools expect");
@@ -24,7 +25,7 @@ test("csv quotes commas, quotes and newlines the way spreadsheets expect", () =>
 
 test("nulls become empty cells, never the string 'null'", () => {
   const csv = toCsv([{ account: "a", date: null, amount: null, balance: null, narration: null, ref: null, source_row: null }]);
-  assert.equal(csv, "account,date,amount,balance,narration,ref,source_row\na,,,,,,\n");
+  assert.equal(csv, "account,date,amount,balance,narration,ref,source_row,excluded\na,,,,,,,\n");
   assert.equal(csv.includes("null"), false);
   assert.equal(csv.includes("undefined"), false);
 });
@@ -55,8 +56,29 @@ test("amounts stay integer paise in the export", async () => {
   assert.equal(typeof rows[0].amount, "number");
 });
 
-test("json export carries a count and every row", async () => {
+test("a hidden row stays in the plain export with an excluded marker", async () => {
   const store = makeStore(SQL, null);
+  await store.open();
+  store.importRows("hdfc-dad", [
+    { date: "2024-04-02", amount: 149525, balance: 12149525, description: "SALARY" },
+    { date: "2027-04-02", amount: 12149525, balance: 12200000, description: "" },
+  ]);
+  const hidden = store.heldRows("hdfc-dad").find((row) => !row.narration);
+  store.excludeFacts([hidden.id], SUMMARY_REASON);
+  const rows = snapshotRows(store);
+  assert.equal(rows.length, 2, "the export does not drop the hidden row");
+  const marked = rows.find((row) => row.excluded);
+  assert.equal(marked.excluded, SUMMARY_REASON);
+  assert.equal(rows.find((row) => row.narration === "SALARY").excluded, "");
+  const csv = toCsv(rows);
+  assert.match(csv, /^account,date,amount,balance,narration,ref,source_row,excluded\n/);
+  assert.match(csv, /statement-summary/);
+  const json = JSON.parse(toJson(rows));
+  assert.equal(json.count, 2);
+  assert.equal(json.rows.find((row) => row.excluded).excluded, SUMMARY_REASON);
+});
+
+test("json export carries a count and every row", async () => {  const store = makeStore(SQL, null);
   await store.open();
   store.importRows("icici-mom", [
     { date: "2024-04-02", amount: 100, balance: 1000, description: "A" },
@@ -71,5 +93,5 @@ test("json export carries a count and every row", async () => {
 
 test("an empty database exports a header row, not an empty file", () => {
   const csv = toCsv([]);
-  assert.equal(csv, "account,date,amount,balance,narration,ref,source_row\n");
+  assert.equal(csv, "account,date,amount,balance,narration,ref,source_row,excluded\n");
 });

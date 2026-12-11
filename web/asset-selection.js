@@ -56,7 +56,7 @@ export function bulkDeleteBarText(count, valuePaise, formatMoney = String) {
 // holdings and imported transactions that go with them, and the linked FDs
 // that will not go. The snapshot sentence matches the single-asset delete.
 export function bulkDeleteConfirmText({ count = 0, holdings = 0, transactions = 0,
-  linkedFds = 0, linkedFdNames = [] } = {}) {
+  lockers = 0, linkedFds = 0, linkedFdNames = [] } = {}) {
   const assets = `${count} asset${count === 1 ? "" : "s"}`;
   const extras = [];
   if (holdings) extras.push(`${holdings} holding${holdings === 1 ? "" : "s"}`);
@@ -68,6 +68,13 @@ export function bulkDeleteConfirmText({ count = 0, holdings = 0, transactions = 
     text += ` and ${count === 1 ? "its" : "their"} ${extras.join(" and ")}`;
   }
   text += "?";
+  if (lockers) {
+    text += `\n\n${lockers} locker record${lockers === 1 ? "" : "s"} and the contents `
+      + `recorded in ${lockers === 1 ? "it" : "them"} will be deleted.`;
+  } else {
+    text += "\n\nNo locker records are linked to these assets.";
+  }
+  text += "\n\nThe bank-login vault is kept.";
   if (linkedFds) {
     const named = (linkedFdNames || []).filter(Boolean);
     const which = named.length && named.length <= 3 ? ` (${named.join(", ")})` : "";
@@ -86,10 +93,12 @@ export async function bulkDeleteFacts(store, ids) {
   const picked = selectedAssets(accounts, ids);
   const chosen = new Set(picked.map((asset) => asset.id));
   const rows = await Promise.all(picked.map(async (asset) => {
-    const [detail, holdings] = await Promise.all([
+    const [detail, holdings, lockers] = await Promise.all([
       store.accountDetail(asset.id), store.listHoldings(asset.id),
+      store.listLockers(asset.id),
     ]);
     return { asset, holdings: (holdings || []).length,
+      lockers: (lockers || []).length,
       transactions: Number(detail?.totals?.n) || 0 };
   }));
   const linked = accounts.filter((asset) => categoryOf(asset) === "fd"
@@ -99,6 +108,7 @@ export async function bulkDeleteFacts(store, ids) {
     accounts: picked,
     rows,
     holdings: rows.reduce((sum, row) => sum + row.holdings, 0),
+    lockers: rows.reduce((sum, row) => sum + row.lockers, 0),
     transactions: rows.reduce((sum, row) => sum + row.transactions, 0),
     linkedFds: linked.length,
     linkedFdNames: linked.map((asset) => asset.label || asset.id),

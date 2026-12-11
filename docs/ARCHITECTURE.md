@@ -95,7 +95,9 @@ Invariants:
 - issues are re-derived on re-check, while accepted and ignored decisions are preserved;
 - `import_run` records which file produced which rows;
 - `fact.excluded_at` hides a row from every total, list and reconcile without
-  deleting it; the row stays in the database and Undo clears the marker.
+  deleting it; the row stays in the database and Undo clears the marker. The
+  plain CSV and JSON export keeps every row and names a hidden one in an
+  `excluded` column.
 
 `account` is the asset container for bank accounts, deposits, demat, bonds, gold, cash,
 insurance and property. That keeps net worth a single union rather than unrelated tables.

@@ -6,6 +6,7 @@
 
 const CSV_COLUMNS = [
   "account", "date", "amount", "balance", "narration", "ref", "source_row",
+  "excluded",
 ];
 
 // RFC 4180 quoting: double the quotes, wrap anything containing a delimiter,
@@ -38,7 +39,8 @@ export function snapshotRows(store) {
   const res = db.exec(`
     SELECT f.account_id AS account, f.txn_date AS date, f.amount_paise AS amount,
            f.balance_paise AS balance, f.narration AS narration, f.ref AS ref,
-           f.source_row AS source_row
+           f.source_row AS source_row,
+           COALESCE(f.excluded_reason, '') AS excluded
     FROM fact f
     ORDER BY f.account_id, f.txn_date, f.id`);
   if (!res.length) return [];

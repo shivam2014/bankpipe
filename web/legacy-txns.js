@@ -82,7 +82,7 @@ export function legacyCsv(rows) {
     narration: row.description,
     ref: row.ref,
     source_row: row.source_row,
-  })));
+  })), ["account", "date", "amount", "balance", "narration", "ref", "source_row"]);
 }
 
 export async function checkLegacy(storage, store) {

@@ -1069,9 +1069,11 @@ export function makeStore(SQLlib, save) {
       + " SUM(CASE WHEN f.balance_paise IS NULL THEN 1 ELSE 0 END) AS missing_balance,"
       + " (SELECT b.balance_paise - b.amount_paise FROM fact b"
       + "  WHERE b.account_id=f.account_id AND b.balance_paise IS NOT NULL"
+      + "  AND (b.excluded_at IS NULL OR b.excluded_at='')"
       + "  ORDER BY b.txn_date ASC, b.id ASC LIMIT 1) AS opening,"
       + " (SELECT b.balance_paise FROM fact b WHERE b.account_id=f.account_id"
-      + "  AND b.balance_paise IS NOT NULL ORDER BY b.txn_date DESC, b.id DESC LIMIT 1) AS closing"
+      + "  AND b.balance_paise IS NOT NULL AND (b.excluded_at IS NULL OR b.excluded_at='')"
+      + "  ORDER BY b.txn_date DESC, b.id DESC LIMIT 1) AS closing"
       + " FROM fact f LEFT JOIN account a ON a.id=f.account_id"
       + " WHERE (f.excluded_at IS NULL OR f.excluded_at='')"
       + " GROUP BY f.account_id ORDER BY f.account_id");
@@ -1465,6 +1467,10 @@ export function makeStore(SQLlib, save) {
     conn.run("DELETE FROM fact WHERE account_id=?", [id]);
     conn.run("DELETE FROM import_run WHERE account_id=?", [id]);
     conn.run("DELETE FROM account WHERE id=?", [id]);
+    // Per-account settings name rows that no longer exist. A stale cost source
+    // or reconcile acceptance would attach to a future import with the same id.
+    conn.run("DELETE FROM setting WHERE key IN (?,?)",
+      [costSourcesKey(id), acceptanceSetting(id)]);
   };
   // The whole database, not a page of it. Settings go too: the PAN salt, the
   // bank-login vault, cost sources and acceptance answers all describe data that
