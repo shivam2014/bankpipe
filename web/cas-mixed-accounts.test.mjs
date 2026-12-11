@@ -318,6 +318,49 @@ test("a same-position newer-date folio re-import: the card counts the stored dat
   assert.equal(receipt.note, "");
 });
 
+test("a sale in a demat absent from the account table has no difference note", () => {
+  const movementBo = "9999000077778888";
+  const parsed = statement();
+  parsed.accounts = [{ boId: EXISTING_BO, dpName: "Test DP One",
+    holdings: [holding(101, EXISTING_BO)] }];
+  parsed.holdings = [holding(101, EXISTING_BO)];
+  parsed.transactions = [{ isin: isin(701), security: "TEST EQUITY 701",
+    date: "2026-10-20", type: "SALE", description: "SALE", quantity: 10,
+    creditPaise: 0, debitPaise: 10000, closingPaise: 9000, account: movementBo }];
+  parsed.counts = { rows: 1, quarantined: 0 };
+  parsed.printedTotalPaise = 100000;
+  const matched = existingAccount(EXISTING_BO, [stored(101)]);
+  const movement = { ...existingAccount(movementBo,
+    [{ ...stored(701, 100), as_of: "2026-09-30" }]),
+  id: "demat-movement", label: "Demat · Test DP B · …8888",
+  meta: JSON.stringify({ depository: "CDSL", dp: "Test DP B",
+    holdings_source: "cas", holdings_as_of: "2026-09-30" }) };
+  const state = { accountRows: [
+    { account: matched, holdings: matched.rows },
+    { account: movement, holdings: movement.rows },
+  ], choices: {}, acceptAsk: {} };
+  const page = pageHarness(state);
+  const bundle = casBundle(page, parsed);
+  page.bpImportResolveCas(bundle);
+
+  assert.ok(bundle.saleLines.includes(
+    "Sold 10 units of INE000000701 on 2026-10-20: 100 → 90 held"),
+  "the card shows the sale");
+  assert.equal(bundle.saleEvents.length, 1, "the card counts one sale");
+  const storedPlan = casReplacePlan({ parsed, existing: movement.rows, holdings: [],
+    events: parsed.transactions, assetId: movement.id, accounts: [movementBo],
+    route: true, asOf: AS_OF, confirmed: false, existingAsOf: "2026-09-30" });
+  const storedNet = planNetChange(movement.rows, storedPlan.rows);
+  assert.equal(storedNet.updated, 1, "the writer changes the movement-only account");
+  const receipt = casReceiptCounts({
+    expected: page.bpImportCasExpected(bundle.casTargets, bundle.movementPlans),
+    actual: storedNet });
+  assert.equal(receipt.differs, false, "no difference note");
+  assert.equal(receipt.note, "");
+  assert.ok(bundle.movementPlans?.some((item) => item.assetId === movement.id),
+    "the movement-only account has a receipt plan");
+});
+
 test("two existing candidates still ask, even beside three new accounts", () => {
   const parsed = statement();
   const first = existingAccount("9999000011112222");
