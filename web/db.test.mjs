@@ -239,6 +239,28 @@ test("a summary row is hidden on open, absent from every total, and Undo restore
     "a row the owner put back is not hidden again on the next open");
 });
 
+test("a summary row far above every printed balance is hidden on open", async () => {
+  const first = makeStore(SQL, null);
+  await first.open();
+  first.createAccount({ id: "bank", label: "Bank", category: "bank", type: "savings" });
+  first.importRows("bank", [
+    { date: "2026-01-01", amount: 100000, balance: 1100000, description: "SALARY CR" },
+    { date: "2026-01-02", amount: -20000, balance: 1080000, description: "UPI MERCHANT" },
+  ]);
+  first.raw().run("INSERT INTO fact(account_id,txn_date,amount_paise,balance_paise,"
+    + ` narration,source_row,chain_seq) VALUES('bank','2027-11-16',${10 ** 9},30000000,'',9,9)`);
+  first.raw().run("PRAGMA user_version = 2");
+
+  const store = makeStore(SQL, null);
+  await store.open(first.exportBytes());
+  const hidden = store.excludedFacts(SUMMARY_REASON);
+  assert.equal(hidden.length, 1, "the huge amount is a summary signal");
+  assert.equal(summaryNotice(1),
+    "1 row that looks like a statement summary was hidden. It broke the balance chain.");
+  assert.equal(store.summary().facts, 2, "the hidden row is out of the totals");
+  assert.equal(store.searchFacts({}).totals.n, 2);
+});
+
 test("an older database gains the import receipt columns on open", async () => {
   const old = new SQL.Database();
   old.run("CREATE TABLE account(id TEXT PRIMARY KEY, label TEXT, bank TEXT, number TEXT,"

@@ -97,7 +97,9 @@ Invariants:
 - `fact.excluded_at` hides a row from every total, list and reconcile without
   deleting it; the row stays in the database and Undo clears the marker. The
   plain CSV and JSON export keeps every row and names a hidden one in an
-  `excluded` column.
+  `excluded` column. A summary row is hidden only when four signals agree: no
+  narration, a date after the newest narrated row, an amount equal to a printed
+  balance or more than ten times the largest one, and a broken balance chain.
 
 `account` is the asset container for bank accounts, deposits, demat, bonds, gold, cash,
 insurance and property. That keeps net worth a single union rather than unrelated tables.

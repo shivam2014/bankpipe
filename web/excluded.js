@@ -18,8 +18,9 @@ export function summaryNotice(count) {
 
 /**
  * The ids of rows that match every summary signal at once:
- * no narration, a date after the newest narrated row, an amount that is also a
- * balance the statement printed, and a running balance that does not follow.
+ * no narration, a date after the newest narrated row, an amount shaped like a
+ * balance (equal to a printed balance, or more than ten times the largest one),
+ * and a running balance that does not follow.
  *
  * @param {Array<{id: number, date?: string, narration?: string,
  *   amount?: number|null, balance?: number|null}>} rows one account's facts
@@ -36,6 +37,7 @@ export function findSummaryRows(rows = []) {
     .filter((row) => row.balance !== null && row.balance !== undefined)
     .map((row) => Math.abs(Number(row.balance))));
   if (!balances.size) return [];
+  const largestBalance = Math.max(...balances);
   const ordered = list.slice().sort((a, b) =>
     String(a.date || "").localeCompare(String(b.date || ""))
     || Number(a.id) - Number(b.id));
@@ -54,7 +56,8 @@ export function findSummaryRows(rows = []) {
     }
     const candidate = date && date > newest
       && amount !== null && balance !== null
-      && balances.has(Math.abs(amount))
+      && (balances.has(Math.abs(amount))
+        || (largestBalance > 0 && Math.abs(amount) > largestBalance * 10))
       && previous !== null
       && Math.abs(balance - (previous + amount)) > 1;
     if (candidate) {

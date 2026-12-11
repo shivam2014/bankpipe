@@ -20,6 +20,34 @@ test("a summary row with all four signals is found", () => {
   ]), [3]);
 });
 
+test("a summary row with an amount far above every printed balance is found", () => {
+  assert.deepEqual(findSummaryRows([
+    ...statement,
+    row(3, "2027-01-01", "", 27813018 * 100000, 1090000),
+  ]), [3]);
+});
+
+test("the same future row with a plausible amount is not a summary row", () => {
+  assert.deepEqual(findSummaryRows([
+    ...statement,
+    row(3, "2027-01-01", "", 500000, 1090000),
+  ]), []);
+});
+
+test("a huge future amount with narration is never a summary row", () => {
+  assert.deepEqual(findSummaryRows([
+    ...statement,
+    row(3, "2027-01-01", "A REAL CREDIT", 27813018 * 100000, 1090000),
+  ]), []);
+});
+
+test("a huge future amount that chains still keeps its row", () => {
+  assert.deepEqual(findSummaryRows([
+    ...statement,
+    row(3, "2027-01-01", "", 12000000, 13080000),
+  ]), []);
+});
+
 test("a row with any narration is never a summary row", () => {
   assert.deepEqual(findSummaryRows([
     ...statement,
