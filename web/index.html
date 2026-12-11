@@ -8215,6 +8215,9 @@ function bpImportResolveCas(bundle) {
   const saleConflicts = [];
   const saleWarnings = [];
   const saleEvents = [];
+  // A movement-only demat is not in `bundle.casTargets`, but the writer still
+  // stores its rows. Keep the plan the card shows so the receipt expects it.
+  const movementPlans = [];
   for (const target of bundle.casTargets) {
     // An older CAS is identity-only: the writer fills empty fields and does not
     // run its movements, so the preview must not promise a sale either. A
@@ -8263,6 +8266,7 @@ function bpImportResolveCas(bundle) {
       accounts: [extra.boId], route: true, asOf: bundle.asOf || "", confirmed: false,
       existingAsOf: casAccountAsOf(metaOf(
         bpImportAccountRow(extra.assetId)?.account)) });
+    movementPlans.push({ assetId: extra.assetId, plan });
     saleLines.push(...casEventLines(plan));
     saleConflicts.push(...(plan.conflicts || []));
     saleWarnings.push(...(plan.warnings || []));
@@ -8285,6 +8289,7 @@ function bpImportResolveCas(bundle) {
   bundle.saleConflicts = saleConflicts;
   bundle.saleWarnings = saleWarnings;
   bundle.saleEvents = saleEvents;
+  bundle.movementPlans = movementPlans;
   const safety = casSafety(base?.parsed || {});
   bundle.casSafety = safety;
   if (safety.blocked) {
@@ -9113,10 +9118,16 @@ function bpImportPlanItems(plan) {
     const names = bpImportPlanAskItems(plan)
       .map((item) => String(item.decision.label || item.decision.isin || "").trim())
       .filter(Boolean);
-    const line = bpImportUpdateLine(summary.ask, names);
+    // A CAS ask the writer keeps is not an update. The statement's same-date
+    // difference stays on file, so the card names that outcome, not a write.
+    const kept = bundle.family === "cas" && !net.added && !net.updated
+      && !net.history && !net.soldCost;
+    const line = kept
+      ? bpImportUpdateLine(summary.ask, names).replace(/^Update /, "Keep ")
+      : bpImportUpdateLine(summary.ask, names);
     change.push(line);
     if (names.length && !line.includes(": ")) {
-      updateMore = `Update ${summary.ask}: ${names.join(", ")}`;
+      updateMore = `${kept ? "Keep" : "Update"} ${summary.ask}: ${names.join(", ")}`;
     }
   }
   if (net.soldCost) change.push(`Record the sold cost basis on ${net.soldCost} `
@@ -11421,8 +11432,12 @@ async function bpImportApplyBroker(bundle, opts = {}) {
 // The counts a CAS card promised. A target with an event plan is counted from
 // the rows the writer stores. A target without one is counted from the merge
 // plan the card showed, never from an empty after set.
-function bpImportCasExpected(targets = []) {
+function bpImportCasExpected(targets = [], movementPlans = []) {
   const expected = { added: 0, updated: 0, history: 0, removed: 0, soldCost: 0 };
+  const addNet = (before, after) => {
+    const net = planNetChange(before, after);
+    for (const key of Object.keys(expected)) expected[key] += net[key] || 0;
+  };
   for (const target of targets || []) {
     if (target.plan?.identityOnly) {
       expected.updated += Number(target.plan?.summary?.updated) || 0;
@@ -11435,10 +11450,16 @@ function bpImportCasExpected(targets = []) {
       expected.history += Number(target.plan?.summary?.history) || 0;
       continue;
     }
-    const net = planNetChange(target.targetId
+    addNet(target.targetId
       ? bpImportAccountRow(target.targetId)?.holdings || [] : [],
     target.eventPlan.rows || []);
-    for (const key of Object.keys(expected)) expected[key] += net[key] || 0;
+  }
+  // The writer also stores the movement-only accounts the card names. Their
+  // plans are not in `casTargets`, but they are in the same receipt.
+  for (const movement of movementPlans || []) {
+    addNet(movement?.assetId
+      ? bpImportAccountRow(movement.assetId)?.holdings || [] : [],
+    movement?.plan?.rows || []);
   }
   return expected;
 }
@@ -11645,7 +11666,7 @@ async function bpImportApplyCas(bundle, opts = {}) {
   // The card's count is the writer's plan at preview time. The receipt takes
   // the rows the write stored, so a store that moved in between reports the
   // written count and says the two differ.
-  const expected = bpImportCasExpected(targets);
+  const expected = bpImportCasExpected(targets, bundle.movementPlans);
   // The card showed the rows a replace would remove; the writer removes exactly
   // that set when it runs the same plan.
   expected.removed = Number(removal.count) || 0;
