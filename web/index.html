@@ -8107,6 +8107,24 @@ function bpImportResolveCas(bundle) {
     holding.kind === "mf" && holding.folio && Number(holding.quantity) > 0
     && !writtenFolios.has(normalizeFolio(holding.folio)));
   const movements = casManualTargetEvents(base?.parsed?.transactions || [], withheldRows);
+  // A folio is written by the same casReplacePlan as a demat, always in merge
+  // mode because a folio account collects statements from several dates. Build
+  // its receipt plan here so the card reads the rows the writer stores.
+  for (const target of folioTargets) {
+    const planRows = ["kept", "decide", "conflict"].includes(target.action)
+      ? [] : (target.rows || []);
+    const eventRows = planRows.filter((row) => {
+      const decision = target.plan?.decisions?.find((item) =>
+        String(item.isin || "").toUpperCase() === String(row.isin || "").toUpperCase());
+      return !decision || decision.action !== "skip";
+    });
+    const targetRow = target.targetId ? bpImportAccountRow(target.targetId) : null;
+    target.eventPlan = casReplacePlan({ parsed: base?.parsed || {},
+      existing: targetRow?.holdings || [], holdings: eventRows,
+      events: movements, assetId: target.targetId, accounts: [], route: true,
+      merge: true, asOf: bundle.asOf || "", confirmed: false,
+      existingAsOf: casAccountAsOf(metaOf(targetRow?.account)) });
+  }
   const dematTargets = casAccounts.map((account) => {
     // A positive folio row belongs to its folio target. A zero-unit folio row
     // has no position to route and stays with the demat the statement printed.
@@ -11400,6 +11418,31 @@ async function bpImportApplyBroker(bundle, opts = {}) {
     label: account.label || bpImportBrokerOnlyLabel(bundle) };
 }
 
+// The counts a CAS card promised. A target with an event plan is counted from
+// the rows the writer stores. A target without one is counted from the merge
+// plan the card showed, never from an empty after set.
+function bpImportCasExpected(targets = []) {
+  const expected = { added: 0, updated: 0, history: 0, removed: 0, soldCost: 0 };
+  for (const target of targets || []) {
+    if (target.plan?.identityOnly) {
+      expected.updated += Number(target.plan?.summary?.updated) || 0;
+      expected.history += Number(target.plan?.summary?.history) || 0;
+      continue;
+    }
+    if (!target.eventPlan) {
+      expected.added += Number(target.plan?.summary?.added) || 0;
+      expected.updated += Number(target.plan?.summary?.updated) || 0;
+      expected.history += Number(target.plan?.summary?.history) || 0;
+      continue;
+    }
+    const net = planNetChange(target.targetId
+      ? bpImportAccountRow(target.targetId)?.holdings || [] : [],
+    target.eventPlan.rows || []);
+    for (const key of Object.keys(expected)) expected[key] += net[key] || 0;
+  }
+  return expected;
+}
+
 async function bpImportApplyCas(bundle, opts = {}) {
   const store = await import("./db.js");
   const targets = bundle.casTargets || [];
@@ -11602,18 +11645,7 @@ async function bpImportApplyCas(bundle, opts = {}) {
   // The card's count is the writer's plan at preview time. The receipt takes
   // the rows the write stored, so a store that moved in between reports the
   // written count and says the two differ.
-  const expected = { added: 0, updated: 0, history: 0, removed: 0, soldCost: 0 };
-  for (const target of targets) {
-    if (target.plan?.identityOnly) {
-      expected.updated += Number(target.plan?.summary?.updated) || 0;
-      expected.history += Number(target.plan?.summary?.history) || 0;
-      continue;
-    }
-    const net = planNetChange(target.targetId
-      ? bpImportAccountRow(target.targetId)?.holdings || [] : [],
-    target.eventPlan?.rows || []);
-    for (const key of Object.keys(expected)) expected[key] += net[key] || 0;
-  }
+  const expected = bpImportCasExpected(targets);
   // The card showed the rows a replace would remove; the writer removes exactly
   // that set when it runs the same plan.
   expected.removed = Number(removal.count) || 0;
