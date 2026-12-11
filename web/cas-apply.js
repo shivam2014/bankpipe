@@ -10,7 +10,7 @@ import { bondHomeOf, bondMaturity, carryBrokerFields, isLiveBondRow } from "./bo
 import { costIdentity } from "./recon.js";
 import { boId } from "./bo-id.js";
 import { folioKey, normalizeFolio } from "./folio.js";
-import { compareAsOf, provisionalMeta } from "./import-flow.js";
+import { compareAsOf, planNetChange, provisionalMeta } from "./import-flow.js";
 import { isoDay, todayIso } from "./dates.js";
 
 // The month words a bond label can already carry. `en-IN` prints September as
@@ -981,7 +981,7 @@ export function casApplyRows({ existing = [], holdings = [], asOf = "",
       security_id: h.isin || h.security_id || "",
       label: keepOld ? labelled : nextLabel,
       issuer: factRow?.issuer || "",
-      category: h.kind,
+      category: h.kind || h.category,
       frequency: h.frequency || factRow?.frequency || "",
       quantity: h.quantity,
       face_paise: h.faceValuePaise ?? factRow?.face_paise ?? null,
@@ -1278,6 +1278,50 @@ export function casReplacePlan({ parsed = {}, existing = [], holdings = [], even
     warnings: [...warnings, ...(result.warnings || [])],
     snapshotOwned: newerSnapshot, heldBack, added,
   };
+}
+
+/**
+ * What one CAS write changed, read from the rows before and after. The card is
+ * planned before the press and the store can move between the two, so the
+ * receipt takes the rows the writer stored as the fact. `expected` is the
+ * card's net; when the write differs, `note` says so with both counts.
+ * @param {{expected?: object|null, actual?: object|null,
+ *   changes?: Array<{before?: Array<object>, after?: Array<object>}>}} input
+ * @returns {{added: number, updated: number, history: number, removed: number,
+ *   soldCost: number, expected: object|null, differs: boolean, note: string}}
+ */
+export function casReceiptCounts({ expected = null, actual = null,
+  changes = [] } = {}) {
+  const counts = { added: 0, updated: 0, history: 0, removed: 0, soldCost: 0 };
+  if (Array.isArray(changes) && changes.length) {
+    for (const change of changes) {
+      const net = planNetChange(change?.before || [], change?.after || []);
+      for (const key of Object.keys(counts)) counts[key] += net[key] || 0;
+    }
+  } else if (actual) {
+    for (const key of Object.keys(counts)) counts[key] = Number(actual[key]) || 0;
+  }
+  const planned = expected && typeof expected === "object" ? {
+    added: Number(expected.added) || 0,
+    updated: Number(expected.updated) || 0,
+    history: Number(expected.history) || 0,
+    removed: Number(expected.removed) || 0,
+    soldCost: Number(expected.soldCost) || 0,
+  } : null;
+  const differs = !!planned && Object.keys(counts)
+    .some((key) => planned[key] !== counts[key]);
+  const describe = (value) => {
+    const parts = [];
+    if (value.added) parts.push(`${value.added} added`);
+    if (value.updated) parts.push(`${value.updated} updated`);
+    if (value.history) parts.push(`${value.history} moved to history`);
+    if (value.removed) parts.push(`${value.removed} removed`);
+    if (value.soldCost) parts.push(`${value.soldCost} sold cost basis recorded`);
+    return parts.length ? parts.join(", ") : "no holding change";
+  };
+  return { ...counts, expected: planned, differs,
+    note: differs ? `The write differs from the preview: ${describe(counts)} `
+      + `where the card showed ${describe(planned)}.` : "" };
 }
 
 /**
