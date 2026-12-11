@@ -86,6 +86,13 @@ const REPAIR_ROWS = [
     number: "IN30047612345682", depository: true },
 ];
 
+// The row shapes below were written by an older build, so the bytes have to
+// read as an older database for the ordered migration to run.
+function legacyBytes(store) {
+  store.raw().run("PRAGMA user_version = 0");
+  return store.exportBytes();
+}
+
 async function backfilledBytes() {
   const first = makeStore(SQL, null);
   await first.open();
@@ -96,7 +103,7 @@ async function backfilledBytes() {
     first.updateAccount(row.id, { bo_id: idn.boId, dp_id: idn.dpId,
       client_id: idn.clientId });
   }
-  return first.exportBytes();
+  return legacyBytes(first);
 }
 
 function assertRepaired(store) {
@@ -512,7 +519,7 @@ test("a reopen moves a UCID out of the demat field", async () => {
   assert.equal(before.matches[0].identityKind, "UCID");
 
   const reopened = makeStore(SQL, null);
-  await reopened.open(store.exportBytes());
+  await reopened.open(legacyBytes(store));
   const row = reopened.query("SELECT * FROM account WHERE id='motilal-legacy'")[0];
   const meta = JSON.parse(row.meta);
   assert.equal(meta.ucid, "9990001", "the key moves to the field its kind names");
@@ -532,7 +539,7 @@ test("a reopen reads an alphanumeric UCID by the family that wrote it", async ()
     meta: JSON.stringify({ broker_only: "1", identity_source: "motilal",
       demat: "TEST0001" }) });
   const reopened = makeStore(SQL, null);
-  await reopened.open(store.exportBytes());
+  await reopened.open(legacyBytes(store));
   const row = reopened.query("SELECT * FROM account WHERE id='motilal-word'")[0];
   const meta = JSON.parse(row.meta);
   assert.equal(meta.ucid, "TEST0001",
@@ -571,7 +578,7 @@ test("a reopen moves an 11 to 15 digit key out of the demat field", async () => 
       category: "demat", subtype: "equity", number: "",
       meta: JSON.stringify({ broker_only: "1", demat: key }) });
     const reopened = makeStore(SQL, null);
-    await reopened.open(store.exportBytes());
+    await reopened.open(legacyBytes(store));
     const row = reopened.query("SELECT * FROM account WHERE id=?",
       [`long-key-${key.length}`])[0];
     const meta = JSON.parse(row.meta);
@@ -607,7 +614,7 @@ test("a reopen replaces a raw PAN with a salted hash", async () => {
     subtype: "bond", meta: JSON.stringify({ pan: "ABCDE1234F" }) });
   first.createAccount({ id: "p2", label: "Portfolio two", category: "bonds",
     subtype: "bond", meta: JSON.stringify({ pan: otherPan }) });
-  const bytes = first.exportBytes();
+  const bytes = legacyBytes(first);
   assert.equal(new TextDecoder().decode(bytes).includes("ABCDE1234F"), true,
     "the old head wrote the raw PAN");
   const reopened = makeStore(SQL, null);

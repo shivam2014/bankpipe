@@ -1607,6 +1607,7 @@ const views = { home: renderHome, assets: renderAssets, accounts: renderAssets,
                 day: renderDay, account: renderAccount, report: renderReport,
                 asset: renderAsset, addAccount: renderAsset,
                 logins: renderLogins, issues: renderIssues,
+                ignored: renderIgnored,
                 category: renderCategory, gaps: renderGaps, holdingEdit: renderHoldingEdit,
                 bondHolding: renderBondHoldingForm, manualHolding: renderManualHoldingForm,
                 duplicates: renderDuplicates,
@@ -1929,6 +1930,7 @@ import { sheetAccountLabel } from "./receipt-label.js";
 import { rowList } from "./receipt-rows.js";
 import { VAULT_SETTING, emptyVault, sealVault, openVault, safeUrl, upsertEntry, removeEntry } from "./secrets.js";
 import { escapeHtml as esc, jsArg } from "./escape.js";
+import { summaryNotice, SUMMARY_NOTICE_KEY, SUMMARY_REASON } from "./excluded.js";
 import { showDeleteAll } from "./db.js";
 import { seedDemoDb } from "./demo-store.js";
 import { SSOT_KEYS, manualSnapshot, manualUpdates } from "./ssot.js";
@@ -2843,6 +2845,7 @@ function renderIssues() {
         <button class="btn" onclick="bpResolveAll('accepted')">${acceptLabel}</button>
         <button class="btn" onclick="bpResolveAll('ignored')">${ignoreLabel}</button>
         <button class="btn" onclick="go('gaps')">Data health</button>
+        <button class="btn" onclick="go('ignored')">Hidden rows</button>
         ${accountFilter
           ? `<button class="btn" title="Recompute this account's review items from the rows already held"
               onclick="bpRecheckAccount(${jsArg(accountFilter)})">Re-check this account</button>`
@@ -2870,6 +2873,78 @@ window.bpResolveIssue = async (id, state) => {
   const store = await import("./db.js");
   await store.resolveIssue(id, state);
   go("issues");
+};
+function summaryHiddenCard(rows) {
+  const body = rows.map((r) => `<tr><td>${esc(r.date || "—")}</td>
+    <td>${esc(r.account_label || r.account || "")}</td>
+    <td class="n">${amountInr(r.amount)}</td></tr>`).join("");
+  return `<div class="card pad" id="summary-hidden">
+    <b>${esc(summaryNotice(rows.length))}</b>
+    <p class="muted">They are still in the database. Undo brings them back to the ledger;
+    dismiss only closes this notice.</p>
+    <details><summary class="muted">Show the hidden rows</summary>
+      <div class="table-wrap"><table><tr><th>Date</th><th>Account</th>
+      <th class="n">Amount (${currency()})</th></tr>${body}</table></div></details>
+    <div class="asset-actions-main">
+      <button class="btn" onclick="bpSummaryUndo()">Undo</button>
+      <button class="btn" onclick="bpSummaryDismiss()">Dismiss</button>
+      <button class="btn" onclick="go('ignored')">All hidden rows</button>
+    </div></div>`;
+}
+window.bpSummaryUndo = async () => {
+  const store = await import("./db.js");
+  const rows = await store.excludedFacts(SUMMARY_REASON);
+  if (rows.length) {
+    await store.includeFacts(rows.map((r) => r.id));
+    await store.setSetting(SUMMARY_NOTICE_KEY, "");
+    await store.recheckAll();
+  }
+  go("home");
+};
+window.bpSummaryDismiss = async () => {
+  const store = await import("./db.js");
+  await store.setSetting(SUMMARY_NOTICE_KEY, "1");
+  go("home");
+};
+function renderIgnored() {
+  const host = document.getElementById("view");
+  host.innerHTML = `<h1>Hidden rows</h1><div class="card pad">loading…</div>`;
+  (async () => {
+    const store = await import("./db.js");
+    const hidden = await store.excludedFacts();
+    const ignored = await store.listIgnoredIssues();
+    const hiddenBody = hidden.map((r) => `<tr><td>${esc(r.date || "—")}</td>
+      <td>${esc(r.account_label || r.account || "")}</td>
+      <td class="n">${amountInr(r.amount)}</td>
+      <td class="muted">${esc(r.reason || "")}</td>
+      <td><button class="btn" onclick="bpUnhideFact(${r.id})">Undo</button></td></tr>`).join("");
+    const ignoredBody = ignored.map((r) => `<tr><td>${esc(r.date || "—")}</td>
+      <td>${esc(r.account || "")}</td>
+      <td class="n">${amountInr(r.amount)}</td>
+      <td class="muted">${esc(r.detail || r.kind || "")}</td></tr>`).join("");
+    host.innerHTML = `<h1>Hidden rows</h1>
+      <div class="card pad"><b>Rows the app is not counting</b>
+      <p class="muted">A hidden row stays in the database. Undo puts it back and re-runs
+      the balance check.</p>
+      ${hidden.length ? `<div class="table-wrap"><table><tr><th>Date</th><th>Account</th>
+        <th class="n">Amount (${currency()})</th><th>Why</th><th></th></tr>${hiddenBody}</table></div>`
+        : `<p class="muted">No hidden transaction rows.</p>`}</div>
+      <div class="card pad card-sep"><b>Ignored review items</b>
+      <p class="muted">These are checks the owner chose to ignore. They stay visible here.</p>
+      ${ignored.length ? `<div class="table-wrap"><table><tr><th>Date</th><th>Account</th>
+        <th class="n">Amount (${currency()})</th><th>Check</th></tr>${ignoredBody}</table></div>`
+        : `<p class="muted">No ignored review items.</p>`}</div>
+      <div class="asset-actions-main">
+        <button class="btn" onclick="go('home')">Back</button>
+      </div>`;
+  })();
+  return "";
+}
+window.bpUnhideFact = async (id) => {
+  const store = await import("./db.js");
+  await store.includeFacts([Number(id)]);
+  await store.recheckAll();
+  go("ignored");
 };
 window.bpDownloadSealedDb = async () => {
   try {
@@ -3547,8 +3622,9 @@ function renderImport() {
     <summary>More ways to import</summary>
     <div class="card pad import-more-card">
       <b>Replace everything from the family workbook</b>
-      <p class="muted import-note">Replaces every asset and transaction with a fresh import.
-      The database passphrase and the bank-login vault are kept. Use this only when the whole
+      <p class="muted import-note">Replaces every account, holding, transaction and locker
+      with a fresh import. The database passphrase is kept; saved settings and the
+      bank-login vault are cleared. Use this only when the whole
       workbook changed, not for a monthly update.</p>
       <label class="btn import-pick">Choose workbook and re-import
         <input type="file" id="reimport-file" class="import-file-input"
@@ -6409,9 +6485,10 @@ window.bpStartOver = () => {
 };
 window.bpClear = async () => {
   if (bpGuardSample("Clearing data")) return;
-  if (!confirm("Clear the current database? Every account, holding and transaction on this "
-    + "device is deleted. The encrypted database and its passphrase stay, so the next open "
-    + "is unlocked and empty. A snapshot is saved first, and backups in Drive are untouched.")) return;
+  if (!confirm("Clear the current database? Every account, holding, transaction, locker "
+    + "and saved setting on this device is deleted, including the bank-login vault. The "
+    + "encrypted database and its passphrase stay, so the next open is unlocked and empty. "
+    + "A snapshot is saved first, and backups in Drive are untouched.")) return;
   const store = await bpStoreModule();
   try {
     await clearDatabaseSafely(store, "Before clearing the database");
@@ -6443,10 +6520,10 @@ window.bpReimportWorkbook = async (file) => {
   host.innerHTML = `<div class="card pad" style="margin-top:12px;background:#fff6e8;
       border-color:#efd3a8">
     <b>Replace all data with ${esc(file.name)}?</b>
-    <div class="muted" style="font-size:12.5px;margin-top:4px">This clears every asset
-    and transaction and imports the workbook again. The database passphrase and the
-    bank-login vault are kept. If the database is locked, you will be asked for the
-    passphrase next.</div>
+    <div class="muted import-note">This clears every account,
+    holding, transaction, locker and saved setting, including the bank-login vault, and
+    imports the workbook again. The database passphrase is kept. If the database is locked,
+    you will be asked for the passphrase next.</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
       <button class="btn" onclick="bpConfirmReimport()">Yes, replace and import</button>
       <button class="btn" onclick="bpCancelReimport()">Cancel</button>
@@ -6517,7 +6594,8 @@ window.bpRunReimport = async (file) => {
   try {
     const manual = manualSnapshot(await store.listAccounts());
     status("Saving a version of the current data…");
-    showImportProgress(4, "Clearing the old import", "The passphrase and vault are kept.");
+    showImportProgress(4, "Clearing the old import",
+      "The passphrase is kept; settings and the vault are cleared.");
     try {
       await clearDatabaseSafely(store, "Before workbook re-import");
     } catch (e) {
@@ -6598,7 +6676,7 @@ function renderSettings() {
       <div class="card-sep">
         <button onclick="bpClear()" class="btn danger">Clear current database</button>
         <p class="action-note">Keeps the encrypted database and its passphrase. The next open is
-        unlocked and empty.</p>
+        unlocked and empty. Lockers, saved settings and the bank-login vault are cleared.</p>
       </div>
     </div>
 
@@ -6803,6 +6881,10 @@ async function renderRealHome() {
     }
     const stale = staleImport(assets);
     const sum = await store.summary();
+    const hiddenSummary = await store.excludedFacts(SUMMARY_REASON);
+    const hiddenNotice = hiddenSummary.length
+      && (await store.getSetting(SUMMARY_NOTICE_KEY)) !== "1"
+      ? summaryHiddenCard(hiddenSummary) : "";
     if (!assets.length) {
       host.innerHTML = `<h1>Home${samplePill()}</h1>
         <div class="card pad"><b>Nothing added yet.</b>
@@ -6898,6 +6980,7 @@ async function renderRealHome() {
 
     host.innerHTML = `<h1>Home${samplePill()}</h1>
       ${stale ? staleImportCard() : ""}
+      ${hiddenNotice}
       <div class="hero"><div class="lbl">Net worth</div>
         <div class="num">${valued ? money(total) : "—"}</div>
         <div class="chips"><span>${valued} of ${listed.length} assets valued</span>

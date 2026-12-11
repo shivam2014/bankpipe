@@ -116,10 +116,15 @@ test("each sample FD is nested under the bank that holds it", async () => {
 
 test("seeding never calls the save hook", async () => {
   // db.js hands the demo store a null save hook, so this call count is the
-  // whole persistence surface: zero here means zero IndexedDB writes.
+  // whole persistence surface: no increase during seeding means no IndexedDB
+  // write from the sample rows.
   let saves = 0;
-  const { store } = await seeded(() => { saves += 1; });
-  assert.equal(saves, 0);
+  const store = makeStore(SQL, () => { saves += 1; });
+  await store.open();
+  const beforeSeed = saves;
+  const result = seedDemoDb(store, data, transactions);
+  assert.equal(result.seeded, true);
+  assert.equal(saves, beforeSeed, "the seed makes no save");
   assert.equal(store.exportBytes().length > 0, true);
 });
 

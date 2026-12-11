@@ -2,7 +2,7 @@
 // The dedupe and reconciliation rules come from ledger.js, so the browser and
 // the Python reference agree on what a duplicate is.
 
-import { dedupePlan, duplicateIds, reconcileChain, orderForChain, reorderByChain,
+import { duplicateIds, reconcileChain, orderForChain, reorderByChain,
   normNarration, planImport as planMergedImport } from "./ledger.js";
 import { isSealed, sealBytes, openBytes } from "./dbatrest.js";
 import { randomBytes, sha256 } from "./crypto.js";
@@ -20,6 +20,7 @@ import { bondHomeResult, isLiveBondRow } from "./bonds.js";
 import { linkedCostPortfolios } from "./cas-apply.js";
 import { moveCostPlan, moveReceipt } from "./cost-move.js";
 import { planQuantityLots, quantityReceipt } from "./recon-verbs.js";
+import { findSummaryRows, SUMMARY_NOTICE_KEY, SUMMARY_REASON } from "./excluded.js";
 import { costSourcesKey, parseCostSources, mergeCostSource, backfillSource,
   dealerMovePlan, dealerMoveReceipt } from "./cost-sources.js";
 
@@ -136,8 +137,9 @@ function categoryFromType(type) {
 }
 
 // Older databases only have id/label/bank/number/holder/city/type. Add the
-// asset columns in place; ALTER TABLE is cheap and keeps existing facts.
-function migrate(conn) {
+// asset columns in place; ALTER TABLE is cheap and keeps existing facts. This
+// is migration 1, the first step the version marker records.
+function migrateColumns(conn) {
   const info = conn.exec("PRAGMA table_info(account)");
   const have = new Set(info.length ? info[0].values.map((v) => v[1]) : []);
   const add = [["category", "TEXT"], ["subtype", "TEXT"], ["value_paise", "INTEGER"],
@@ -371,6 +373,92 @@ async function migratePan(conn) {
   return changed;
 }
 
+// Migration 3 adds the reversible exclusion marker. The detector itself runs
+// on every open so a re-import of an old statement is caught too; it skips a
+// row the owner chose to keep.
+function migrateExcluded(conn) {
+  const info = conn.exec("PRAGMA table_info(fact)");
+  const have = new Set(info.length ? info[0].values.map((v) => v[1]) : []);
+  for (const [name, type] of [["excluded_at", "TEXT"], ["excluded_reason", "TEXT"]]) {
+    if (!have.has(name)) conn.run(`ALTER TABLE fact ADD COLUMN ${name} ${type}`);
+  }
+}
+
+const SUMMARY_KEPT_KEY = "fact.summary.kept";
+
+function keptSummaryIds(conn) {
+  const result = conn.exec("SELECT value FROM setting WHERE key=?", [SUMMARY_KEPT_KEY]);
+  try {
+    return new Set((JSON.parse(result[0]?.values?.[0]?.[0] || "[]") || []).map(Number));
+  } catch {
+    return new Set();
+  }
+}
+
+function detectExcluded(conn) {
+  const kept = keptSummaryIds(conn);
+  const accounts = conn.exec(
+    "SELECT DISTINCT account_id FROM fact WHERE account_id IS NOT NULL"
+    + " AND (excluded_at IS NULL OR excluded_at='')");
+  const at = new Date().toISOString();
+  let changed = 0;
+  for (const [accountId] of (accounts[0]?.values || [])) {
+    const result = conn.exec(
+      "SELECT id, txn_date AS date, narration, amount_paise AS amount,"
+      + " balance_paise AS balance FROM fact WHERE account_id=?"
+      + " AND (excluded_at IS NULL OR excluded_at='') ORDER BY txn_date, id",
+      [accountId]);
+    const rows = (result[0]?.values || []).map((row) =>
+      Object.fromEntries(row.map((value, i) => [result[0].columns[i], value])))
+      .filter((row) => !kept.has(Number(row.id)));
+    const ids = findSummaryRows(rows);
+    if (!ids.length) continue;
+    const marks = ids.map(() => "?").join(",");
+    conn.run(`UPDATE fact SET excluded_at=?, excluded_reason=? WHERE id IN (${marks})`,
+      [at, SUMMARY_REASON, ...ids]);
+    conn.run(`DELETE FROM issue WHERE state='open' AND fact_id IN (${marks})`, ids);
+    changed += ids.length;
+  }
+  if (changed) {
+    // A new hide is news again, even after the owner dismissed an earlier one.
+    conn.run("DELETE FROM setting WHERE key=?", [SUMMARY_NOTICE_KEY]);
+  }
+  return changed;
+}
+
+// Ordered migrations. `PRAGMA user_version` holds the version of the last step
+// applied, so each backfill runs once rather than on every open. A database
+// from before the marker reads 0 and runs every step; a new database starts at
+// 0 too and runs the same steps, which is harmless because the SCHEMA already
+// made the columns and the fills only touch empty or old-shaped rows.
+const MIGRATIONS = [
+  { version: 1, run: migrateColumns },
+  { version: 2, run: migratePan },
+  { version: 3, run: migrateExcluded },
+];
+
+function schemaVersion(conn) {
+  const result = conn.exec("PRAGMA user_version");
+  return Number(result[0]?.values?.[0]?.[0] || 0);
+}
+
+function setSchemaVersion(conn, version) {
+  conn.run(`PRAGMA user_version = ${Number(version)}`);
+}
+
+async function migrate(conn) {
+  let version = schemaVersion(conn);
+  let changed = false;
+  for (const step of MIGRATIONS) {
+    if (version >= step.version) continue;
+    await step.run(conn);
+    setSchemaVersion(conn, step.version);
+    version = step.version;
+    changed = true;
+  }
+  return changed;
+}
+
 function idb() {
   return new Promise((res, rej) => {
     const req = indexedDB.open("bankpipe", 1);
@@ -543,8 +631,9 @@ export function makeStore(SQLlib, save) {
       if (conn) return conn;
       conn = bytes ? new SQLlib.Database(new Uint8Array(bytes)) : new SQLlib.Database();
       conn.run(SCHEMA);
-      migrate(conn);
-      if (await migratePan(conn)) await store.save();
+      const migrated = await migrate(conn);
+      const detected = detectExcluded(conn);
+      if (migrated || detected) await store.save();
       return conn;
     },
     raw: () => conn,
@@ -556,8 +645,8 @@ export function makeStore(SQLlib, save) {
     async replaceWith(bytes) {
       const next = new SQLlib.Database(new Uint8Array(bytes));
       next.run(SCHEMA);
-      migrate(next);
-      await migratePan(next);
+      await migrate(next);
+      detectExcluded(next);
       if (conn) conn.close();
       conn = next;
       await store.save();
@@ -581,8 +670,9 @@ export function makeStore(SQLlib, save) {
     + " f.balance_paise AS balance, f.narration, f.source_row, f.chain_seq, f.run_id,"
     + " r.first_date AS run_first_date, 0 AS excluded"
     + " FROM fact f LEFT JOIN (SELECT run_id, MIN(txn_date) AS first_date FROM fact"
-    + "   WHERE account_id=? GROUP BY run_id) r ON r.run_id=f.run_id"
-    + " WHERE f.account_id=?"
+    + "   WHERE account_id=? AND (excluded_at IS NULL OR excluded_at='')"
+    + "   GROUP BY run_id) r ON r.run_id=f.run_id"
+    + " WHERE f.account_id=? AND (f.excluded_at IS NULL OR f.excluded_at='')"
     + " ORDER BY (r.first_date IS NULL), r.first_date, (f.run_id IS NULL),"
     + " f.run_id, COALESCE(f.chain_seq, f.source_row, f.id), f.id", [accountId, accountId]);
   // A day printed newest-first inside an otherwise chronological file is the
@@ -669,7 +759,8 @@ export function makeStore(SQLlib, save) {
   };
   store.heldRows = (account) => all(
     "SELECT id, txn_date AS date, amount_paise AS amount, balance_paise AS balance, "
-    + "narration FROM fact WHERE account_id=? ORDER BY id", [account]);
+    + "narration FROM fact WHERE account_id=?"
+    + " AND (excluded_at IS NULL OR excluded_at='') ORDER BY id", [account]);
   // A manual account has no transactions yet. INSERT OR REPLACE keeps this
   // idempotent: adding the same account twice updates it instead of duplicating.
   store.createAccount = (a) => {
@@ -902,20 +993,6 @@ export function makeStore(SQLlib, save) {
       manualSuperseded: superseded.length };
   };
   // Dry run: what would an import add, correct, and what is already held? No writes.
-  store.planImport = (account, rows) => {
-    const usable = (rows || []).filter((r) => r.date || r.amount !== null);
-    const plan = dedupePlan(store.heldRows(account), usable);
-    // A row can be a correction rather than a new transaction: the same event
-    // is already held with a different running balance. The preview must count
-    // it, or "nothing to add" hides a real change.
-    const corrections = plan.updates ? plan.updates.filter(Boolean).length : 0;
-    return { rows: usable.length, held: plan.duplicates, correct: corrections,
-      missing: plan.insert.filter(Boolean).length,
-      missingRows: usable.filter((_, i) => plan.insert[i])
-        .map((r) => r.source_row || null).filter(Boolean),
-      suspectRows: usable.filter((r) => !r.date || r.amount === null)
-        .map((r) => r.source_row || null).filter(Boolean) };
-  };
   // The merged check: the account's held rows plus this file, through the same
   // planner importRows runs. Nothing is written. `breaks` is the count the
   // import will report; `breakRows` carries the day-level detail for the
@@ -939,6 +1016,9 @@ export function makeStore(SQLlib, save) {
   };
   store.searchFacts = (opts = {}) => {
     const f = factFilter(opts);
+    if (!opts.includeExcluded) {
+      f.clauses.push("(f.excluded_at IS NULL OR f.excluded_at='')");
+    }
     let where = f.clauses.length ? " WHERE " + f.clauses.join(" AND ") : "";
     const params = f.params.slice();
     if (opts.account) {
@@ -966,6 +1046,9 @@ export function makeStore(SQLlib, save) {
   // just the rows currently rendered, so it needs the full id list.
   store.factIds = (opts = {}) => {
     const f = factFilter(opts);
+    if (!opts.includeExcluded) {
+      f.clauses.push("(f.excluded_at IS NULL OR f.excluded_at='')");
+    }
     let where = f.clauses.length ? " WHERE " + f.clauses.join(" AND ") : "";
     const params = f.params.slice();
     if (opts.account) {
@@ -990,6 +1073,7 @@ export function makeStore(SQLlib, save) {
       + " (SELECT b.balance_paise FROM fact b WHERE b.account_id=f.account_id"
       + "  AND b.balance_paise IS NOT NULL ORDER BY b.txn_date DESC, b.id DESC LIMIT 1) AS closing"
       + " FROM fact f LEFT JOIN account a ON a.id=f.account_id"
+      + " WHERE (f.excluded_at IS NULL OR f.excluded_at='')"
       + " GROUP BY f.account_id ORDER BY f.account_id");
     const issues = new Map(all("SELECT account_id, COUNT(*) AS n FROM issue"
       + " WHERE state='open' AND kind='balance_break' GROUP BY account_id")
@@ -1011,7 +1095,7 @@ export function makeStore(SQLlib, save) {
     const facts = all("SELECT COUNT(*) AS n,"
       + " SUM(CASE WHEN amount_paise>0 THEN amount_paise ELSE 0 END) AS credits,"
       + " SUM(CASE WHEN amount_paise<0 THEN -amount_paise ELSE 0 END) AS debits"
-      + " FROM fact")[0] || {};
+      + " FROM fact WHERE (excluded_at IS NULL OR excluded_at='')")[0] || {};
     return { accounts, holdings, register, other, facts };
   };
   store.validation = () => {
@@ -1032,10 +1116,14 @@ export function makeStore(SQLlib, save) {
     const importRun = one("SELECT MAX(started_at) AS last_at,"
       + " SUM(rows_read) AS rows_read, SUM(rows_kept) AS rows_kept FROM import_run");
     const duplicates = one("SELECT COUNT(*) AS n FROM (SELECT txn_key FROM fact"
+      + " WHERE (excluded_at IS NULL OR excluded_at='')"
       + " GROUP BY txn_key HAVING COUNT(*) > 1)")?.n || 0;
-    const zeroAmounts = one("SELECT COUNT(*) AS n FROM fact WHERE amount_paise = 0")?.n || 0;
-    const futureDates = one("SELECT COUNT(*) AS n FROM fact WHERE txn_date > ?", [today])?.n || 0;
-    const range = one("SELECT MIN(txn_date) AS first_date, MAX(txn_date) AS last_date FROM fact");
+    const zeroAmounts = one("SELECT COUNT(*) AS n FROM fact"
+      + " WHERE (excluded_at IS NULL OR excluded_at='') AND amount_paise = 0")?.n || 0;
+    const futureDates = one("SELECT COUNT(*) AS n FROM fact"
+      + " WHERE (excluded_at IS NULL OR excluded_at='') AND txn_date > ?", [today])?.n || 0;
+    const range = one("SELECT MIN(txn_date) AS first_date, MAX(txn_date) AS last_date"
+      + " FROM fact WHERE (excluded_at IS NULL OR excluded_at='')");
     const register = all("SELECT category, COUNT(*) AS n,"
       + " SUM(CASE WHEN principal_paise IS NULL THEN 1 ELSE 0 END) AS no_principal,"
       + " SUM(CASE WHEN maturity_date IS NULL OR maturity_date='' THEN 1 ELSE 0 END) AS no_maturity,"
@@ -1070,10 +1158,13 @@ export function makeStore(SQLlib, save) {
     + " MIN(f.txn_date) first_date, MAX(f.txn_date) last_date,"
     + " (SELECT b.balance_paise - b.amount_paise FROM fact b"
     + "  WHERE b.account_id=f.account_id AND b.balance_paise IS NOT NULL"
+    + "  AND (b.excluded_at IS NULL OR b.excluded_at='')"
     + "  ORDER BY b.txn_date ASC, b.id ASC LIMIT 1) opening,"
     + " (SELECT b.balance_paise FROM fact b WHERE b.account_id=f.account_id"
-    + "  AND b.balance_paise IS NOT NULL ORDER BY b.txn_date DESC, b.id DESC LIMIT 1) closing"
-    + " FROM fact f GROUP BY f.account_id ORDER BY f.account_id");
+    + "  AND b.balance_paise IS NOT NULL AND (b.excluded_at IS NULL OR b.excluded_at='')"
+    + "  ORDER BY b.txn_date DESC, b.id DESC LIMIT 1) closing"
+    + " FROM fact f WHERE (f.excluded_at IS NULL OR f.excluded_at='')"
+    + " GROUP BY f.account_id ORDER BY f.account_id");
   store.listIssues = () => all(
     "SELECT i.id, i.kind, i.detail, i.state, i.account_id, i.fact_id,"
     + " a.label AS account, f.txn_date AS date, f.amount_paise AS amount,"
@@ -1081,6 +1172,47 @@ export function makeStore(SQLlib, save) {
     + " FROM issue i LEFT JOIN fact f ON f.id=i.fact_id"
     + " LEFT JOIN account a ON a.id=i.account_id"
     + " WHERE i.state='open' ORDER BY f.txn_date DESC, i.id DESC");
+  store.listIgnoredIssues = () => all(
+    "SELECT i.id, i.kind, i.detail, i.state, i.account_id, i.fact_id,"
+    + " a.label AS account, f.txn_date AS date, f.amount_paise AS amount,"
+    + " f.balance_paise AS balance"
+    + " FROM issue i LEFT JOIN fact f ON f.id=i.fact_id"
+    + " LEFT JOIN account a ON a.id=i.account_id"
+    + " WHERE i.state='ignored' ORDER BY f.txn_date DESC, i.id DESC");
+  // The rows hidden by the summary detector. They stay in the database, so
+  // Undo is a column write rather than a restore.
+  store.excludedFacts = (reason = "") => all(
+    "SELECT f.id, f.txn_date AS date, f.amount_paise AS amount,"
+    + " f.balance_paise AS balance, f.excluded_at, f.excluded_reason AS reason,"
+    + " f.account_id AS account,"
+    + " COALESCE(a.label, a.bank, f.account_id) AS account_label"
+    + " FROM fact f LEFT JOIN account a ON a.id=f.account_id"
+    + " WHERE f.excluded_at IS NOT NULL AND f.excluded_at<>''"
+    + (reason ? " AND f.excluded_reason=?" : "")
+    + " ORDER BY f.txn_date DESC, f.id DESC", reason ? [reason] : []);
+  store.includeFacts = (ids = []) => {
+    if (!ids.length) return 0;
+    const marks = ids.map(() => "?").join(",");
+    conn.run(`UPDATE fact SET excluded_at=NULL, excluded_reason=NULL`
+      + ` WHERE id IN (${marks})`, ids);
+    const changed = all("SELECT changes() AS n")[0]?.n || 0;
+    // Remember the owner's choice. The detector runs on every open, and a row
+    // the owner put back must not be hidden again.
+    const kept = keptSummaryIds(conn);
+    for (const id of ids) kept.add(Number(id));
+    conn.run("INSERT OR REPLACE INTO setting(key,value) VALUES(?,?)",
+      [SUMMARY_KEPT_KEY, JSON.stringify([...kept])]);
+    return changed;
+  };
+  store.excludeFacts = (ids = [], reason = SUMMARY_REASON) => {
+    if (!ids.length) return 0;
+    const marks = ids.map(() => "?").join(",");
+    conn.run(`UPDATE fact SET excluded_at=?, excluded_reason=?`
+      + ` WHERE id IN (${marks})`, [new Date().toISOString(), reason, ...ids]);
+    const changed = all("SELECT changes() AS n")[0]?.n || 0;
+    conn.run(`DELETE FROM issue WHERE state='open' AND fact_id IN (${marks})`, ids);
+    return changed;
+  };
   store.resolveIssue = (id, state) => {
     conn.run("UPDATE issue SET state=? WHERE id=?", [state, id]);
   };
@@ -1162,7 +1294,8 @@ export function makeStore(SQLlib, save) {
   // narration identify it; the extra copies are safe to drop.
   store.duplicateFacts = (accountId) => duplicateIds(all(
     "SELECT id, txn_date AS date, amount_paise AS amount, balance_paise AS balance,"
-    + " narration FROM fact WHERE account_id=? ORDER BY id", [accountId]));
+    + " narration FROM fact WHERE account_id=?"
+    + " AND (excluded_at IS NULL OR excluded_at='') ORDER BY id", [accountId]));
   // Live check: which rows do not follow from the row above them, in the order
   // the bank printed them.
   store.balanceBreaks = (accountId) => reconcileChain(chainRows(accountId)).issues;
@@ -1172,11 +1305,13 @@ export function makeStore(SQLlib, save) {
   // whose reverse still leaves a break, is left alone for the existing issues.
   const repairChainOrder = (accountId) => {
     const runs = all("SELECT DISTINCT run_id FROM fact WHERE account_id=?"
-      + " AND run_id IS NOT NULL ORDER BY run_id", [accountId]).map((r) => r.run_id);
+      + " AND run_id IS NOT NULL AND (excluded_at IS NULL OR excluded_at='')"
+      + " ORDER BY run_id", [accountId]).map((r) => r.run_id);
     let repaired = 0;
     for (const runId of runs) {
       const rows = all("SELECT id, txn_date AS date, amount_paise AS amount,"
         + " balance_paise AS balance FROM fact WHERE account_id=? AND run_id=?"
+        + " AND (excluded_at IS NULL OR excluded_at='')"
         + " ORDER BY COALESCE(chain_seq, source_row, id), id", [accountId, runId]);
       if (rows.length < 2) continue;
       if (reconcileChain(rows).issues.length === 0) continue;
@@ -1218,9 +1353,11 @@ export function makeStore(SQLlib, save) {
   store.reorderDay = (accountId, date) => {
     const rows = all("SELECT id, txn_date, amount_paise, balance_paise, narration, ref,"
       + " source_row, chain_seq, txn_key, run_id FROM fact WHERE account_id=? AND txn_date=?"
+      + " AND (excluded_at IS NULL OR excluded_at='')"
       + " ORDER BY COALESCE(chain_seq, source_row, id), id", [accountId, date]);
     if (rows.length < 2) return { fixed: false, reason: "only one row on this day" };
     const before = all("SELECT balance_paise FROM fact WHERE account_id=? AND txn_date<?"
+      + " AND (excluded_at IS NULL OR excluded_at='')"
       + " ORDER BY txn_date DESC, id DESC LIMIT 1", [accountId, date]);
     const previous = before.length ? before[0].balance_paise : null;
     const chains = (list) => {
@@ -1251,7 +1388,8 @@ export function makeStore(SQLlib, save) {
   };
   store.duplicateGroups = (accountId) => {
     const rows = all("SELECT id, txn_date, amount_paise, balance_paise, narration"
-      + " FROM fact WHERE account_id=? ORDER BY id", [accountId]);
+      + " FROM fact WHERE account_id=? AND (excluded_at IS NULL OR excluded_at='')"
+      + " ORDER BY id", [accountId]);
     const groups = new Map();
     for (const r of rows) {
       const key = [r.txn_date || "", r.amount_paise, normNarration(r.narration)].join("|");
@@ -1322,10 +1460,20 @@ export function makeStore(SQLlib, save) {
   };
   store.deleteAccount = (id) => {
     conn.run("DELETE FROM holding WHERE asset_id=?", [id]);
+    conn.run("DELETE FROM locker WHERE account_id=?", [id]);
     conn.run("DELETE FROM issue WHERE account_id=?", [id]);
     conn.run("DELETE FROM fact WHERE account_id=?", [id]);
     conn.run("DELETE FROM import_run WHERE account_id=?", [id]);
     conn.run("DELETE FROM account WHERE id=?", [id]);
+  };
+  // The whole database, not a page of it. Settings go too: the PAN salt, the
+  // bank-login vault, cost sources and acceptance answers all describe data that
+  // is being deleted, and leaving a salt behind with no rows is worse than a new
+  // one on the next write.
+  store.clearAll = () => {
+    conn.run("DELETE FROM fact; DELETE FROM import_run; DELETE FROM issue;"
+      + " DELETE FROM holding; DELETE FROM account; DELETE FROM locker;"
+      + " DELETE FROM setting;");
   };
   store.getSetting = (key) => all("SELECT value FROM setting WHERE key=?", [key])[0]?.value || null;
   store.setSetting = (key, value) => {
@@ -1334,7 +1482,8 @@ export function makeStore(SQLlib, save) {
   store.monthFlow = (since) => all(
     "SELECT SUM(CASE WHEN amount_paise>0 THEN amount_paise ELSE 0 END) inn,"
     + " SUM(CASE WHEN amount_paise<0 THEN -amount_paise ELSE 0 END) out,"
-    + " COUNT(*) n FROM fact WHERE txn_date >= ?", [since])[0]
+    + " COUNT(*) n FROM fact WHERE txn_date >= ?"
+    + " AND (excluded_at IS NULL OR excluded_at='')", [since])[0]
     || { inn: 0, out: 0, n: 0 };
   store.monthlyFlows = (limit = 36) => all(
     "SELECT substr(txn_date,1,7) AS month,"
@@ -1342,9 +1491,11 @@ export function makeStore(SQLlib, save) {
     + " SUM(CASE WHEN amount_paise<0 THEN -amount_paise ELSE 0 END) out,"
     + " COUNT(*) n FROM fact"
     + " WHERE txn_date IS NOT NULL AND txn_date<>'' AND length(txn_date)>=7"
+    + " AND (excluded_at IS NULL OR excluded_at='')"
     + " GROUP BY month ORDER BY month DESC LIMIT ?", [limit]);
   store.summary = () => ({
-    facts: all("SELECT COUNT(*) n FROM fact")[0]?.n || 0,
+    facts: all("SELECT COUNT(*) n FROM fact"
+      + " WHERE (excluded_at IS NULL OR excluded_at='')")[0]?.n || 0,
     runs: all("SELECT COUNT(*) n FROM import_run")[0]?.n || 0,
     accounts: all("SELECT COUNT(*) n FROM account")[0]?.n || 0,
     issues: all("SELECT COUNT(*) n FROM issue WHERE state='open'")[0]?.n || 0,
@@ -1459,6 +1610,7 @@ export function makeStore(SQLlib, save) {
   store.deleteLocker = (id) => conn.run("DELETE FROM locker WHERE id=?", [id]);
   store.lockerPayments = (accountId) => all(
     "SELECT txn_date, amount_paise, narration FROM fact WHERE account_id=?"
+    + " AND (excluded_at IS NULL OR excluded_at='')"
     + " AND amount_paise < 0 AND (LOWER(narration) LIKE '%locker%'"
     + " OR LOWER(narration) LIKE '%safe deposit%') ORDER BY txn_date DESC", [accountId]);
   return store;
@@ -1700,11 +1852,15 @@ export async function listAccounts() {
     + "   FROM holding h WHERE h.asset_id=a.id) AS holdings_priced_count,"
     + " (SELECT COUNT(*) FROM holding h WHERE h.asset_id=a.id"
     + `   AND ${HOLDING_LIVE_SQL}) AS holdings_count,`
-    + " (SELECT COUNT(*) FROM fact f WHERE f.account_id=a.id) AS facts,"
+    + " (SELECT COUNT(*) FROM fact f WHERE f.account_id=a.id"
+    + "   AND (f.excluded_at IS NULL OR f.excluded_at='')) AS facts,"
     + " (SELECT f.balance_paise FROM fact f WHERE f.account_id=a.id AND f.balance_paise IS NOT NULL"
+    + "  AND (f.excluded_at IS NULL OR f.excluded_at='')"
     + "  ORDER BY f.txn_date DESC, f.id DESC LIMIT 1) AS balance,"
-    + " (SELECT MIN(f.txn_date) FROM fact f WHERE f.account_id=a.id) AS first_date,"
-    + " (SELECT MAX(f.txn_date) FROM fact f WHERE f.account_id=a.id) AS last_date"
+    + " (SELECT MIN(f.txn_date) FROM fact f WHERE f.account_id=a.id"
+    + "   AND (f.excluded_at IS NULL OR f.excluded_at='')) AS first_date,"
+    + " (SELECT MAX(f.txn_date) FROM fact f WHERE f.account_id=a.id"
+    + "   AND (f.excluded_at IS NULL OR f.excluded_at='')) AS last_date"
     + " FROM account a ORDER BY a.id");
 }
 
@@ -1746,6 +1902,7 @@ export async function accountDetail(id, opts = {}) {
   const account = browserStore.query("SELECT * FROM account WHERE id=?", [id])[0] || null;
   const f = factFilter(opts);
   const where = ["f.account_id=?"].concat(f.clauses);
+  if (!opts.includeExcluded) where.push("(f.excluded_at IS NULL OR f.excluded_at='')");
   const params = [id].concat(f.params);
   const { limit, offset } = pageOf(opts);
   const order = factOrder(opts);
@@ -1786,7 +1943,8 @@ export async function recentTransactions(limit = 200) {
   return browserStore.query(
     "SELECT f.txn_date AS date, f.account_id AS account, f.narration AS description,"
     + " f.amount_paise AS amount, f.balance_paise AS balance"
-    + " FROM fact f ORDER BY f.txn_date DESC, f.id DESC LIMIT ?", [limit]);
+    + " FROM fact f WHERE (f.excluded_at IS NULL OR f.excluded_at='')"
+    + " ORDER BY f.txn_date DESC, f.id DESC LIMIT ?", [limit]);
 }
 
 export async function getSetting(key) {
@@ -1861,6 +2019,30 @@ export async function listIssues() {
   if (!browserStore) await openDb();
   return browserStore.listIssues();
 }
+
+export async function excludedFacts(reason = "") {
+  if (!browserStore) await openDb();
+  return browserStore.excludedFacts(reason);
+}
+
+export async function listIgnoredIssues() {
+  if (!browserStore) await openDb();
+  return browserStore.listIgnoredIssues();
+}
+
+export async function includeFacts(ids = []) {
+  if (!browserStore) await openDb();
+  const n = browserStore.includeFacts(ids);
+  if (n) await browserStore.save();
+  return n;
+}
+
+export async function excludeFacts(ids = [], reason) {
+  if (!browserStore) await openDb();
+  const n = browserStore.excludeFacts(ids, reason);
+  if (n) await browserStore.save();
+  return n;
+}
 export async function listLockers(accountId) {
   if (!browserStore) await openDb();
   return browserStore.listLockers(accountId);
@@ -1906,11 +2088,6 @@ export async function resolveIssueIds(ids, state) {
 export async function query(sql, params = []) {
   if (!browserStore) await openDb();
   return browserStore.query(sql, params);
-}
-
-export async function planImport(account, rows) {
-  if (!browserStore) await openDb();
-  return browserStore.planImport(account, rows);
 }
 
 export async function previewImport(account, rows, opts = {}) {
@@ -2341,9 +2518,7 @@ export async function eraseDb() {
 
 export async function clearAll() {
   if (!browserStore) await openDb();
-  const con = browserStore.raw();
-  con.run("DELETE FROM fact; DELETE FROM import_run; DELETE FROM issue;"
-    + " DELETE FROM holding; DELETE FROM account;");
+  browserStore.clearAll();
   await browserStore.save();
   noteData(false);
   return true;
@@ -2359,8 +2534,7 @@ export async function importRows(account, rows, opts = {}) {
 
 export async function resetDb() {
   if (!browserStore) await openDb();
-  browserStore.raw().run("DELETE FROM fact; DELETE FROM import_run; DELETE FROM issue;"
-    + " DELETE FROM holding; DELETE FROM account;");
+  browserStore.clearAll();
   await browserStore.save();
 }
 

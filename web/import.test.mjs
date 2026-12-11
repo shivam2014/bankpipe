@@ -283,20 +283,20 @@ test("newest-first and oldest-first same-day files import to the same ledger", a
 test("re-importing a real statement changes no rows and the plan says so", async () => {
   const store = await newStore();
   const p = parseStatement(fixtureRows("scb-savings-2026-10.csv"));
-  const before = store.planImport("scb", p.rows);
-  assert.equal(before.rows, 13);
-  assert.equal(before.missing, 13);
-  assert.equal(before.held, 0);
-  assert.equal(before.correct, 0);
+  const before = store.previewImport("scb", p.rows);
+  assert.equal(before.insert.length, 13);
+  assert.equal(before.inserted, 13);
+  assert.equal(before.duplicates, 0);
+  assert.equal(before.corrected, 0);
 
   const first = store.importRows("scb", chronological(p));
   assert.equal(first.inserted, 13);
 
-  const after = store.planImport("scb", p.rows);
-  assert.equal(after.rows, 13);
-  assert.equal(after.missing, 0);
-  assert.equal(after.held, 13);
-  assert.equal(after.correct, 0);
+  const after = store.previewImport("scb", p.rows);
+  assert.equal(after.insert.length, 13);
+  assert.equal(after.inserted, 0);
+  assert.equal(after.duplicates, 13);
+  assert.equal(after.corrected, 0);
 
   const again = store.importRows("scb", chronological(p));
   assert.equal(again.inserted, 0);
@@ -318,11 +318,11 @@ test("an overlapping file adds only the days it does not already hold", async ()
     { date: "2024-04-05", amount: 1000, balance: 93500, description: "B5" },
   ];
   store.importRows("overlap", fileA);
-  const plan = store.planImport("overlap", fileB);
-  assert.equal(plan.rows, 4);
-  assert.equal(plan.held, 2);
-  assert.equal(plan.missing, 2);
-  assert.equal(plan.correct, 0);
+  const plan = store.previewImport("overlap", fileB);
+  assert.equal(plan.insert.length, 4);
+  assert.equal(plan.duplicates, 2);
+  assert.equal(plan.inserted, 2);
+  assert.equal(plan.corrected, 0);
   const res = store.importRows("overlap", fileB);
   assert.equal(res.inserted, 2);
   assert.equal(res.duplicates, 2);
@@ -355,11 +355,11 @@ test("the same event from another file corrects the balance instead of duplicati
   const first = { date: "2026-08-14", amount: -283384, balance: 8296611,
     description: "IN3OT NOSTRO" };
   store.importRows("correct", [first]);
-  const plan = store.planImport("correct", [{ ...first, balance: 31000018 }]);
-  assert.equal(plan.rows, 1);
-  assert.equal(plan.missing, 0);
-  assert.equal(plan.held, 0);
-  assert.equal(plan.correct, 1);
+  const plan = store.previewImport("correct", [{ ...first, balance: 31000018 }]);
+  assert.equal(plan.insert.length, 1);
+  assert.equal(plan.inserted, 0);
+  assert.equal(plan.duplicates, 0);
+  assert.equal(plan.corrected, 1);
 
   const res = store.importRows("correct", [{ ...first, balance: 31000018 }]);
   assert.equal(res.inserted, 0);
@@ -376,13 +376,13 @@ test("two genuinely identical rows in one file both import once", async () => {
     { date: "2024-04-01", amount: -500, balance: 500, description: "FEE" },
     { date: "2024-04-01", amount: -500, balance: 500, description: "FEE" },
   ];
-  assert.equal(store.planImport("twins", rows).missing, 2);
+  assert.equal(store.previewImport("twins", rows).inserted, 2);
   assert.equal(store.importRows("twins", rows).inserted, 2);
   assert.equal(store.importRows("twins", rows).inserted, 0);
   assert.equal(store.summary().facts, 2);
 });
 
-test("the plan counts readable rows and exposes unreadable ones instead of dropping them", async () => {
+test("the plan counts readable rows and keeps the undated one visible", async () => {
   const store = makeStore(SQL, null);
   await store.open();
   const rows = [
@@ -390,12 +390,11 @@ test("the plan counts readable rows and exposes unreadable ones instead of dropp
     { date: "", amount: -200, balance: 700, description: "NO DATE", source_row: 3 },
     { date: "", amount: null, balance: null, description: "TOTALS", source_row: 4 },
   ];
-  const plan = store.planImport("suspect", rows);
-  assert.equal(plan.rows, 2);
-  assert.equal(plan.missing, 2);
-  assert.equal(plan.held, 0);
-  assert.deepEqual(plan.suspectRows, [3]);
-  assert.deepEqual(plan.missingRows, [2, 3]);
+  const plan = store.previewImport("suspect", rows);
+  assert.equal(plan.insert.length, 2, "the two readable rows are planned");
+  assert.equal(plan.inserted, 2);
+  assert.equal(plan.duplicates, 0);
+  assert.equal(plan.noDate, 1, "the undated row is counted, not dropped");
 });
 
 // ---------------------------------------------------------------------------
@@ -588,9 +587,9 @@ test("importing into the wrong account does not dedupe against another account",
     { date: "2024-04-03", amount: -25000, balance: 925000, description: "C" },
   ];
   store.importRows("right", rows);
-  const plan = store.planImport("wrong", rows);
-  assert.equal(plan.held, 0);
-  assert.equal(plan.missing, 3);
+  const plan = store.previewImport("wrong", rows);
+  assert.equal(plan.duplicates, 0);
+  assert.equal(plan.inserted, 3);
   const res = store.importRows("wrong", rows);
   assert.equal(res.inserted, 3);
   assert.equal(store.heldRows("right").length, 3);
@@ -610,9 +609,9 @@ test("delete-all clears rows and their review items, and a re-import restores on
   assert.equal(store.deleteAllFacts("delete-me"), 2);
   assert.equal(store.summary().facts, 0);
   assert.equal(store.summary().issues, 0);
-  const plan = store.planImport("delete-me", broken);
-  assert.equal(plan.missing, 2);
-  assert.equal(plan.held, 0);
+  const plan = store.previewImport("delete-me", broken);
+  assert.equal(plan.inserted, 2);
+  assert.equal(plan.duplicates, 0);
 
   const res = store.importRows("delete-me", broken);
   assert.equal(res.inserted, 2);

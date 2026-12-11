@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 
 import { listAccounts, listHoldings, makeStore, replaceHoldings,
   updateAccount, useDemoStore } from "./db.js";
-import { accountFieldState, applyBrokerStatement, mergeRowsFromPlan,
+import { accountFieldState, mergeRowsFromPlan,
   nextAccountMeta, planMerge, provisionalMeta } from "./import-flow.js";
 import { casReplacePlan } from "./cas-apply.js";
 import { isoDay } from "./dates.js";

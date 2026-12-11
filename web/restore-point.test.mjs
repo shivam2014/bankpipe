@@ -189,30 +189,24 @@ test("a locker delete is refused without a restore point", async () => {
   assert.equal(store.listLockers("bank-1").length, 0);
 });
 
-// The clear writer calls the same statement db.js clearAll runs. That export
-// reads the browser store, so the test supplies the statement.
-function withClear(store) {
-  store.clearAll = async () => {
-    store.raw().run("DELETE FROM fact; DELETE FROM import_run; DELETE FROM issue;"
-      + " DELETE FROM holding; DELETE FROM account;");
-  };
-  return store;
-}
-
 test("clearing the database is refused without a restore point", async () => {
-  const blocked = failSnapshot(withClear(await seeded()));
+  const blocked = failSnapshot(await seeded());
   const error = await refusal(
     clearDatabaseSafely(blocked, "Before clearing the database"));
   assert.ok(isRestorePointError(error));
   assert.equal(blocked.listHoldings("demat-1").length, 3);
 
-  const store = withClear(await seeded());
+  const store = await seeded();
+  store.saveLocker({ account_id: "bank-1", number: "L-1", contents: "Gold" });
+  store.setSetting("pan.salt", "abc");
   const calls = recordSnapshot(store);
   recordMethod(store, "clearAll", calls);
   await clearDatabaseSafely(store, "Before clearing the database");
   assert.deepEqual(calls, ["snapshot Before clearing the database", "clearAll"]);
   assert.equal(accountIds(store).length, 0);
   assert.equal(store.listHoldings("demat-1").length, 0);
+  assert.equal(store.listLockers("bank-1").length, 0, "the clear writer deletes lockers");
+  assert.equal(store.getSetting("pan.salt"), null, "the clear writer deletes settings");
 });
 
 test("the duplicates merge is refused without a restore point and saves one before the rows", async () => {

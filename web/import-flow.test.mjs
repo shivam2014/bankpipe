@@ -7,7 +7,7 @@ import { detectImportFile, snapshotAsOf, compareAsOf, parseTradebook,
   planImportChains, movementGate, statementAccounts, movementAccountGap,
   importWarningDigest, dedupeImportFiles, duplicateFileLabel, brokerDematAccounts,
   importNoWorkCopy, nextAccountMeta, importAccountSummary, planNetChange,
-  applyBrokerStatement, matchPayoutAccount } from "./import-flow.js";
+  matchPayoutAccount } from "./import-flow.js";
 import { casReplacePlan } from "./cas-apply.js";
 import { casRoute } from "./cas.js";
 import { parseZerodhaHoldings } from "./zerodha.js";
@@ -1091,7 +1091,7 @@ test("a trade the portfolio report already lists is added once", () => {
     "the portfolio row and the trade are one 3-unit buy");
 });
 
-test("a dated broker trade opens a new position after the snapshot", () => {
+test("a broker tradebook alone is not a position; the holdings row is the statement", () => {
   const existing = {
     identity: { source: "cas", asOf: "2026-10-31" },
     snapshot: { source: "cas", asOf: "2026-10-31" },
@@ -1099,23 +1099,20 @@ test("a dated broker trade opens a new position after the snapshot", () => {
     cost: { source: "", asOf: "", manual: false },
     holdings: [],
   };
-  const incoming = { kind: "motilal", label: "Motilal", asOf: "2026-11-10",
-    trades: [{ isin: isin(1), label: "TEST BOND", date: "2026-11-04",
-      quantity: 3, pricePaise: 10000 }] };
-  const out = applyBrokerStatement({ incoming, existing, today: "2026-12-04" });
-  assert.equal(out.mode, "trades");
-  assert.equal(out.rows.length, 1, "the buy is not dropped for want of a matching row");
-  assert.equal(out.rows[0].quantity, 3);
-  assert.equal(out.rows[0].as_of, "2026-11-04");
-  assert.equal(out.rows[0].cost_paise, 30000);
-  const again = applyBrokerStatement({
-    incoming,
-    existing: { ...existing, snapshot: { source: "cas", asOf: out.lastDate },
-      holdings: out.rows },
-    today: "2026-12-04",
-  });
-  assert.equal(again.trades, 0, "a repeat does not apply the trade twice");
-  assert.equal(again.rows[0].quantity, 3);
+  const trade = { isin: isin(1), label: "TEST BOND", date: "2026-11-04",
+    type: "BUY", quantity: 3, pricePaise: 10000 };
+  const alone = planMerge({ incoming: { kind: "motilal", label: "Motilal",
+    asOf: "2026-11-10", rows: [], trades: [trade] }, existing, today: "2026-12-04" });
+  assert.equal(alone.summary.added, 0,
+    "a broker trade view does not open a position on its own");
+  const plan = planMerge({ incoming: { kind: "motilal", label: "Motilal",
+    asOf: "2026-11-10",
+    rows: [{ isin: isin(1), label: "TEST BOND", category: "bond", quantity: 3,
+      valuePaise: null, costPaise: 30000, purchaseDate: "2026-11-04" }],
+    trades: [trade] }, existing, today: "2026-12-04" });
+  assert.equal(plan.summary.added, 1);
+  assert.equal(plan.decisions[0].next.quantity, 3);
+  assert.equal(plan.decisions[0].next.costPaise, 30000);
 });
 
 test("a legacy DigiFinn date never outranks a real custody report", () => {

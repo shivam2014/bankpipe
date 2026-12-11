@@ -44,8 +44,8 @@ failure fails the docs check. `render.mjs --check` fails on a stale SVG or an SV
 `generate.mjs` reads the code and writes five files:
 
 - `diagrams/schema-ledger.mmd` and `diagrams/schema-assets.mmd`, parsed from the `SCHEMA`
-  string plus the columns `migrate()` adds. A new table, a new foreign key or a new
-  migrated column fails the check until the generator is told about it.
+  string plus the columns the ordered migrations add. A new table, a new foreign key or a
+  new migrated column fails the check until the generator is told about it.
 - `diagrams/modules.mmd`, from the imports among the ten core modules.
 - `generated/routes.md`, from the route switches in `web/server.mjs`,
   `worker/src/index.js` and `scripts/pages/_worker.js`. A new route fails until it has a

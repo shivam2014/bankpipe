@@ -3,12 +3,15 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { makeStore, showDeleteAll, verifySealedDb } from "./db.js";
+import * as dbModule from "./db.js";
 import { sealBytes } from "./dbatrest.js";
 import { applyCasEvents, casApplyRows, casEventKey } from "./cas-apply.js";
 import { mergeRowsFromPlan, planMerge } from "./import-flow.js";
+import * as importFlowModule from "./import-flow.js";
 import { bondHoldingPatch } from "./bond-holding.js";
 import { adoptionReset } from "./holdings.js";
 import { bondAnalytics, bondMaturity } from "./bonds.js";
+import { summaryNotice, SUMMARY_REASON } from "./excluded.js";
 
 const require = createRequire(import.meta.url);
 const initSqlJs = require("./vendor/sql-wasm.js");
@@ -150,6 +153,86 @@ test("an older database gains the asset columns on open", async () => {
   assert.equal(rows[1].category, "demat");
   assert.deepEqual(store.query("SELECT value_paise FROM account").map((r) => r.value_paise),
     [null, null]);
+  assert.ok(store.query("PRAGMA user_version")[0].user_version > 0,
+    "the database records the schema version it was migrated to");
+});
+
+test("a versioned migration runs once, not on every open", async () => {
+  const old = new SQL.Database();
+  old.run("CREATE TABLE account(id TEXT PRIMARY KEY, label TEXT, bank TEXT, number TEXT,"
+    + " holder TEXT, city TEXT, type TEXT, meta TEXT)");
+  old.run("INSERT INTO account(id,label,type,meta) VALUES('hdfc','HDFC','savings',?)",
+    [JSON.stringify({ demat: "9990001" })]);
+  const first = makeStore(SQL, null);
+  await first.open(old.export());
+  const version = first.query("PRAGMA user_version")[0].user_version;
+  const migrated = JSON.parse(first.query("SELECT meta FROM account")[0].meta);
+  assert.equal(migrated.demat, undefined, "the old identity key moved out of meta.demat");
+  assert.equal(migrated.ucid, "9990001");
+  // Put the old key back. A second open that re-ran the backfill would move it
+  // again; the version marker must leave it alone.
+  first.raw().run("UPDATE account SET meta=? WHERE id='hdfc'",
+    [JSON.stringify({ demat: "9990001" })]);
+  const second = makeStore(SQL, null);
+  await second.open(first.exportBytes());
+  const kept = JSON.parse(second.query("SELECT meta FROM account")[0].meta);
+  assert.equal(kept.demat, "9990001", "the once-only backfill did not run again");
+  assert.equal(second.query("PRAGMA user_version")[0].user_version, version);
+});
+
+test("a summary row is hidden on open, absent from every total, and Undo restores it", async () => {
+  const first = makeStore(SQL, null);
+  await first.open();
+  first.createAccount({ id: "bank", label: "Bank", category: "bank", type: "savings" });
+  first.importRows("bank", [
+    { date: "2026-01-01", amount: 100000, balance: 1100000, description: "SALARY CR" },
+    { date: "2026-01-02", amount: -20000, balance: 1080000, description: "UPI MERCHANT" },
+  ]);
+  first.raw().run("INSERT INTO fact(account_id,txn_date,amount_paise,balance_paise,"
+    + " narration,source_row,chain_seq) VALUES('bank','2027-01-01',1080000,1090000,'',9,9)");
+  first.raw().run("INSERT INTO fact(account_id,txn_date,amount_paise,balance_paise,"
+    + " narration,source_row,chain_seq) VALUES('bank','2027-01-02',1100000,1200000,'',10,10)");
+  // A second account proves a narrated future row is kept. It is the newest
+  // narrated row in its own account, so the bad rows above are still after
+  // their account's newest row.
+  first.createAccount({ id: "other", label: "Other", category: "bank", type: "savings" });
+  first.importRows("other", [
+    { date: "2026-02-01", amount: 100000, balance: 1100000, description: "OPENING" },
+  ]);
+  first.raw().run("INSERT INTO fact(account_id,txn_date,amount_paise,balance_paise,"
+    + " narration,source_row,chain_seq) VALUES('other','2027-01-03',1100000,2100000,'A REAL CR',11,11)");
+  first.raw().run("PRAGMA user_version = 2");
+
+  const store = makeStore(SQL, null);
+  await store.open(first.exportBytes());
+  const hidden = store.excludedFacts(SUMMARY_REASON);
+  assert.equal(hidden.length, 2, "the two summary rows are hidden");
+  assert.equal(summaryNotice(hidden.length),
+    "2 rows that look like statement summaries were hidden. They broke the balance chain.");
+  assert.equal(store.summary().facts, 4, "the totals count the live rows only");
+  assert.equal(store.searchFacts({}).totals.n, 4, "the ledger lists the live rows only");
+  assert.equal(store.searchFacts({ from: "2027-01-01", to: "2027-01-31" }).totals.n, 1,
+    "the Day view shows only the narrated future row");
+  assert.equal(store.searchFacts({ includeExcluded: true }).totals.n, 6,
+    "the hidden rows are still available to the hidden view");
+  assert.equal(store.balanceBreaks("bank").length, 0,
+    "the hidden rows no longer break the reconcile chain");
+  assert.equal(store.listIssues().length, 0, "their balance issues are gone");
+  assert.equal(store.appAudit().accounts.find((a) => a.account_id === "bank").n, 2,
+    "the audit counts live rows");
+  assert.equal(store.monthFlow("2027-01-01").n, 1,
+    "cash flow ignores the hidden rows and keeps the narrated one");
+
+  assert.equal(store.includeFacts(hidden.map((row) => row.id)), 2);
+  assert.equal(store.excludedFacts().length, 0, "Undo unmarks every hidden row");
+  assert.equal(store.summary().facts, 6);
+  assert.equal(store.searchFacts({}).totals.n, 6);
+  assert.ok(store.balanceBreaks("bank").length > 0,
+    "Undo brings the balance break back with the row");
+  const reopened = makeStore(SQL, null);
+  await reopened.open(store.exportBytes());
+  assert.equal(reopened.excludedFacts().length, 0,
+    "a row the owner put back is not hidden again on the next open");
 });
 
 test("an older database gains the import receipt columns on open", async () => {
@@ -294,16 +377,68 @@ test("an asset can carry a category, a manual value and notes", async () => {
   assert.equal(row.notes, "22k, two chains");
 });
 
-test("deleting an asset removes its facts and issues, not other assets", async () => {
+test("deleting an asset removes its facts, issues and lockers, not other assets", async () => {
   const store = makeStore(SQL, null);
   await store.open();
   store.importRows("hdfc", rows);
   store.importRows("icici", rows);
+  store.createAccount({ id: "bob", label: "BOB", category: "bank", type: "savings" });
+  store.saveLocker({ account_id: "hdfc", number: "L-1", contents: "Gold" });
+  store.saveLocker({ account_id: "icici", number: "L-2", contents: "Papers" });
+  store.setSetting("pan.salt", "abc");
   assert.equal(store.summary().facts, 6);
   store.deleteAccount("hdfc");
   assert.equal(store.summary().facts, 3);
-  assert.equal(store.summary().accounts, 1);
-  assert.equal(store.query("SELECT id FROM account")[0].id, "icici");
+  assert.equal(store.summary().accounts, 2);
+  assert.equal(store.query("SELECT id FROM account ORDER BY id")[0].id, "bob");
+  assert.equal(store.listLockers("hdfc").length, 0, "the deleted account's locker goes with it");
+  assert.equal(store.listLockers("icici").length, 1, "another account's locker stays");
+  assert.equal(store.getSetting("pan.salt"), "abc", "a global setting is not an account row");
+});
+
+test("clearing every row removes lockers and saved settings", async () => {
+  const store = makeStore(SQL, null);
+  await store.open();
+  store.importRows("hdfc", rows);
+  store.createAccount({ id: "bob", label: "BOB", category: "bank", type: "savings" });
+  store.saveLocker({ account_id: "bob", number: "L-1", contents: "Gold" });
+  store.setSetting("pan.salt", "abc");
+  store.setSetting("credentials.v1", "ciphertext");
+  store.clearAll();
+  assert.equal(store.summary().accounts, 0);
+  assert.equal(store.summary().facts, 0);
+  assert.equal(store.query("SELECT COUNT(*) AS n FROM locker")[0].n, 0);
+  assert.equal(store.query("SELECT COUNT(*) AS n FROM setting")[0].n, 0);
+});
+
+test("the clear and re-import dialogs name the lockers, settings and vault they clear", () => {
+  const source = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+  const clear = source.slice(source.indexOf('if (!confirm("Clear the current database?'),
+    source.indexOf("const store = await bpStoreModule();", source.indexOf(
+      'if (!confirm("Clear the current database?')));
+  assert.match(clear, /locker/i);
+  assert.match(clear, /setting/i);
+  assert.match(clear, /vault/i);
+  const reimport = source.slice(source.indexOf("This clears every account"),
+    source.indexOf("</div>", source.indexOf("This clears every account")));
+  assert.match(reimport, /locker/i);
+  assert.match(reimport, /vault/i);
+  assert.doesNotMatch(reimport, /vault are kept/,
+    "the dialog cannot keep a vault the clear writer deletes");
+});
+
+test("Home shows the hidden-row notice and offers Undo", () => {
+  const source = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+  const home = source.slice(source.indexOf("async function renderRealHome"),
+    source.indexOf("async function renderGaps"));
+  assert.match(home, /summaryHiddenCard\(hiddenSummary\)/,
+    "the notice is painted on Home");
+  assert.match(home, /SUMMARY_NOTICE_KEY/,
+    "dismissing the notice is remembered");
+  assert.match(source, /window\.bpSummaryUndo = async/,
+    "the notice can undo the hidden rows");
+  assert.match(source, /ignored: renderIgnored/,
+    "the hidden rows have their own view");
 });
 
 test("financial fields survive a round trip", async () => {
@@ -1859,4 +1994,15 @@ test("erasing the browser deletes the database file, not only its rows", () => {
   assert.match(body, /idbDelete\(DB_KEY\)/, "the blob is deleted");
   assert.match(body, /lockDb\(\)/, "the in-memory connection is dropped");
   assert.match(body, /noteData\(false\)/, "the has-data flag is cleared");
+});
+
+test("the old bank planner and the test-only trade planner are gone", async () => {
+  assert.equal("planImport" in dbModule, false,
+    "db.js no longer exports a second bank planner");
+  assert.equal("applyBrokerStatement" in importFlowModule, false,
+    "import-flow.js no longer exports the trade planner only tests called");
+  const store = makeStore(SQL, null);
+  await store.open();
+  assert.equal("planImport" in store, false,
+    "the store plans an import through previewImport and importRows only");
 });

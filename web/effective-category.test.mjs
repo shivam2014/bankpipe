@@ -28,6 +28,13 @@ const paddedDemat = (over = {}) => ({
   subtype: "equity", number: BO, ...over,
 });
 
+// Rows here are written raw, the way an older build left them. Marking the
+// bytes as version 0 runs the ordered migration on the reopen under test.
+function legacyBytes(store) {
+  store.raw().run("PRAGMA user_version = 0");
+  return store.exportBytes();
+}
+
 test("a padded FD keeps its class and term value through the normalisation",
   async () => {
     const first = makeStore(SQL, null);
@@ -45,7 +52,7 @@ test("a padded FD keeps its class and term value through the normalisation",
     const beforeValue = assetValue(before).paise;
 
     const store = makeStore(SQL, null);
-    await store.open(first.exportBytes());
+    await store.open(legacyBytes(first));
     const after = store.query("SELECT * FROM account WHERE id='pad-fd'")[0];
     assert.equal(after.category, "fd", "the category is trimmed on open");
     assert.equal(after.type, "fd", "the type is trimmed on open");
@@ -68,7 +75,7 @@ test("a padded demat derives its ids on reopen", async () => {
     .bo_id, null, "the row starts without ids");
 
   const store = makeStore(SQL, null);
-  await store.open(first.exportBytes());
+  await store.open(legacyBytes(first));
   const row = store.query("SELECT * FROM account WHERE id='pad-demat-ids'")[0];
   assert.equal(row.category, "demat", "the category is trimmed and lowercased");
   assert.equal(row.bo_id, BO, "a padded demat derives its BO ID");
@@ -188,7 +195,7 @@ test("a padded mutual fund subtype is a fund", async () => {
     + " VALUES('padded-fund-old','Fund','demat','mutual fund',"
     + "' Mutual Fund ','123456')");
   const reopened = makeStore(SQL, null);
-  await reopened.open(old.exportBytes());
+  await reopened.open(legacyBytes(old));
   const row = reopened.query("SELECT * FROM account WHERE id='padded-fund-old'")[0];
   assert.equal(row.subtype, "mutual fund", "the open trims and lowercases");
   assert.equal(isFundAccount(row), true);
@@ -200,7 +207,7 @@ test("a stored category alias is mapped for the raw report SQL", async () => {
   first.raw().run("INSERT INTO account(id,label,category,type,subtype,value_paise)"
     + " VALUES('register-bond-alias','Bond','bond','bond','bond',100000)");
   const store = makeStore(SQL, null);
-  await store.open(first.exportBytes());
+  await store.open(legacyBytes(first));
 
   const row = store.query("SELECT * FROM account WHERE id='register-bond-alias'")[0];
   assert.equal(row.category, "bonds", "the alias is stored as its class");
@@ -228,7 +235,7 @@ test("an insurance row the old fill left in other reopens as insurance",
     assert.equal(assetValue(before).paise, 100000, "Other reads the manual value");
 
     const store = makeStore(SQL, null);
-    await store.open(first.exportBytes());
+    await store.open(legacyBytes(first));
     for (const id of ["old-insurance", "old-policy"]) {
       const row = store.query("SELECT * FROM account WHERE id=?", [id])[0];
       assert.equal(row.category, "insurance", `${id} reopens as insurance`);
@@ -253,7 +260,7 @@ test("an unknown category folds to its type's class", async () => {
   }
 
   const store = makeStore(SQL, null);
-  await store.open(first.exportBytes());
+  await store.open(legacyBytes(first));
   for (const [type, expected] of types) {
     const row = store.query("SELECT * FROM account WHERE id=?", [`unknown-${type}`])[0];
     assert.equal(row.category, expected, `${type} folds to ${expected}`);
@@ -270,7 +277,7 @@ test("a folded FD keeps its value", async () => {
     + "'2025-01-01','2028-01-01')");
 
   const store = makeStore(SQL, null);
-  await store.open(first.exportBytes());
+  await store.open(legacyBytes(first));
   const row = store.query("SELECT * FROM account WHERE id='unknown-fd-value'")[0];
   assert.equal(row.category, "fd");
   const section = assetSections([row]).find((item) => item.id === "fd");
@@ -286,7 +293,7 @@ test("a folded row's manual snapshot is taken under the new key", async () => {
     + " VALUES('ppf-manual','PPF','OWNER','ppf','fd','fd','99990071842')");
 
   const store = makeStore(SQL, null);
-  await store.open(first.exportBytes());
+  await store.open(legacyBytes(first));
   const row = store.query("SELECT * FROM account WHERE id='ppf-manual'")[0];
   assert.equal(row.category, "fd");
   const snapshot = manualSnapshot([row]);
@@ -303,7 +310,7 @@ test("an unknown category becomes other and stays through an edit", async () => 
     + " VALUES('ppf-old','PPF','ppf','ppf','ppf',500000)");
 
   const store = makeStore(SQL, null);
-  await store.open(first.exportBytes());
+  await store.open(legacyBytes(first));
   const row = store.query("SELECT * FROM account WHERE id='ppf-old'")[0];
   assert.equal(row.category, "other", "the open maps ppf to other");
 

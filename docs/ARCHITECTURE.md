@@ -78,7 +78,8 @@ Code: [`web/parse.js`](../web/parse.js), [`web/ledger.js`](../web/ledger.js),
 
 The two diagrams below are generated from `web/db.js`. They show primary keys, foreign
 keys, unique keys and the fields that carry the business meaning. Every column, including
-the ones `migrate()` adds in place, is in [`web/db.js`](../web/db.js).
+the ones the ordered migrations add in place, is in [`web/db.js`](../web/db.js).
+`PRAGMA user_version` names the last migration applied, so each backfill runs once.
 
 ![Ledger tables: accounts, facts, import runs and issues](./diagrams/schema-ledger.svg)
 
@@ -92,7 +93,9 @@ Invariants:
 - `source_row` is the physical line in the file, while `chain_seq` is the position in the
   running-balance chain;
 - issues are re-derived on re-check, while accepted and ignored decisions are preserved;
-- `import_run` records which file produced which rows.
+- `import_run` records which file produced which rows;
+- `fact.excluded_at` hides a row from every total, list and reconcile without
+  deleting it; the row stays in the database and Undo clears the marker.
 
 `account` is the asset container for bank accounts, deposits, demat, bonds, gold, cash,
 insurance and property. That keeps net worth a single union rather than unrelated tables.

@@ -97,7 +97,8 @@ const EXTERNAL_IDS = new Set(["holding.security_id", "setting.key", "account.bo_
 // nothing to draw.
 const OMITTED = new Set(["receipt.js", "asset-identity.js", "bo-id.js", "assets.js",
   "bonds.js", "recon.js", "recon-diagnostics.js", "snapshots.js", "restore-point.js",
-  "dates.js", "cas-apply.js", "cost-move.js", "cost-sources.js", "recon-verbs.js"]);
+  "dates.js", "cas-apply.js", "cost-move.js", "cost-sources.js", "recon-verbs.js",
+  "excluded.js"]);
 
 // migrate() adds these in place. They are not in CREATE TABLE, so the diagram
 // has to merge them or it describes a database that no longer exists.
@@ -111,6 +112,7 @@ const EXTRA_COLUMNS = {
     ["bo_id", "TEXT"], ["dp_id", "TEXT"], ["client_id", "TEXT"],
   ],
   import_run: [["batch", "TEXT"], ["receipt", "TEXT"]],
+  fact: [["excluded_at", "TEXT"], ["excluded_reason", "TEXT"]],
   holding: [
     ["rating", "TEXT"], ["frequency", "TEXT"], ["yield_bps", "INTEGER"],
     ["payout_paise", "INTEGER"], ["source", "TEXT"], ["issuer", "TEXT"],
