@@ -2,10 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { accountFieldState, accountMatches, groupBundles, movementAccountGap,
-  planMerge } from "./import-flow.js";
+  planImportChains, planMerge, planNetChange } from "./import-flow.js";
 import { casAccountAsOf, casClosedRow, casGroupByAsset, casHoldingLabel,
   casImportHoldings,
-  casImportUnits, casManualTargetEvents, casPreviewAccounts, casReplacePlan, casSafety,
+  casImportUnits, casManualTargetEvents, casPreviewAccounts, casReceiptCounts,
+  casReplacePlan, casSafety,
   casWritableHoldings, linkedCostPortfolios, planLinkedSales } from "./cas-apply.js";
 import { casRoute } from "./cas.js";
 import { boId } from "./bo-id.js";
@@ -45,6 +46,8 @@ function pageHarness(state) {
     between("function bpImportAggregatePlans", "function bpImportResolveBroker"),
     between("function bpImportDematPlanRows", "function bpImportResolveCas"),
     between("function bpImportResolveCas", "function bpImportPlanFiles"),
+    between("function bpImportCasContribution", "function bpImportBrokerChain"),
+    between("function bpImportCasExpected", "async function bpImportApplyCas"),
     between("function bpImportCasTargetLabel", "function bpImportFieldLabel"),
     between("function bpImportFileIsins", "function bpImportAccountControlHtml"),
     between("function casFolioOfferHtml", "// In-memory only"),
@@ -60,8 +63,11 @@ function pageHarness(state) {
     "normalizeFolio", "folioTail", "esc", "jsArg", "money", "casSoldLines",
     "casHoldingLabel", "boId", "createLine", "createProposal", "matchLine", "tail",
     "casAccountAsOf", "metaOf", "categoryOf", "todayIso",
+    "planImportChains", "planNetChange",
     `${source}
-     return { bpImportResolveCas, bpImportCasRow, bpImportCasAccountsHtml };`,
+     return { bpImportResolveCas, bpImportCasRow, bpImportCasAccountsHtml,
+       bpImportCasContribution, bpImportCasExpected,
+       bpImportAccountRow: (id) => bpImportAccountRow(id) };`,
   )(accountMatches, planMerge, accountFieldState,
     (id) => (state.accountRows || []).find((row) => row.account.id === id) || null,
     () => state, folioAdoptionPlan, folioKey, casClosedRow, casManualTargetEvents,
@@ -69,7 +75,7 @@ function pageHarness(state) {
     casPreviewAccounts, movementAccountGap, casSafety, isFolioAccount,
     isDepositoryAccount, normalizeFolio, folioTail, esc, jsArg, money, casSoldLines,
     casHoldingLabel, boId, createLine, createProposal, matchLine, tail, casAccountAsOf,
-    metaOf, categoryOf, todayIso);
+    metaOf, categoryOf, todayIso, planImportChains, planNetChange);
 }
 
 // planMerge is only called by the plan builder the page already ships. The
@@ -215,6 +221,101 @@ test("one press attaches the matched demat and creates the other three", () => {
     assert.equal(plan.ok, true);
     assert.ok(plan.rows.length > 0, `${bo} was created with its rows`);
   }
+});
+
+const FOLIO_NO = "99990003001";
+const FUND_ISIN = "INF000000901";
+const fundRow = (over = {}) => holding(901, "", { isin: FUND_ISIN, kind: "mf",
+  label: "TEST FUND ONE", category: "mf", valuePaise: 1000000,
+  folio: FOLIO_NO, amc: "TESTAMC1", amcFull: "Test AMC One", ...over });
+
+function folioStatement(rows = [fundRow()]) {
+  return {
+    depository: "CDSL", demat: "", asOf: AS_OF, accounts: [], holdings: rows,
+    transactions: [], counts: { rows: rows.length, quarantined: 0 },
+    printedTotalPaise: rows.reduce((total, row) => total + row.valuePaise, 0),
+  };
+}
+
+function folioAccount(rows) {
+  return {
+    id: "mf-existing", label: "Test AMC One mutual fund · folio …3001",
+    category: "demat", subtype: "mutual fund", type: "mf", number: FOLIO_NO,
+    meta: JSON.stringify({ amc: "TESTAMC1", amc_full: "Test AMC One",
+      folios: [FOLIO_NO], holdings_source: "cas", holdings_as_of: "2026-09-30" }),
+    rows,
+  };
+}
+
+function folioCard(page, bundle, target) {
+  const row = target.targetId ? page.bpImportAccountRow(target.targetId) : null;
+  return planImportChains({
+    chains: [{ accountId: target.targetId, account: row?.account || null,
+      holdings: row?.holdings || [],
+      contributions: [page.bpImportCasContribution(bundle, target)] }],
+    today: TODAY,
+  });
+}
+
+function storedFolioNet(parsed, target, existing) {
+  const stored = casReplacePlan({ parsed, existing,
+    holdings: target.eventPlan?.rows || target.rows || [], events: [],
+    assetId: target.targetId || "", accounts: [], route: true, merge: true,
+    asOf: AS_OF, confirmed: false,
+    existingAsOf: target.targetId ? "2026-09-30" : "" });
+  return planNetChange(existing, stored.rows);
+}
+
+test("a new folio add: the card, the writer and the receipt count one holding", () => {
+  const parsed = folioStatement();
+  const state = { accountRows: [], choices: {}, acceptAsk: {} };
+  const page = pageHarness(state);
+  const bundle = casBundle(page, parsed);
+  page.bpImportResolveCas(bundle);
+  const target = bundle.casTargets.find((item) => item.folio);
+  assert.ok(target, "the statement's folio is a target");
+  assert.equal(target.action, "create");
+  assert.ok(target.eventPlan, "the folio's receipt plan is the writer's plan");
+  assert.equal(target.eventPlan.rows.length, 1, "the writer's plan holds the add");
+
+  const stored = storedFolioNet(parsed, target, []);
+  const chain = folioCard(page, bundle, target);
+  assert.equal(chain.net.added, stored.added, "the card counts the stored add");
+  assert.equal(chain.net.updated, stored.updated);
+  const expected = page.bpImportCasExpected([target]);
+  const receipt = casReceiptCounts({ expected, actual: stored });
+  assert.equal(receipt.differs, false);
+  assert.equal(receipt.note, "");
+  assert.equal(page.bpImportCasExpected([{ ...target, eventPlan: undefined }]).added,
+    stored.added, "a target without a receipt plan still reads its merge plan");
+});
+
+test("a same-position newer-date folio re-import: the card counts the stored date change", () => {
+  const parsed = folioStatement();
+  const existingRow = {
+    security_id: FUND_ISIN, label: "TEST FUND ONE", category: "mf",
+    quantity: 100, value_paise: 1000000, cost_paise: null, purchase_date: "",
+    as_of: "2026-09-30", value_source: "cas", source: "cas",
+  };
+  const account = folioAccount([existingRow]);
+  const state = { accountRows: [{ account, holdings: account.rows }],
+    choices: {}, acceptAsk: {} };
+  const page = pageHarness(state);
+  const bundle = casBundle(page, parsed);
+  page.bpImportResolveCas(bundle);
+  const target = bundle.casTargets.find((item) => item.folio);
+
+  const stored = storedFolioNet(parsed, target, account.rows);
+  const chain = folioCard(page, bundle, target);
+  assert.equal(chain.net.updated, stored.updated,
+    "the newer statement date is the change the writer stores");
+  assert.equal(stored.updated, 1);
+  assert.equal(chain.net.added, stored.added);
+  assert.ok(target.eventPlan, "the folio's receipt plan is the writer's plan");
+  const receipt = casReceiptCounts({
+    expected: page.bpImportCasExpected([target]), actual: stored });
+  assert.equal(receipt.differs, false);
+  assert.equal(receipt.note, "");
 });
 
 test("two existing candidates still ask, even beside three new accounts", () => {
