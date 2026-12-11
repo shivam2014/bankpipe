@@ -1888,7 +1888,12 @@ function fieldsWouldChange(oldRow, nextRow, keys) {
     const a = oldRow[key], b = nextRow[key];
     if (key === "quantity") return quantityDifferent(a, b);
     if (typeof a === "number" || typeof b === "number") return moneyDifferent(a, b);
-    return String(a ?? "") !== String(b ?? "");
+    // A source label is a name, not a value. "CAS" and "cas" are one source,
+    // and a row that only gained the writer's spelling is not an update.
+    const text = key === "source" || key.endsWith("_source")
+      ? (value) => String(value ?? "").toLowerCase()
+      : (value) => String(value ?? "");
+    return text(a) !== text(b);
   });
 }
 
@@ -2546,19 +2551,27 @@ export function planMerge({ incoming, existing = {}, today = isoToday() } = {}) 
   const sameDate = relation === "same";
   const flags = [];
   const warnings = [];
+  // A file's date and identity are not row changes. A CAS card reads its row
+  // warnings from the writer's plan, so these stay separate from the row
+  // warnings and travel with the card whatever planner builds the rows.
+  const relationWarnings = [];
+  const relationNote = (warning) => {
+    warnings.push(warning);
+    relationWarnings.push(warning);
+  };
   if (incomingState.state === "invalid") {
-    warnings.push("The report's date cannot be read. Dated data stays.");
+    relationNote("The report's date cannot be read. Dated data stays.");
   } else if (incomingState.state === "future") {
-    warnings.push(`The report is dated ${incomingState.date}, in the future. Check it before importing.`);
+    relationNote(`The report is dated ${incomingState.date}, in the future. Check it before importing.`);
   } else if (incomingState.state === "undated") {
-    warnings.push("No date on the report: empty fields fill, new rows add, dated data stays.");
+    relationNote("No date on the report: empty fields fill, new rows add, dated data stays.");
   }
   if (identityOnly) {
-    warnings.push("Older CAS: identity attaches; the newer holdings and date stay.");
+    relationNote("Older CAS: identity attaches; the newer holdings and date stay.");
   } else if (olderWithData) {
-    warnings.push("Older snapshot: only empty fields fill.");
+    relationNote("Older snapshot: only empty fields fill.");
   }
-  if (sameDate) warnings.push("Same date as the data on file. Review each difference first.");
+  if (sameDate) relationNote("Same date as the data on file. Review each difference first.");
 
   // The cost group: broker terms belong to the latest broker report. A cost
   // entered by hand is never overwritten silently until a person accepts a file
@@ -3098,7 +3111,7 @@ export function planMerge({ incoming, existing = {}, today = isoToday() } = {}) 
   }
 
   if (identityOnly) {
-    warnings.push("No newer quantity, value, cost or date is overwritten. The identity attaches and only empty fields are filled from this older statement.");
+    relationNote("No newer quantity, value, cost or date is overwritten. The identity attaches and only empty fields are filled from this older statement.");
   }
   if (manualOnly) {
     warnings.push(`${manualOnly} holding${manualOnly === 1 ? "" : "s"} entered by hand ${manualOnly === 1 ? "is" : "are"} not in this file and stay on the account.`);
@@ -3115,7 +3128,7 @@ export function planMerge({ incoming, existing = {}, today = isoToday() } = {}) 
     decisions, absent,
     summary: { added, updated, kept, ask, flagged, skipped, manualOnly,
       history: decisions.filter((decision) => decision.action === "history").length },
-    warnings, flags,
+    warnings, relationWarnings, flags,
     blocking: incomingState.state === "invalid" || incomingState.state === "future" || ask > 0,
   };
 }
@@ -3476,7 +3489,7 @@ function aggregateReceipts(receipts) {
 
 const NET_FIELDS = ["security_id", "label", "category", "quantity", "cost_paise", "value_paise",
   "face_paise", "purchase_date", "interest_date", "frequency", "yield_bps",
-  "payout_paise", "future_interest_paise", "future_principal_paise", "value_source",
+  "payout_paise", "future_interest_paise", "future_principal_paise",
   "coupon_pct", "coupon_source", "coupon_as_of", "maturity", "maturity_source",
   "maturity_as_of", "face_source", "face_as_of",
   "as_of", "disposed_at", "disposed_quantity", "disposed_type", "disposed_source",
@@ -3500,28 +3513,50 @@ const holdingKey = (row) => `${String(row?.security_id || row?.isin || "").toUpp
  *   removed: number, soldCost: number}}
  */
 export function planNetChange(before = [], after = []) {
-  const old = new Map();
+  const old = (before || []).map((row) => ({ row, used: false }));
+  const oldByKey = new Map();
   const oldByBond = new Map();
-  for (const row of before || []) {
-    old.set(holdingKey(row), row);
+  for (const entry of old) {
+    const key = holdingKey(entry.row);
+    if (!oldByKey.has(key)) oldByKey.set(key, []);
+    oldByKey.get(key).push(entry);
     // Only a row imported before its ISIN arrived needs the bond-name bridge.
     // A sold lot keeps its ISIN and is never the same row as a new live lot.
-    if (!row.security_id && !row.isin) {
-      const bond = bondRowKey(row);
-      if (bond && !oldByBond.has(bond)) oldByBond.set(bond, row);
+    if (!entry.row.security_id && !entry.row.isin) {
+      const bond = bondRowKey(entry.row);
+      if (bond && !oldByBond.has(bond)) oldByBond.set(bond, entry);
     }
   }
-  const seen = new Set();
+  // One security can be held in more than one live lot, so a map keyed by ISIN
+  // cannot pair the rows. Each after row takes one prior row, preferring the
+  // stored id a CAS row keeps and then the exact facts. A single row per
+  // security still takes its one prior row, which is what the old map did.
+  const priorFor = (row) => {
+    const free = (oldByKey.get(holdingKey(row)) || [])
+      .filter((entry) => !entry.used);
+    if (!free.length) {
+      const bond = bondRowKey(row);
+      const entry = bond ? oldByBond.get(bond) : null;
+      return entry && !entry.used ? entry : null;
+    }
+    if (row.id !== undefined && row.id !== null) {
+      const byId = free.find((entry) => entry.row.id !== undefined
+        && entry.row.id !== null && String(entry.row.id) === String(row.id));
+      if (byId) return byId;
+    }
+    return free.find((entry) =>
+      !fieldsWouldChange(entry.row, row, NET_FIELDS).length) || free[0];
+  };
   const seenBond = new Set();
   const net = { added: 0, updated: 0, kept: 0, history: 0, removed: 0, soldCost: 0 };
   for (const row of after || []) {
-    const key = holdingKey(row);
-    seen.add(key);
     const bond = bondRowKey(row);
     if (bond) seenBond.add(bond);
     // A row that gained its ISIN is the row already on file, not an add and a
     // removal. The bond key is how the before/after count says so.
-    const prior = old.get(key) || (bond ? oldByBond.get(bond) : null);
+    const priorEntry = priorFor(row);
+    const prior = priorEntry?.row || null;
+    if (priorEntry) priorEntry.used = true;
     if (row.disposed_at) {
       if (prior && fieldsWouldChange(prior, row, NET_FIELDS).length) net.soldCost += 1;
       else net.kept += 1;
@@ -3541,8 +3576,9 @@ export function planNetChange(before = [], after = []) {
     if (fieldsWouldChange(prior, row, NET_FIELDS).length) net.updated += 1;
     else net.kept += 1;
   }
-  for (const [key, row] of old) {
-    if (seen.has(key)) continue;
+  for (const entry of old) {
+    if (entry.used) continue;
+    const row = entry.row;
     // A hand-entered row the plan does not write is preserved by the store, so
     // it is not a removal from the account.
     if (row.source === "manual") continue;
@@ -3591,9 +3627,24 @@ export function planImportChains({ chains = [], today = isoToday(), acceptAsk = 
         existing: state,
         today,
       });
-      const rows = mergeRowsFromPlan(state.holdings || [], plan, contribution, acceptAsk);
-      receipts.push({ ...contribution, plan, rows });
-      state = planStateAfter({ ...state, holdings: rows }, plan, contribution);
+      const before = state.holdings || [];
+      // A CAS target brings the rows its writer will store. Counting them here
+      // is the same plan the write applies, not a second projection of it.
+      const writerRows = Array.isArray(contribution.writerRows)
+        ? contribution.writerRows : null;
+      const rows = writerRows || mergeRowsFromPlan(before, plan, contribution, acceptAsk);
+      let receiptPlan = plan;
+      if (writerRows) {
+        const net = planNetChange(before, rows);
+        receiptPlan = { ...plan,
+          summary: { ...(plan.summary || {}), added: net.added, updated: net.updated,
+            kept: net.kept, history: net.history },
+          warnings: Array.isArray(contribution.writerWarnings)
+            ? contribution.writerWarnings : (plan.warnings || []),
+        };
+      }
+      receipts.push({ ...contribution, plan: receiptPlan, rows });
+      state = planStateAfter({ ...state, holdings: rows }, receiptPlan, contribution);
     }
     return { accountId: chain.accountId || "", account: chain.account || null,
       receipts, rows: state.holdings || [], net: planNetChange(chain.holdings || [], state.holdings || []),

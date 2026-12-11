@@ -1883,7 +1883,7 @@ import { casAccountAsOf, casClosedRow, casCostedImportHoldings, casDematRows,
   casHoldingLabel, casImportHoldings, casImportUnits, casLinkedWrite,
   casManualTargetEvents,
   casManualTargetRows, casMovementAccountBos, casNextAccountMeta, casRefusedCreditKey,
-  casRowStampDate,
+  casRowStampDate, casReceiptCounts,
   casUnhomedMovements,
   casPreviewAccounts, casReplacePlan, casSafety,
   casWritableHoldings,
@@ -8364,6 +8364,13 @@ function bpImportBrokerContribution(bundle, attributed) {
 }
 
 function bpImportCasContribution(bundle, target) {
+  // An identity-only target is written by the merge projection, so its plan
+  // already names what is stored. Every other CAS target is written by
+  // casReplacePlan; its rows and row warnings are the card's count too.
+  const identityOnly = !!target.plan?.identityOnly;
+  const writerWarnings = identityOnly ? (target.plan?.warnings || [])
+    : [...(target.plan?.relationWarnings || []),
+      ...(target.eventPlan?.warnings || [])];
   return {
     key: `${bundle.key}:${target.boId || target.folioNo || "target"}`,
     bundleKey: bundle.key,
@@ -8376,6 +8383,8 @@ function bpImportCasContribution(bundle, target) {
       : { kind: "bo", value: target.boId || "" },
     rows: target.rows || [],
     plan: target.plan,
+    writerRows: identityOnly ? undefined : target.eventPlan?.rows,
+    writerWarnings,
     attributed: false,
   };
 }
@@ -8588,6 +8597,15 @@ function bpImportPlanForBundles(group, bundles) {
   }) : null;
   for (const bundle of bundles) bundle.noWork = noWork;
   const bundleWarnings = bundles.flatMap((bundle) => bundle.warnings || []);
+  // A CAS card reads its row warnings from the writer's plan. The merge plan's
+  // row warnings would otherwise name an update the writer refused; the date
+  // and identity warnings stay, and safety or folio notes from the bundle stay.
+  const casRowWarnings = new Set((head.casTargets || [])
+    .filter((target) => !target.plan?.identityOnly)
+    .flatMap((target) => (target.plan?.warnings || [])
+      .filter((warning) => !(target.plan?.relationWarnings || []).includes(warning))));
+  const headWarnings = (head.plan?.warnings || [])
+    .filter((warning) => head.family !== "cas" || !casRowWarnings.has(warning));
   return {
     key: group.key,
     head,
@@ -8604,7 +8622,7 @@ function bpImportPlanForBundles(group, bundles) {
     removalRows: removal.rows,
     removalDuplicates: removal.duplicates,
     bundleWarnings,
-    warnings: [...new Set([...(head.plan?.warnings || []),
+    warnings: [...new Set([...headWarnings,
       ...bundleWarnings,
       ...composed.warnings,
       ...(movements ? [hasDebit
@@ -11374,7 +11392,7 @@ async function bpImportApplyBroker(bundle, opts = {}) {
     && meta.identity_source !== "cas";
   return { ok: true, accountId: targetId, total: writes,
     added: net.added, updated: net.updated, history: net.history,
-    soldCost: net.soldCost, filled: 0, accounts: 1,
+    removed: net.removed, soldCost: net.soldCost, filled: 0, accounts: 1,
     created: createdAccount ? 1 : 0,
     facts: provisional
       ? ["Buy-only estimate: a custody statement has not confirmed these holdings"]
@@ -11581,7 +11599,28 @@ async function bpImportApplyCas(bundle, opts = {}) {
     }
     await store.updateAccount(id, patch);
   }
-  const summary = bundle.plan?.summary || { added: 0, updated: 0, history: 0 };
+  // The card's count is the writer's plan at preview time. The receipt takes
+  // the rows the write stored, so a store that moved in between reports the
+  // written count and says the two differ.
+  const expected = { added: 0, updated: 0, history: 0, removed: 0, soldCost: 0 };
+  for (const target of targets) {
+    if (target.plan?.identityOnly) {
+      expected.updated += Number(target.plan?.summary?.updated) || 0;
+      expected.history += Number(target.plan?.summary?.history) || 0;
+      continue;
+    }
+    const net = planNetChange(target.targetId
+      ? bpImportAccountRow(target.targetId)?.holdings || [] : [],
+    target.eventPlan?.rows || []);
+    for (const key of Object.keys(expected)) expected[key] += net[key] || 0;
+  }
+  // The card showed the rows a replace would remove; the writer removes exactly
+  // that set when it runs the same plan.
+  expected.removed = Number(removal.count) || 0;
+  const actual = casReceiptCounts({ expected,
+    actual: { ...outcome,
+      updated: (Number(outcome.updated) || 0) + filled,
+      history: (Number(outcome.history) || 0) + history } });
   // Name the account that actually received rows or an event, not every target
   // the statement resolved to. A demat with no row and no movement was only
   // identity-checked.
@@ -11590,12 +11629,13 @@ async function bpImportApplyCas(bundle, opts = {}) {
       + (target.plan?.summary?.history || 0) > 0));
   const placeLabel = written.length === 1
     ? bpImportAccountRow(written[0].targetId)?.account?.label || "" : "";
-  return { ok: true, total: summary.added + summary.updated + summary.history,
-    added: summary.added, updated: summary.updated, history: summary.history,
+  return { ok: true, total: actual.added + actual.updated + actual.history,
+    added: actual.added, updated: actual.updated, history: actual.history,
+    removed: actual.removed, soldCost: actual.soldCost,
     filled, accounts: targets.length, places: Number(outcome.places || 0),
     kept: !!outcome.kept, created: Number(outcome.created || 0),
     sold: outcome.sold || 0, linkedSold: outcome.linkedSold || 0,
-    facts: outcome.facts || [],
+    facts: [...(actual.note ? [actual.note] : []), ...(outcome.facts || [])],
     conflicts: outcome.conflicts || [], warnings: outcome.warnings || [],
     label: Number(outcome.places || 0) > 1 ? `${outcome.places} accounts`
       : placeLabel
@@ -11860,12 +11900,13 @@ window.bpImportApplyPlan = async (key, opts = {}) => {
       out.linkedSold += Number(result.linkedSold || 0);
       out.added += Number(result.added || 0);
       out.updated += Number(result.updated || 0);
+      out.removed += Number(result.removed || 0);
       out.soldCost += Number(result.soldCost || 0);
       out.created += Number(result.created || 0);
       out.facts.push(...(result.facts || []));
       out.conflicts.push(...(result.conflicts || []));
       return out;
-    }, { added: 0, updated: 0, filled: 0, history: 0, sold: 0,
+    }, { added: 0, updated: 0, removed: 0, filled: 0, history: 0, sold: 0,
       linkedSold: 0, soldCost: 0, created: 0, facts: [], conflicts: [] });
     const extraFacts = [];
     if (quietSources) {
@@ -11881,7 +11922,7 @@ window.bpImportApplyPlan = async (key, opts = {}) => {
     const identityOnly = results.every((result) => !!result.identityOnly);
     const sold = combined.sold;
     const linkedSold = combined.linkedSold;
-    const removed = Number(plan.removals || 0);
+    const removed = combined.removed || Number(plan.removals || 0);
     // Name only the account(s) the writers actually wrote into. A target that
     // only had its identity checked is not somewhere the rows went.
     const resultLabels = [...new Set(results.map((result) => result?.label).filter(Boolean))];
@@ -14648,6 +14689,9 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
     let linkedSold = 0;
     let appliedEvents = 0;
     let alreadyEvents = 0;
+    // The receipt counts the rows the writer stored, not the rows the card
+    // planned. A store that moved between preview and press is visible here.
+    const writeChanges = [];
     const conflictMessages = [];
     // The history gets short facts, not the full sentence above. One fact per
     // bullet, so an adoption and the manual total it replaced are two lines.
@@ -14682,6 +14726,7 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
       const linked = planLinkedSales({ dematPlan: plan, dematAssetId: assetId,
         asOf: casRowStampDate(cas, today),
         portfolios: linkedPortfolios });
+      writeChanges.push({ before: existing, after: plan.rows });
       // The demat and its linked cost portfolio are two replaceHoldings calls, not
       // one transaction. A crash between them leaves the demat sale recorded and
       // the portfolio unconsumed; re-importing the statement repairs it, because
@@ -14857,7 +14902,10 @@ window.bpCasImport = async (key = "cas-host", confirmed = false, opts = {}) => {
         for ${carriedCount} bond${carriedCount === 1 ? "" : "s"} already on file.` : " Cost is missing until a broker report arrives, so gain stays blank on purpose."}${
       keptNewer ? ` ${keptNewer} holding${keptNewer === 1 ? "" : "s"} bought after the statement
         date were kept.` : ""}</div>`;
+    const actual = casReceiptCounts({ changes: writeChanges });
     return { ok: true, written, places, sold: soldCount, linkedSold,
+      added: actual.added, updated: actual.updated, history: actual.history,
+      removed: actual.removed, soldCost: actual.soldCost,
       facts: conflictFacts, conflicts: conflictMessages, warnings: conflictMessages };
   } catch (e) {
     alert("Could not import the CAS: " + (e.message || e));
