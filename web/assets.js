@@ -126,8 +126,9 @@ export function isEtfHolding(row) {
 // One class per holding row, shared by the account page and the class pages.
 // A bond is bond first; a folio holds fund units only, so every non-bond row in
 // one is a fund; an ETF is an equity position; anything else carrying a fund
-// category or an INF ISIN is a fund; the rest is a share. The SQL totals in
-// db.js mirror the row rule.
+// category or an INF ISIN is a fund; the rest is a share. The store writes this
+// answer onto the row as asset_class and the SQL class totals read it, so this
+// function is the only place the rule lives.
 export function holdingClass(row, account = null) {
   const cat = String(row?.category || "").trim().toLowerCase();
   if (cat === "bond") return "bond";

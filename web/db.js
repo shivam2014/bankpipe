@@ -10,7 +10,7 @@ import { receiptTotals } from "./receipt.js";
 import { isoDay, todayIso } from "./dates.js";
 import { assetShortIdentity } from "./asset-identity.js";
 import { boId } from "./bo-id.js";
-import { categoryOf, legacyCategory, canonicalCategory } from "./assets.js";
+import { categoryOf, legacyCategory, canonicalCategory, holdingClass } from "./assets.js";
 import { reconPositions, reconSummary, costSideForDemat, costIdentity } from "./recon.js";
 import { reconInputs } from "./recon-diagnostics.js";
 import { KEEP_KEY, KEEP_DEFAULT, clampKeep, keysToPrune, keysToPruneAfterWrite,
@@ -26,26 +26,16 @@ import { costSourcesKey, parseCostSources, mergeCostSource, backfillSource,
 
 const DB_KEY = "bankpipe.db.v1";
 
-// The class of a holding row, in SQL, matching holdingClass() in assets.js.
-// A bond wins first; an ETF is an equity position even though its INF ISIN
-// looks like a fund's; a fund is its category, its legacy category or an INF
-// ISIN; everything else is a share. The ETF marker is the name's "ETF", "BEES",
-// spelled-out exchange traded fund or "-E" suffix, except a fund of funds. The
-// three expressions partition the rows, so their totals add up to
-// holdings_live_value: market value when the row has one, cost when it does
-// not. A disposed row is history and is in none of them.
-const HOLDING_BOND_SQL = "LOWER(COALESCE(h.category,''))='bond'";
-const HOLDING_FOF_SQL = "(UPPER(COALESCE(h.label,'')) LIKE '%FUND OF FUND%'"
-  + " OR UPPER(COALESCE(h.label,'')) LIKE '%FOF%')";
-const HOLDING_ETF_SQL = "(NOT " + HOLDING_FOF_SQL + " AND ("
-  + "UPPER(COALESCE(h.label,'')) LIKE '%ETF%'"
-  + " OR UPPER(COALESCE(h.label,'')) LIKE '%BEES%'"
-  + " OR UPPER(COALESCE(h.label,'')) LIKE '%EXCHANGE TRADED FUND%'"
-  + " OR UPPER(TRIM(COALESCE(h.label,''))) LIKE '%-E'))";
-const HOLDING_MF_SQL = "(NOT (" + HOLDING_BOND_SQL + ") AND NOT " + HOLDING_ETF_SQL + " AND ("
-  + "LOWER(COALESCE(h.category,'')) IN ('mf','mutual fund','mutualfund','fund')"
-  + " OR UPPER(COALESCE(h.security_id,'')) LIKE 'INF%'))";
-const HOLDING_EQUITY_SQL = "(NOT (" + HOLDING_BOND_SQL + ") AND NOT " + HOLDING_MF_SQL + ")";
+// The class of a holding row is decided once, by holdingClass() in assets.js,
+// and written to the row as asset_class. The class totals read that column, so
+// the store cannot re-derive a different answer from the page. A row with no
+// stored class sits in none of the three totals, which shows a missed write as
+// a shortfall instead of silently filing the row under shares. Market value is
+// the measure, cost when a row has none; a disposed row is history and is in
+// none of them.
+const HOLDING_BOND_SQL = "COALESCE(h.asset_class,'')='bond'";
+const HOLDING_EQUITY_SQL = "COALESCE(h.asset_class,'')='equity'";
+const HOLDING_MF_SQL = "COALESCE(h.asset_class,'')='mf'";
 const HOLDING_LIVE_SQL = "(h.disposed_at IS NULL OR h.disposed_at='')";
 // One measure for a holding row. A zero price is a price, so only null falls
 // back to cost; a row with neither contributes nothing.
@@ -97,6 +87,7 @@ CREATE INDEX IF NOT EXISTS fact_acct ON fact(account_id, txn_date);
 CREATE TABLE IF NOT EXISTS holding(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   asset_id TEXT NOT NULL, security_id TEXT, label TEXT, issuer TEXT, category TEXT,
+  asset_class TEXT,
   rating TEXT, frequency TEXT, yield_bps INTEGER, payout_paise INTEGER,
   quantity REAL, cost_paise INTEGER, value_paise INTEGER, face_paise INTEGER,
   purchase_date TEXT, interest_date TEXT, source_row INTEGER,
@@ -426,6 +417,30 @@ function detectExcluded(conn) {
   return changed;
 }
 
+// A holding's class used to be re-derived in SQL from its category and name,
+// and read a padded, legacy or folio row differently from holdingClass(). The
+// page's answer is stored on the row once and the class totals read it. The
+// column is added here for a database written before it existed, and every row
+// is refilled with its account, because a fund folio gives its rows one class.
+function migrateHoldingClass(conn) {
+  const info = conn.exec("PRAGMA table_info(holding)");
+  const have = new Set(info.length ? info[0].values.map((v) => v[1]) : []);
+  if (!have.has("asset_class")) conn.run("ALTER TABLE holding ADD COLUMN asset_class TEXT");
+  const accounts = new Map();
+  const accountRows = conn.exec("SELECT id, category, type, subtype, number FROM account");
+  for (const [id, category, type, subtype, number] of (accountRows[0]?.values || [])) {
+    accounts.set(id, { category, type, subtype, number });
+  }
+  const rows = conn.exec("SELECT id, asset_id, category, label, security_id FROM holding");
+  for (const [id, assetId, category, label, securityId] of (rows[0]?.values || [])) {
+    conn.run("UPDATE holding SET asset_class=? WHERE id=?", [
+      holdingClass({ category, label, security_id: securityId },
+        accounts.get(assetId) || null),
+      id,
+    ]);
+  }
+}
+
 // Ordered migrations. `PRAGMA user_version` holds the version of the last step
 // applied, so each backfill runs once rather than on every open. A database
 // from before the marker reads 0 and runs every step; a new database starts at
@@ -435,6 +450,7 @@ const MIGRATIONS = [
   { version: 1, run: migrateColumns },
   { version: 2, run: migratePan },
   { version: 3, run: migrateExcluded },
+  { version: 4, run: migrateHoldingClass },
 ];
 
 function schemaVersion(conn) {
@@ -660,6 +676,22 @@ export function makeStore(SQLlib, save) {
     return values.map((v) => Object.fromEntries(v.map((x, i) => [columns[i], x])));
   };
   store.query = all;
+  // The account fields holdingClass() reads, asked once per write instead of
+  // once per row. A holding whose account is missing classifies on the row
+  // alone, the same way the page reads it with no account.
+  const classAccount = (assetId) => all(
+    "SELECT category, type, subtype, number FROM account WHERE id=?", [assetId])[0] || null;
+  // Rewrite the stored class of every row an account holds. The account's
+  // category, subtype and number decide whether it is a fund folio, so a write
+  // to any of them changes the class of rows already stored.
+  const reclassifyHoldings = (assetId) => {
+    const account = classAccount(assetId);
+    for (const row of all("SELECT id, category, label, security_id FROM holding"
+      + " WHERE asset_id=?", [assetId])) {
+      conn.run("UPDATE holding SET asset_class=? WHERE id=?",
+        [holdingClass(row, account), row.id]);
+    }
+  };
   // The bank's printed order is the truth. Runs are placed by their earliest
   // transaction date, so a back-dated second import sits before the run it
   // precedes. Within a run the chain order (chain_seq) is kept; source_row
@@ -783,6 +815,7 @@ export function makeStore(SQLlib, save) {
        a.meta ? (typeof a.meta === "string" ? a.meta : JSON.stringify(a.meta)) : "",
        a.ifsc || "", a.branch || "", a.address || "", a.state || "",
        a.currency || "INR"]);
+    reclassifyHoldings(a.id);
   };
   store.updateAccount = (id, fields) => {
     if (fields) {
@@ -829,12 +862,18 @@ export function makeStore(SQLlib, save) {
     if (!keys.length) return false;
     conn.run(`UPDATE account SET ${keys.map((k) => `${k}=?`).join(",")} WHERE id=?`,
       [...keys.map((k) => fields[k]), id]);
+    // These four decide the account's fund-folio reading, and with it the class
+    // of every row it holds, so the rows follow the account in the same write.
+    if (keys.some((k) => ["category", "type", "subtype", "number"].includes(k))) {
+      reclassifyHoldings(id);
+    }
     return true;
   };
   // Holdings are a snapshot, not a ledger: a fresh import replaces the set for
   // that asset. Re-importing the same file therefore cannot duplicate lots.
   store.replaceHoldings = (assetId, rows, asOf, opts = {}) => {
     const incoming = rows || [];
+    const account = classAccount(assetId);
     const caller = String(opts.caller || "unspecified caller");
     // Lots added by hand are not in any report, so a sync must not delete them.
     // A write set may replace one only when it names it: by id, or by carrying
@@ -955,9 +994,9 @@ export function makeStore(SQLlib, save) {
         + "returned_at,returned_record_date,returned_source,disposed_at,disposed_quantity,"
         + "disposed_type,disposed_source,disposed_reason,disposed_cost_paise,"
         + "coupon_pct,coupon_source,coupon_as_of,maturity,maturity_source,maturity_as_of,"
-        + "face_source,face_as_of,"
+        + "face_source,face_as_of,asset_class,"
         + "source_row,as_of,adopted_at,txn_key,source) VALUES("
-        + Array(44).fill("?").join(",") + ")",
+        + Array(45).fill("?").join(",") + ")",
         [assetId, r.security_id || "", r.label || "", r.issuer || "", r.category || "",
          r.rating || "", r.frequency || "",
          r.yield_bps === undefined ? null : r.yield_bps,
@@ -982,6 +1021,7 @@ export function makeStore(SQLlib, save) {
          r.maturity_source ?? r.maturitySource ?? "",
          r.maturity_as_of ?? r.maturityAsOf ?? "",
          r.face_source ?? r.faceSource ?? "", r.face_as_of ?? r.faceAsOf ?? "",
+         holdingClass(r, account),
          r.source_row || 0,
          // A flow row never borrows the report's date as a custody date.
          r.no_snapshot_date ? "" : (r.as_of || asOf || ""),
@@ -1258,6 +1298,7 @@ export function makeStore(SQLlib, save) {
   const holdingValue = (key, value) =>
     HOLDING_NUMBERS.has(key) ? (value ?? null) : (value || "");
   store.upsertHolding = (assetId, h) => {
+    const account = classAccount(assetId);
     // The rating at purchase is what a later upgrade or downgrade is measured
     // against, so an edit keeps the stored one and a new lot starts at today's.
     const baseline = () => {
@@ -1274,6 +1315,11 @@ export function makeStore(SQLlib, save) {
       // A row with no baseline is measured against the rating it carries now,
       // the same fallback an insert uses. This column is never left orphaned.
       if (writes.rating_at_purchase === undefined) writes.rating_at_purchase = baseline();
+      // An edit names only the fields it changes, so the class follows the row
+      // the write leaves behind rather than the part of it named here.
+      const stored = all("SELECT category, label, security_id FROM holding WHERE id=?",
+        [h.id])[0] || {};
+      writes.asset_class = holdingClass({ ...stored, ...writes }, account);
       const keys = Object.keys(writes);
       conn.run(`UPDATE holding SET ${keys.map((k) => `${k}=?`).join(",")} WHERE id=?`,
         [...keys.map((k) => holdingValue(k, writes[k])), h.id]);
@@ -1286,9 +1332,10 @@ export function makeStore(SQLlib, save) {
       return holdingValue(k, h[k]);
     });
     conn.run("INSERT INTO holding(asset_id," + HOLDING_WRITE.join(",")
-      + ",source_row,txn_key,source) VALUES("
-      + Array(HOLDING_WRITE.length + 4).fill("?").join(",") + ")",
-      [assetId, ...values, 0, key, "manual"]);
+      + ",asset_class,source_row,txn_key,source) VALUES("
+      + Array(HOLDING_WRITE.length + 5).fill("?").join(",") + ")",
+      [assetId, ...values, holdingClass({ ...h, category: h.category || "bond" }, account),
+        0, key, "manual"]);
     return all("SELECT last_insert_rowid() AS id")[0].id;
   };
   // The same transaction can arrive twice from two sources (a workbook and the
