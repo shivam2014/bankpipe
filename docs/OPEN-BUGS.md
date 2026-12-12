@@ -1,0 +1,117 @@
+# Open bugs
+
+Recorded 12 Dec 2026, with the app live at `a6b07b8`.
+
+Two bugs are open. Both are in the import path, both were reported by the
+owner, and neither is fixed yet. Everything below is what was observed or
+measured; suspicion is marked as suspicion.
+
+---
+
+## 1. Picked files disappear from the import queue
+
+**What the owner saw**
+
+1. Open Import in a real database.
+2. Choose files, then select four files at once:
+   - `holdings-report.xlsx`
+   - `holdings-report-2.xlsx`
+   - `upcoming-cashflows.xlsx`
+   - `upcoming-cashflows-2.xlsx`
+3. Two rows appear:
+   - `holdings-report.xlsx`, Ready
+   - `upcoming-cashflows.xlsx`, Ready
+4. The two `-2` files are absent. No error, no notice, no account question.
+
+The question "why is there no radio picker" has a separate answer: the picker
+only renders when a file still needs an account. Both visible rows already
+match one, so the press replaces the picker. A file waiting for an account
+would show the picker, so the missing pair is not waiting. It is gone.
+
+**What was measured**
+
+- A reproduction in the demo store with the same four files shows all four
+  entering the queue as entries. The loss therefore happens after the drop,
+  during grouping or preparation, not in the picker.
+- The queue's internal state is not exposed in the UI, so the point of loss is
+  not visible from the page.
+- No alert, console error or receipt records the loss.
+
+**Suspected causes (not proven)**
+
+- A bundle rule that folds a second file of the same kind and report date into
+  the first row without saying so.
+- Routing a file to the bank queue, which is a different list.
+- A duplicate rule keyed on the already-imported report.
+- A render that omits entries which are neither ready nor asking a question.
+
+**Planned fix**
+
+1. A fate line under the drop zone: one line per picked file, with the file
+   name and exactly one state:
+   - Ready, and the account it matches
+   - Waiting for an account
+   - Bundled into the row above, naming that row
+   - Sent to the bank queue
+   - Refused, with the reason
+2. The list collapses behind a summary once every file is ready, so it does
+   not add noise in the normal case.
+3. Then remove whichever rule drops a file, or make it name itself.
+4. Tests: four files in, four lines out; a bundled file names its bundle; a
+   refused file names its reason; nothing is ever dropped without a line.
+
+**Status**
+
+A worker was started on the fate line and stopped before producing a branch.
+Nothing is in flight and nothing was merged.
+
+---
+
+## 2. Importing an existing database asks for the passphrase twice
+
+**What the owner saw**
+
+1. Reset BankPipe.
+2. Import an existing database.
+3. Enter the database passphrase in the import dialog.
+4. Press Import and replace.
+5. The app then shows Unlock BankPipe and asks for the same passphrase again.
+
+**What is known from the code**
+
+- The import dialog resolves with the passphrase, writes the sealed file, and
+  then calls the open path with that same passphrase, before going to Home.
+- So either the open throws at that moment and the app shows its alert and
+  reloads, or something reloads the page between the write and the open.
+- The owner's report does not say whether an alert appeared. That single detail
+  separates the two cases.
+
+**Planned reproduction**
+
+Create a database with a known passphrase, copy its sealed bytes out of the
+browser, reset, then import those bytes and watch whether Home appears or the
+Unlock screen does. This is a synthetic database, no real data.
+
+**Planned fix**
+
+- If the open throws, show the real reason in the dialog and keep the
+  passphrase field, instead of falling back to a generic Unlock screen.
+- If a reload happens, remove it from that path, or carry the passphrase in
+  memory across it. The passphrase is never stored.
+- Tests: a successful import lands on Home; an import that cannot open says why
+  and does not silently become an Unlock screen.
+
+**Status**
+
+No reproduction has been run yet. A worker was described but not dispatched;
+nothing is in flight.
+
+---
+
+## Not a bug, for context
+
+- The two 2027 rows in the owner's ledger are statement summary lines read as
+  transactions by an older parser. New imports refuse a row with no narration.
+  Existing rows are hidden reversibly on open, with a notice and Undo.
+- Clearing all data now removes lockers and saved settings and says so.
+- Database repairs run once by version.
