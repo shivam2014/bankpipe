@@ -1,0 +1,42 @@
+name: test
+
+on:
+  pull_request:
+    paths:
+      - "web/**"
+      - "scripts/**"
+      - ".github/workflows/test.yml"
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "scripts/**"
+      - ".github/workflows/test.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Web tests
+        working-directory: web
+        run: node --test
+
+      # The page's module script lives inside index.html. This drops a real
+      # workbook through the file input in headless Chrome, so a missing import
+      # or a hidden queue entry fails here and not in front of a person.
+      - name: Import screen reads a synthetic workbook
+        run: node scripts/check-import-drop.mjs

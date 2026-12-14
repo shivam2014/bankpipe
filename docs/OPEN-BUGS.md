@@ -76,15 +76,18 @@ named row, Sent to the bank queue, or Refused with the reason. It collapses to a
 summary only when every file is ready. Tests cover the four-file drop, a file
 with no plan, a folded duplicate and a refused file.
 
-The two `-2` files are not lost. In the four-file reproduction with both
-DigiFinn demats on file they are Ready against their own account; the older pair
-is Ready against the other.
+The two `-2` files are not lost. Dropped together with both DigiFinn demats on
+file, the owner's four files each show Ready against their own account: the
+older pair on the first demat, the `-2` pair on the second. Each cashflow report
+matches its demat by the bonds it lists, not by a printed number.
 
 A static check in `web/page-imports.test.mjs` now fails when the page's module
-calls a name that a local module exports but the page never imported. It was
-proven against this bug by removing the import and watching it fail. A page-load
-smoke with a synthetic xlsx is the stronger test, but the repo has no DOM or
-IndexedDB harness and adding one is follow-up work, not this fix.
+calls a name that a local module exports but the page never imported. The page
+itself is covered too: `scripts/check-import-drop.mjs` drops a synthetic
+workbook into the real Import screen in headless Chrome and fails on a page
+error or a fate that does not name its account. Both were proven against this
+bug by removing the import and watching them fail. The `test` workflow runs the
+web suite and the drop check on every pull request.
 
 ---
 

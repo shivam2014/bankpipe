@@ -45,13 +45,17 @@ const CHROME_PATHS = [
   process.env.CHROME,
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "/Applications/Chromium.app/Contents/MacOS/Chromium",
+  "/usr/bin/google-chrome",
+  "/usr/bin/google-chrome-stable",
+  "/usr/bin/chromium",
+  "/usr/bin/chromium-browser",
 ];
 
 export function chromePath() {
   for (const path of CHROME_PATHS) {
     if (path && existsSync(path)) return path;
   }
-  for (const name of ["google-chrome", "chromium", "chromium-browser"]) {
+  for (const name of ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"]) {
     try {
       const found = execFileSync("/bin/sh", ["-c", `command -v ${name}`],
         { encoding: "utf8" }).trim();
