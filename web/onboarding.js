@@ -296,6 +296,26 @@ function wire() {
   }
 }
 
+/**
+ * Import one picked backup and finish on Home.
+ *
+ * `ask` writes the sealed file and opens it with the passphrase it collects;
+ * `finish` renders Home. The passphrase stays in this page's memory and is
+ * never stored. There is deliberately no reload: a reload would drop it and
+ * leave the Unlock screen asking for the same passphrase.
+ *
+ * @param {{name?: string, arrayBuffer: () => Promise<ArrayBuffer>}} file
+ * @param {{ask: Function, markSeen: Function, setLocal: Function,
+ *   finish: Function}} io
+ */
+export async function importPickedDatabase(file, { ask, markSeen, setLocal, finish }) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  await ask(bytes, file.name || "");
+  markSeen();
+  setLocal();
+  finish();
+}
+
 export async function boot(options = {}) {
   const storage = options.storage || localStorage;
   const params = options.params || new URLSearchParams(location.search);
@@ -342,24 +362,20 @@ export async function boot(options = {}) {
       const file = input.files && input.files[0];
       if (!file) return;
       try {
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        await window.bpAskImportDbPassphrase(bytes, file.name);
+        await importPickedDatabase(file, {
+          ask: (bytes, name) => window.bpAskImportDbPassphrase(bytes, name),
+          markSeen: () => markWelcomeSeen(storage),
+          setLocal: () => setMode(MODE.LOCAL, storage),
+          // The dialog has already written and opened the database. Finish on
+          // Home in this page so the passphrase never leaves memory.
+          finish: () => window.bpFinishImportedDb(),
+        });
       } catch (err) {
         const msg = String((err && err.message) || err);
         if (msg === "cancelled") return;
         mount(chooseBody(state.reason, `Could not import that file: ${msg}`));
         wire();
-        return;
       }
-      // The imported database is sealed. Stand down so the app's own unlock
-      // screen can ask for the database passphrase instead of sitting behind
-      // this overlay. Storage can be chosen later from the backup page.
-      markWelcomeSeen(storage);
-      setMode(MODE.LOCAL, storage);
-      // The app defaults to "demo" when this is unset, which is why importing
-      // a database still showed the sample portfolio afterwards.
-      storage.setItem("bp.mode", "real");
-      location.reload();
     };
     document.body.appendChild(input);
   }

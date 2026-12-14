@@ -2,8 +2,8 @@
 
 Recorded 12 Dec 2026, with the app live at `a6b07b8`.
 
-Two bugs are open. Both are in the import path, both were reported by the
-owner, and neither is fixed yet. Everything below is what was observed or
+Two bugs were recorded. Bug 2 is fixed; bug 1 is still open. Both were in the
+import path and reported by the owner. Everything below is what was observed or
 measured; suspicion is marked as suspicion.
 
 ---
@@ -103,8 +103,23 @@ Unlock screen does. This is a synthetic database, no real data.
 
 **Status**
 
-No reproduction has been run yet. A worker was described but not dispatched;
-nothing is in flight.
+Fixed 14 Dec 2026. Reproduced first with a synthetic sealed database in the
+browser: reset, import through the onboarding file picker, and the page
+reloaded into `Unlock BankPipe` with no alert. The reload was the cause, not a
+thrown open. The onboarding path wrote the file and then reloaded, which
+dropped the in-memory passphrase before any open was attempted.
+
+The fix moves the open into the import dialog: the passphrase that unlocked the
+file is handed to `openDb` before the dialog closes, and the onboarding picker
+finishes on Home instead of reloading. The passphrase stays in memory and is
+never stored. A wrong passphrase keeps the dialog open with
+"That passphrase did not open this file. Nothing was changed." An open that
+fails after the write says the database was replaced and a snapshot was kept,
+then names the reason.
+
+Tests: `web/import-sealed.test.mjs` drives the real dialog handler and the
+picker handler. Browser check: after a reset and import, Home renders unlocked;
+a wrong passphrase leaves the database empty and the dialog open.
 
 ---
 
