@@ -2993,19 +2993,28 @@ window.bpConfirmImportDb = async () => {
   if (!pass) { err.textContent = "Enter the passphrase for this file."; return; }
   btn.disabled = true;
   err.textContent = "";
+  let imported = false;
   try {
     const store = await import("./db.js");
     await store.importSealedDb(pending.bytes, pass);
+    imported = true;
+    // Open now, while this dialog still holds the passphrase. A reload or a
+    // close before this point would drop it from memory and leave the Unlock
+    // screen asking for the same passphrase again.
+    await bpOpenRealStore(store, pass);
     window.bpPendingImportDb = null;
     document.getElementById("import-db-dialog").close();
     pending.resolve(pass);
   } catch (e) {
     const code = e && e.code;
-    err.textContent = isRestorePointError(e)
-      ? restorePointMessage(e, "replaced")
-      : code === "bad_passphrase" || code === "corrupt"
-        ? "That passphrase did not open this file. Nothing was changed."
-        : String((e && e.message) || e);
+    err.textContent = imported
+      ? "The database was replaced and a snapshot was kept. It could not be opened: "
+        + String((e && e.message) || e) + ". The passphrase is still in this dialog; try again."
+      : isRestorePointError(e)
+        ? restorePointMessage(e, "replaced")
+        : code === "bad_passphrase" || code === "corrupt"
+          ? "That passphrase did not open this file. Nothing was changed."
+          : String((e && e.message) || e);
     btn.disabled = false;
   }
 };
@@ -3016,27 +3025,28 @@ window.bpCancelImportDb = () => {
   if (dialog) dialog.close();
   if (pending) pending.reject(new Error("cancelled"));
 };
+// The import dialog wrote the sealed file and opened it with its passphrase.
+// That passphrase stays in this page's memory only; nothing here stores it. No
+// reload happens either: a reload would drop it and ask for it again.
+function finishImportedDb() {
+  localStorage.setItem("bp.mode", "real");
+  window.bp.demo = false;
+  const banner = document.getElementById("sample-banner");
+  if (banner) banner.style.display = "none";
+  document.getElementById("bp-onboard")?.remove();
+  document.getElementById("bp-help")?.classList.remove("is-idle");
+  go("home");
+  startAutoBackup();
+}
+window.bpFinishImportedDb = finishImportedDb;
 window.bpImportSealedDb = async (file) => {
   if (!file) return;
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const store = await import("./db.js");
     const info = await store.sealedDbInfo().catch(() => ({ present: false, bytes: 0 }));
-    const pass = await window.bpAskImportDbPassphrase(bytes, file.name, info);
-    localStorage.setItem("bp.mode", "real");
-    window.bp.demo = false;
-    const banner = document.getElementById("sample-banner");
-    if (banner) banner.style.display = "none";
-    try {
-      await bpOpenRealStore(store, pass);
-    } catch (e) {
-      alert("The database was imported, but it could not be opened. Reload and enter the file's passphrase. "
-        + String((e && e.message) || e));
-      location.reload();
-      return;
-    }
-    go("home");
-    startAutoBackup();
+    await window.bpAskImportDbPassphrase(bytes, file.name, info);
+    finishImportedDb();
   } catch (e) {
     if (String((e && e.message) || e) === "cancelled") return;
     alert("Cannot import: " + String((e && e.message) || e));
