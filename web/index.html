@@ -1932,7 +1932,7 @@ import { offersPasswordRetry, passwordFailure, PDF_PASSWORD_WRONG }
 import { typeLabel, tail, sourceName, consequence, matchLine, createLine,
   createProposal,
   importButtonLabel, waitingText, lockedAccountLine, passwordHint, netConsequence,
-  importFateLines } from "./import-queue.js";
+  importFateLines, settledAccountEvidence } from "./import-queue.js";
 import { KEEP_OPTIONS, readKeep, selectedKeys, allSelected, toggleKey } from "./snapshots.js";
 import { assetIdentity, assetShortIdentity } from "./asset-identity.js";
 import { selectionSummary, bulkDeleteBarText, bulkDeleteConfirmText,
@@ -9865,11 +9865,9 @@ function bpImportAccountControlHtml(bundle, target) {
   // A settled match is a line, not a card. The Recommended pill marked a choice
   // while the choice was open; once settled it is noise. The full option cards,
   // including their holdings, stay inside the Change menu, where a choice is
-  // pending. The row meta already carries the count, so a bare overlap count is
-  // dropped here; any other evidence stays.
-  const evidence = String(target.evidence || "").split(" · ")
-    .filter((part) => !/^\d+\s+of\s+\d+\s+ISINs?\s+match$/i.test(part.trim()))
-    .join(" · ");
+  // pending. The overlap count is dropped from the line even when it rides
+  // beside a reason; the reason stays.
+  const evidence = settledAccountEvidence(target.evidence);
   return `<details class="import-row-account-control">
     <summary>
       <span class="import-row-account-main">

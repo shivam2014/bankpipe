@@ -13,7 +13,8 @@ import { casRoute } from "./cas.js";
 import { parseZerodhaHoldings } from "./zerodha.js";
 import { rowsFromCsv, parseStatement } from "./parse.js";
 import { parsePortfolioReport, parseTransactionReport } from "./digifinn-reports.js";
-import { matchLine, createProposal, importFateLines } from "./import-queue.js";
+import { matchLine, createProposal, importFateLines,
+  settledAccountEvidence } from "./import-queue.js";
 
 // Synthetic identifiers only. The real files are never committed.
 const isin = (n) => `INE${String(n).padStart(9, "0")}`;
@@ -353,6 +354,18 @@ test("a refused file and a bank hand-off each name what happened", () => {
   assert.equal(lines[1].text, "Sent to the bank queue");
 });
 
+
+test("a settled match drops the overlap count but keeps its reason", () => {
+  assert.equal(settledAccountEvidence("No demat printed; 16 of 16 ISINs match"),
+    "No demat printed");
+  assert.equal(settledAccountEvidence("16 of 16 ISINs match"), "");
+  assert.equal(settledAccountEvidence(
+    "This file names demat …3122, which is this account"),
+  "This file names demat …3122, which is this account");
+  assert.equal(settledAccountEvidence(
+    "No demat printed; 16 of 16 ISINs match · Uploaded today"),
+  "No demat printed · Uploaded today");
+});
 
 test("a broker file with no match finds the demat already filed under that broker", () => {
   const zerodha = { id: "z", label: "Demat · Zerodha · …8054", category: "demat",

@@ -253,3 +253,14 @@ export function importFateLines({ entries = [], plans = [] } = {}) {
     return { entryId: entry.id, name: entry.name, state: "reading", text: "Reading" };
   });
 }
+
+// A settled match is a line, not a card. The row meta already carries the
+// overlap count, so it is dropped from the line even when it rides beside a
+// reason ("No demat printed; 16 of 16 ISINs match"); the reason stays.
+export function settledAccountEvidence(evidence = "") {
+  return String(evidence || "").split(" · ")
+    .map((part) => part.replace(/\s*;?\s*\d+\s+of\s+\d+\s+ISINs?\s+match/gi, "").trim())
+    .filter(Boolean)
+    .filter((part) => !/^\d+\s+of\s+\d+\s+ISINs?\s+match$/i.test(part.trim()))
+    .join(" · ");
+}
