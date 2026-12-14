@@ -40,3 +40,19 @@ jobs:
       # or a hidden queue entry fails here and not in front of a person.
       - name: Import screen reads a synthetic workbook
         run: node scripts/check-import-drop.mjs
+
+  import-render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Every Import screen state in three widths and two themes, plus the
+      # clicked flows. The fixtures also follow the account identity policy, so
+      # drift between the render expectations and the page fails here.
+      - name: Import render states and flows
+        run: node scripts/render-import-queue.mjs --out-dir /tmp/bankpipe-import-renders
