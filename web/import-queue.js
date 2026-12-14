@@ -203,3 +203,53 @@ export function passwordHint({ kind = "", name = "", source = "" } = {}) {
   if (/bank|statement/.test(hay)) return "Usually your PAN, date of birth or customer ID";
   return "The password the sender used";
 }
+
+// One fate per picked file, in the order it was picked. The page hands in every
+// entry and the plans that own them; an entry no plan owns still gets a line, so
+// a grouping fault can never hide a file.
+export function importFateLines({ entries = [], plans = [] } = {}) {
+  const fates = new Map();
+  for (const plan of plans || []) {
+    const files = plan?.files || [];
+    for (const [index, file] of files.entries()) {
+      if (!file?.entryId) continue;
+      const whole = (file.duplicates || []).filter((duplicate) => duplicate?.entryId);
+      if (index > 0) {
+        fates.set(file.entryId, { state: "bundled",
+          text: `Bundled into ${files[0]?.name || "the row above"}` });
+      } else if (plan.ready) {
+        fates.set(file.entryId, { state: "ready",
+          text: plan.target ? `Ready · ${plan.target}` : "Ready" });
+      } else if (plan.waiting) {
+        fates.set(file.entryId, { state: "account", text: "Waiting for an account" });
+      } else {
+        fates.set(file.entryId, { state: "refused",
+          text: `Refused: ${plan.reason || "This file cannot be imported."}` });
+      }
+      for (const duplicate of whole) {
+        fates.set(duplicate.entryId, { state: "bundled",
+          text: `Bundled into ${file.name || "the row above"}` });
+      }
+    }
+  }
+  return (entries || []).map((entry) => {
+    const fate = fates.get(entry?.id);
+    if (fate) return { entryId: entry.id, name: entry.name, ...fate };
+    if (entry?.status === "bank") {
+      return { entryId: entry.id, name: entry.name, state: "bank",
+        text: "Sent to the bank queue" };
+    }
+    if (entry?.status === "error") {
+      return { entryId: entry.id, name: entry.name, state: "refused",
+        text: `Refused: ${entry.error || "This file could not be read."}` };
+    }
+    if (entry?.status === "locked") {
+      return { entryId: entry.id, name: entry.name, state: "account",
+        text: "Waiting for the password" };
+    }
+    if (entry?.status === "ready") {
+      return { entryId: entry.id, name: entry.name, state: "ready", text: "Ready" };
+    }
+    return { entryId: entry.id, name: entry.name, state: "reading", text: "Reading" };
+  });
+}

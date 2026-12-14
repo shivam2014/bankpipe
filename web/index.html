@@ -914,6 +914,21 @@ a.mini-btn{text-decoration:none;display:inline-flex;align-items:center;gap:4px}
 .import-drop-sub{font-size:13.5px;color:var(--ink)}
 .import-drop-note{font-size:12px;color:var(--muted)}
 .import-file-input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+/* One line per picked file, under the drop zone. It folds away only when every
+   file is ready, so a file that waits or is refused stays on screen. */
+.import-fates{margin-top:10px;font-size:13.5px;color:var(--muted)}
+.import-fates summary{cursor:pointer;color:var(--ink);font-size:13.5px;
+ min-height:44px;padding:10px 0;box-sizing:border-box}
+.import-fates summary:hover{color:var(--green)}
+.import-fates-body{margin-top:6px;border-top:1px solid var(--hair)}
+.import-fates-line{display:flex;gap:12px;justify-content:space-between;align-items:baseline;
+ padding:5px 0;border-bottom:1px solid var(--hair)}
+.import-fates-line:last-child{border-bottom:0}
+.import-fates-name{min-width:0;overflow-wrap:anywhere}
+.import-fates-state{text-align:right;flex-shrink:0;max-width:60%;overflow-wrap:anywhere}
+.import-fates-state.ready{color:var(--green)}
+.import-fates-state.account,.import-fates-state.bundled{color:var(--amber)}
+.import-fates-state.refused{color:var(--red)}
 .import-status{font-size:12px;color:var(--muted);margin-top:10px;min-height:17px}
 .import-status.bad{color:var(--red)}
 .import-status.good{color:var(--green)}
@@ -1116,9 +1131,11 @@ a.mini-btn{text-decoration:none;display:inline-flex;align-items:center;gap:4px}
 @media (max-width:520px){.import-account-btn{align-items:flex-start;flex-direction:column;gap:3px}
  .import-account-status{text-align:left;white-space:normal}
  .import-file{flex-wrap:wrap}
- .import-file-meta{white-space:normal}}
+ .import-file-meta{white-space:normal}
+ .import-fates-line{display:grid;grid-template-columns:minmax(0,1fr);gap:2px}
+ .import-fates-state{text-align:left;max-width:none}}
 .btn:focus-visible,.import-account-btn:focus-visible,.import-account-choice:focus-visible,
-.import-help summary:focus-visible,.import-password input:focus-visible{
+.import-help summary:focus-visible,.import-fates summary:focus-visible,.import-password input:focus-visible{
  outline:2px solid var(--green);outline-offset:2px}
 .import-account-btn:focus,.import-account-choice:focus,.import-drop:focus{
  outline:2px solid var(--green);outline-offset:2px}
@@ -1841,7 +1858,8 @@ import { isCostRecord, liveDemats, unattachedCostRecords, costRecordTasks,
   NO_DEMAT_SENTENCE } from "./cost-records.js";
 import { costSourceDate, moveCostPlan, moveSentence } from "./cost-move.js";
 import { dealerMoveSentence, dealerMovePlan, importSourceEntry,
-  noWorkSourceBundles, quietSourceEntries, BACKFILL_REFUSAL } from "./cost-sources.js";
+  noWorkSourceBundles, quietSourceEntries, BACKFILL_REFUSAL,
+  sourceRecordableAccount } from "./cost-sources.js";
 import { costIdentity } from "./recon.js";
 import { ACCEPT_KEPT_QUANTITY, ACCEPT_INCOMPLETE_STATEMENT,
   acceptanceReceipt, currentAcceptances } from "./recon-verbs.js";
@@ -1913,8 +1931,8 @@ import { offersPasswordRetry, passwordFailure, PDF_PASSWORD_WRONG }
   from "./import-password.js";
 import { typeLabel, tail, sourceName, consequence, matchLine, createLine,
   createProposal,
-  importButtonLabel, waitingText, lockedAccountLine, passwordHint, netConsequence }
-  from "./import-queue.js";
+  importButtonLabel, waitingText, lockedAccountLine, passwordHint, netConsequence,
+  importFateLines } from "./import-queue.js";
 import { KEEP_OPTIONS, readKeep, selectedKeys, allSelected, toggleKey } from "./snapshots.js";
 import { assetIdentity, assetShortIdentity } from "./asset-identity.js";
 import { selectionSummary, bulkDeleteBarText, bulkDeleteConfirmText,
@@ -3591,6 +3609,7 @@ function renderImport() {
       <input type="file" id="import-inbox-files" class="import-file-input" multiple
         tabindex="-1" accept=".pdf,.csv,.txt,.xlsx,.xls,.xlsm">
     </label>
+    <div id="import-fates"></div>
     <p class="import-types-lead" id="import-types-lead">Where to get each
       statement</p>
     <div class="import-types" role="group" aria-labelledby="import-types-lead">
@@ -10400,8 +10419,15 @@ function bpImportQueueCounts() {
       counts.review += n; counts.waiting += n;
     }
   }
+  const planned = new Set();
+  for (const plan of state.plans || []) {
+    for (const file of plan.files || []) {
+      planned.add(file.entryId);
+      for (const duplicate of file.duplicates || []) planned.add(duplicate.entryId);
+    }
+  }
   for (const entry of state.entries || []) {
-    if (entry.bundleKey) continue;
+    if (planned.has(entry.id) || entry.status === "bank") continue;
     if (entry.status === "locked") { counts.password += 1; counts.waiting += 1; }
     else if (entry.status === "error") { counts.unread += 1; counts.waiting += 1; }
   }
@@ -10440,18 +10466,74 @@ function bpImportBatchBarHtml() {
   </div>`;
 }
 
+function bpImportFatePlans() {
+  return (bpImportInboxState().plans || []).map((plan) => {
+    const status = bpImportPlanStatus(plan);
+    const target = bpImportPlanTarget(plan);
+    return {
+      key: plan.key,
+      ready: !!plan.ready,
+      waiting: status.key === "account",
+      target: target?.text || "",
+      reason: status.note || status.label || "",
+      files: (plan.files || []).map((file) =>
+        ({ entryId: file.entryId, name: file.name,
+          duplicates: (file.duplicates || []).map((duplicate) =>
+            ({ entryId: duplicate.entryId, name: duplicate.name })) })),
+    };
+  });
+}
+
+// The line under the drop zone. It reads state, not markup: every picked file
+// appears once, and a file no plan owns still shows the state it reached.
+function bpImportFatesRender() {
+  const host = document.getElementById("import-fates");
+  if (!host) return;
+  const state = bpImportInboxState();
+  const lines = importFateLines({ entries: state.entries || [],
+    plans: bpImportFatePlans() });
+  if (!lines.length) {
+    host.innerHTML = "";
+    host.hidden = true;
+    return;
+  }
+  host.hidden = false;
+  const waiting = lines.filter((line) =>
+    line.state !== "ready" && line.state !== "bundled").length;
+  const allReady = waiting === 0;
+  const summary = allReady
+    ? `${lines.length} file${lines.length === 1 ? "" : "s"} ready`
+    : `${lines.length} file${lines.length === 1 ? "" : "s"} · ${waiting} waiting`;
+  host.innerHTML = `<details class="import-fates"${allReady ? "" : " open"}>
+    <summary>${esc(summary)}</summary>
+    <div class="import-fates-body">${lines.map((line) => `<div class="import-fates-line">
+      <span class="import-fates-name">${esc(line.name)}</span>
+      <span class="import-fates-state ${esc(line.state)}">${esc(line.text)}</span>
+    </div>`).join("")}</div>
+  </details>`;
+}
+
 function bpImportInboxRender() {
   const host = document.getElementById("import-inbox-host");
   if (!host) return;
   const state = bpImportInboxState();
   bpImportAccountsRender();
+  bpImportFatesRender();
   const planned = new Set();
+  const folded = new Set();
+  for (const bundle of state.bundles || []) {
+    for (const file of bundle.files || []) {
+      for (const duplicate of file.duplicates || []) {
+        if (duplicate.entryId) folded.add(duplicate.entryId);
+      }
+    }
+  }
   const planHtml = (state.plans || []).map((plan) => plan.files.map((file, index) => {
     planned.add(file.entryId);
     return bpImportPlanRowHtml(plan, file, index === 0);
   }).join("")).join("");
   const loose = (state.entries || []).filter((entry) =>
-    !planned.has(entry.id) && !entry.bundleKey && entry.status !== "bank");
+    !planned.has(entry.id) && !folded.has(entry.id) && entry.status !== "bank");
   const looseHtml = loose.map(bpImportLooseRowHtml).join("");
   const bank = bpImportBankRows();
   const receipts = bpImportQueueReceipts();
@@ -10601,10 +10683,8 @@ function bpImportInboxReadQueue(task) {
 // it is one: the row moves to that queue with the bytes already in hand, so a
 // locked PDF is never asked for its password twice.
 async function bpImportSendToBank(entry) {
-  const state = bpImportInboxState();
   entry.kind = "bank";
   entry.status = "bank";
-  state.entries = state.entries.filter((item) => item !== entry);
   await bpBatchAddFiles([{ file: entry.file, bytes: entry.bytes }]);
   bpImportInboxStatus("Bank statement added to the queue.");
 }
