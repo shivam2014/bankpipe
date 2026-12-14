@@ -527,10 +527,13 @@ const SCENARIOS = [
         wrong.push(`the 16-of-16 account is missing: ${JSON.stringify(state.radios)}`);
       } else {
         if (!/16 of 16 ISINs match/.test(zerodha.meta)) wrong.push(`zerodha meta: ${zerodha.meta}`);
-        if (!zerodha.recommended) wrong.push("the best overlap is not recommended");
-        if (!zerodha.checked) wrong.push("the recommended row is not preselected");
+        if (!/names demat …0907, not this account/.test(zerodha.meta)) {
+          wrong.push(`zerodha does not name the mismatch: ${zerodha.meta}`);
+        }
+        if (zerodha.recommended) wrong.push("a mismatched account carries the recommendation");
+        if (zerodha.checked) wrong.push("a mismatched account is preselected");
         if (zerodha.inputType !== "radio" || !zerodha.label) {
-          wrong.push(`the recommended row is not one radio label: ${JSON.stringify(zerodha)}`);
+          wrong.push(`the candidate row is not one radio label: ${JSON.stringify(zerodha)}`);
         }
         if (!/View holdings \(16\)/.test(zerodha.holdings) || !zerodha.holdingsInside) {
           wrong.push(`the 16 holdings are not in the row: ${JSON.stringify(zerodha)}`);
@@ -545,19 +548,22 @@ const SCENARIOS = [
         if (icici.checked) wrong.push("a non-recommended row is preselected");
         if (icici.recommended) wrong.push("a second row carries the recommendation");
       }
+      // A printed demat that matches nothing on file is the one case that
+      // offers Create, and the honest answer is that the account is missing.
+      // The nearest overlap stays a candidate; it is never preselected.
       if (!create) wrong.push(`the New account row is missing: ${JSON.stringify(state.radios)}`);
       else {
-        if (create.meta !== "16 holdings") {
-          wrong.push(`the New account row is not only its count: ${create.meta}`);
+        if (!/names demat …0907, which is not on file/.test(create.meta)) {
+          wrong.push(`the create row does not name the missing demat: ${create.meta}`);
         }
-        if (/Demat|From this file/.test(`${create.name} ${create.meta}`)) {
-          wrong.push(`the New account row carries demat text: ${JSON.stringify(create)}`);
+        if (!/16 holdings/.test(create.meta)) {
+          wrong.push(`the create row does not count the holdings: ${create.meta}`);
         }
         if (/DigiFinn demat/.test(`${create.name} ${create.meta}`)) {
           wrong.push(`the create row invented a DP: ${JSON.stringify(create)}`);
         }
-        if (create.recommended) wrong.push("the create row is recommended beside real matches");
-        if (create.checked) wrong.push("the create row is preselected beside real matches");
+        if (!create.recommended) wrong.push("the missing account is not recommended");
+        if (!create.checked) wrong.push("the missing account is not preselected");
         if (create.pressLabel !== "Create a new account and import") {
           wrong.push(`the create row has no named press: ${create.pressLabel}`);
         }
@@ -572,7 +578,7 @@ const SCENARIOS = [
       if (groupNames.size !== 1 || ![...groupNames][0]) {
         wrong.push(`the radio rows do not share one group: ${JSON.stringify([...groupNames])}`);
       }
-      if (state.radioPress !== "Import to Demat · Zerodha · …8002"
+      if (state.radioPress !== "Create a new account and import"
         || !state.radioPressVisible) {
         wrong.push(`the one press does not name the choice: ${JSON.stringify(state.radioPress)}`);
       }
