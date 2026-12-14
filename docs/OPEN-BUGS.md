@@ -62,8 +62,22 @@ would show the picker, so the missing pair is not waiting. It is gone.
 
 **Status**
 
-A worker was started on the fate line and stopped before producing a branch.
-Nothing is in flight and nothing was merged.
+Fixed on branch `import-fates`. The drop was not a bundle rule. When a file
+matched an account, `bpImportInboxPrepare` called `sourceRecordableAccount`
+without importing it, threw `ReferenceError`, and skipped the line that builds
+the plans. `bpImportInboxRender` then hid every entry that already had a
+`bundleKey` but no plan, which is why the files disappeared with no notice.
+
+The helper is imported now, and the render keeps any entry no plan owns instead
+of hiding it on `bundleKey`. The fate line under the drop zone shows one line per
+picked file: Ready with its account, Waiting for an account, Bundled into the
+named row, Sent to the bank queue, or Refused with the reason. It collapses to a
+summary only when every file is ready. Tests cover the four-file drop, a file
+with no plan, a folded duplicate and a refused file.
+
+The two `-2` files are not lost. In the four-file reproduction with both
+DigiFinn demats on file they are Ready against their own account; the older pair
+is Ready against the other.
 
 ---
 

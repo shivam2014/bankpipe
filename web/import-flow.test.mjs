@@ -13,7 +13,7 @@ import { casRoute } from "./cas.js";
 import { parseZerodhaHoldings } from "./zerodha.js";
 import { rowsFromCsv, parseStatement } from "./parse.js";
 import { parsePortfolioReport, parseTransactionReport } from "./digifinn-reports.js";
-import { matchLine, createProposal } from "./import-queue.js";
+import { matchLine, createProposal, importFateLines } from "./import-queue.js";
 
 // Synthetic identifiers only. The real files are never committed.
 const isin = (n) => `INE${String(n).padStart(9, "0")}`;
@@ -289,6 +289,70 @@ test("a tradebook with no holdings report says what to import next", () => {
   assert.equal(copy.next, "Import the holdings report first.");
   assert.match(importNoWorkCopy({ hasBase: true }).reason, /already on file/);
 });
+
+test("a four-file drop gives every file its own visible fate", () => {
+  const entries = [
+    { id: "e1", name: "holdings-report.xlsx", status: "ready" },
+    { id: "e2", name: "holdings-report-2.xlsx", status: "ready" },
+    { id: "e3", name: "upcoming-cashflows.xlsx", status: "ready" },
+    { id: "e4", name: "upcoming-cashflows-2.xlsx", status: "ready" },
+  ];
+  const plans = [
+    { key: "p1", ready: true, target: "Demat · DigiFinn · …3122",
+      files: [{ entryId: "e1", name: "holdings-report.xlsx" },
+        { entryId: "e3", name: "upcoming-cashflows.xlsx" }] },
+    { key: "p2", ready: false, waiting: true,
+      files: [{ entryId: "e2", name: "holdings-report-2.xlsx" },
+        { entryId: "e4", name: "upcoming-cashflows-2.xlsx" }] },
+  ];
+  const lines = importFateLines({ entries, plans });
+  assert.deepEqual(lines.map((line) => line.name), entries.map((entry) => entry.name),
+    "no file is dropped from the fate line");
+  assert.equal(lines[0].text, "Ready · Demat · DigiFinn · …3122");
+  assert.equal(lines[1].text, "Waiting for an account");
+  assert.equal(lines[2].text, "Bundled into holdings-report.xlsx");
+  assert.equal(lines[3].text, "Bundled into holdings-report-2.xlsx");
+});
+
+test("a file folded into another format still gets its own fate", () => {
+  const entries = [
+    { id: "e1", name: "tradebook.csv", status: "ready" },
+    { id: "e2", name: "tradebook.xlsx", status: "ready" },
+  ];
+  const lines = importFateLines({ entries, plans: [{
+    key: "p1", ready: true, target: "Demat · Zerodha · …8054",
+    files: [{ entryId: "e1", name: "tradebook.csv",
+      duplicates: [{ entryId: "e2", name: "tradebook.xlsx" }] }],
+  }] });
+  assert.deepEqual(lines.map((line) => line.text), [
+    "Ready · Demat · Zerodha · …8054",
+    "Bundled into tradebook.csv",
+  ]);
+});
+
+test("a file with no plan still gets a fate instead of disappearing", () => {
+  const entries = [
+    { id: "e1", name: "holdings-report.xlsx", status: "ready" },
+    { id: "e2", name: "holdings-report-2.xlsx", status: "ready" },
+    { id: "e3", name: "upcoming-cashflows.xlsx", status: "ready" },
+    { id: "e4", name: "upcoming-cashflows-2.xlsx", status: "ready" },
+  ];
+  const lines = importFateLines({ entries, plans: [] });
+  assert.equal(lines.length, 4);
+  assert.deepEqual(lines.map((line) => line.text), ["Ready", "Ready", "Ready", "Ready"]);
+});
+
+test("a refused file and a bank hand-off each name what happened", () => {
+  const lines = importFateLines({
+    entries: [
+      { id: "e1", name: "unknown.xlsx", status: "error", error: "No holdings could be read." },
+      { id: "e2", name: "statement.pdf", status: "bank" },
+    ],
+  });
+  assert.equal(lines[0].text, "Refused: No holdings could be read.");
+  assert.equal(lines[1].text, "Sent to the bank queue");
+});
+
 
 test("a broker file with no match finds the demat already filed under that broker", () => {
   const zerodha = { id: "z", label: "Demat · Zerodha · …8054", category: "demat",
