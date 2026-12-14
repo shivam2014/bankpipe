@@ -117,15 +117,15 @@ const payoutPendingEntry = () => ({
 });
 
 // The same demat already holds every row the file names, with the same
-// quantities and values, so re-pointing to it leaves nothing to import. Its
-// label sorts after the Zerodha account, so the automatic match stays there;
-// choosing this one is a real re-point.
+// quantities and values, so re-pointing to it leaves nothing to import. It is a
+// CAS account with its own demat identity, so the broker file's client ID names
+// only the stale Zerodha account and the automatic match stays there. Giving it
+// the same client ID would tie the key and ask which account holds the file.
 const fullHdfcAccount = () => ({
   ...hdfcAccount({ overlap: true }),
   label: "Zzz HDFC · …1111",
   meta: JSON.stringify({ depository: "CDSL", dp: "HDFC Bank Ltd",
-    holdings_source: "zerodha", holdings_as_of: AS_OF, identity_source: "zerodha",
-    client_id: CLIENT_ID }),
+    holdings_source: "cas", holdings_as_of: AS_OF, identity_source: "cas" }),
   rows: rows.map((row) => ({
     security_id: row.isin, label: row.label, category: "equity",
     quantity: row.quantity, cost_paise: null, value_paise: row.valuePaise,
