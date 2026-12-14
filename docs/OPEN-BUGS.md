@@ -2,9 +2,9 @@
 
 Recorded 12 Dec 2026, with the app live at `a6b07b8`.
 
-Two bugs were recorded. Bug 2 is fixed; bug 1 is still open. Both were in the
-import path and reported by the owner. Everything below is what was observed or
-measured; suspicion is marked as suspicion.
+Two bugs were recorded. Both were in the import path and reported by the owner.
+Both are fixed and merged to `main` on 14 Dec 2026. Everything below is what
+was observed or measured; suspicion is marked as suspicion.
 
 ---
 
@@ -62,7 +62,8 @@ would show the picker, so the missing pair is not waiting. It is gone.
 
 **Status**
 
-Fixed on branch `import-fates`. The drop was not a bundle rule. When a file
+Fixed 14 Dec 2026 and merged to `main` in the `import-fates` merge. The drop was
+not a bundle rule. When a file
 matched an account, `bpImportInboxPrepare` called `sourceRecordableAccount`
 without importing it, threw `ReferenceError`, and skipped the line that builds
 the plans. `bpImportInboxRender` then hid every entry that already had a
@@ -78,6 +79,12 @@ with no plan, a folded duplicate and a refused file.
 The two `-2` files are not lost. In the four-file reproduction with both
 DigiFinn demats on file they are Ready against their own account; the older pair
 is Ready against the other.
+
+A static check in `web/page-imports.test.mjs` now fails when the page's module
+calls a name that a local module exports but the page never imported. It was
+proven against this bug by removing the import and watching it fail. A page-load
+smoke with a synthetic xlsx is the stronger test, but the repo has no DOM or
+IndexedDB harness and adding one is follow-up work, not this fix.
 
 ---
 
