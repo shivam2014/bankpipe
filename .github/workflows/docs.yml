@@ -10,14 +10,6 @@ on:
       - "scripts/docs/**"
       - "docs/**"
       - ".github/workflows/docs.yml"
-  pull_request:
-    paths:
-      - "web/**"
-      - "worker/**"
-      - "scripts/pages/**"
-      - "scripts/docs/**"
-      - "docs/**"
-      - ".github/workflows/docs.yml"
   workflow_dispatch:
 
 permissions:
@@ -48,18 +40,9 @@ jobs:
           node scripts/docs/generate.mjs --write
           node scripts/docs/render.mjs
 
-      - name: Fail when generated docs are stale
-        if: github.event_name == 'pull_request'
-        run: |
-          if [ -n "$(git status --porcelain -- docs)" ]; then
-            git status --short -- docs
-            echo "Generated docs are stale. Run the two commands in docs/README.md and commit the result."
-            exit 1
-          fi
-
       - name: Commit generated docs
         if: >-
-          github.event_name == 'push' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
           github.ref == 'refs/heads/main' &&
           !contains(github.event.head_commit.message, '[skip docs]') &&
           vars.DOCS_AUTOCOMMIT != 'false'

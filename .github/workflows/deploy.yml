@@ -9,13 +9,6 @@ on:
       - "scripts/pages/**"
       - "scripts/build-pages.sh"
       - ".github/workflows/deploy.yml"
-  pull_request:
-    paths:
-      - "web/**"
-      - "worker/**"
-      - "scripts/pages/**"
-      - "scripts/build-pages.sh"
-      - ".github/workflows/deploy.yml"
   workflow_dispatch:
 
 permissions:

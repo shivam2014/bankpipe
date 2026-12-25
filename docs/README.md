@@ -74,24 +74,27 @@ Edit the `.mmd`, run the renderer, commit both files. Do not edit an `.svg` by h
 
 ## The workflow
 
-`.github/workflows/docs.yml` runs on every push and pull request:
+The required `gate` check runs on every pull request. It installs the docs tooling with
+`npm ci --prefix scripts/docs`, then runs `node scripts/docs/generate.mjs --check` and
+`node scripts/docs/render.mjs --check`. A stale generated file or diagram fails the pull
+request before it can merge, so the author runs the two commands and commits the result.
+
+`.github/workflows/docs.yml` handles `main` pushes touching docs inputs and manual dispatch:
 
 1. Check out the repository.
 2. Install Node 20 and the pinned docs tooling (`npm ci --prefix scripts/docs`).
 3. Regenerate the derived files and render the diagrams.
-4. On a pull request, `git diff --exit-code -- docs` fails when either step changed
-   anything. The contributor must run the two commands and commit the result.
-5. On `main`, the workflow commits the regenerated files itself, with `[skip docs]` in the
-   message so a second bot commit cannot follow it.
+4. On `main`, commit any regenerated files with `[skip docs]` in the message so a second bot
+   commit cannot follow it.
 
-Why the split? A pull request should be reviewed as a complete change, including its docs.
-Auto-committing to a pull request would hide generated changes from the reviewer and would
-fail for forks, whose token cannot write. On `main`, there is no reviewer waiting, so the
-bot can keep the branch current.
+Why the split? A pull request is reviewed as a complete change, including its docs;
+auto-committing to it would hide generated changes from the reviewer and fail for forks
+whose token cannot write. On `main`, there is no reviewer waiting, so the bot keeps the
+generated docs current.
 
 The commit step needs `contents: write`. If branch protection blocks direct pushes, set the
-repository variable `DOCS_AUTOCOMMIT` to `false` and let the pull-request check do the work
-instead. The workflow then fails on stale docs rather than committing them.
+repository variable `DOCS_AUTOCOMMIT` to `false`; the gate still fails pull requests with
+stale docs.
 
 ## Adding a route, table, module or diagram
 

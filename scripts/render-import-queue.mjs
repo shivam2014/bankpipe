@@ -3,6 +3,7 @@
 // and dark. Every name, ISIN, number and amount here is invented.
 //
 //   node scripts/render-import-queue.mjs [--out-dir build/renders]
+//   node scripts/render-import-queue.mjs --list
 //
 // The page's own reader and planner build each state through the public inbox
 // state. The script fails when a row is missing, a pill says the wrong thing,
@@ -21,6 +22,7 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const HELP = `usage: node scripts/render-import-queue.mjs [--out-dir build/renders]
 
   --out-dir  where the PNGs go, default build/renders
+  --list     print each scenario and flow name for RENDER_ONLY, then exit
 `;
 
 const AS_OF = "2026-11-12";
@@ -1693,6 +1695,10 @@ function parseArgs(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
     if (flag === "--help" || flag === "-h") return { help: true };
+    if (flag === "--list") {
+      args.list = true;
+      continue;
+    }
     if (flag !== "--out-dir") throw new Error(`render-import-queue: unknown flag ${flag}`);
     const value = argv[index + 1];
     if (!value) throw new Error("render-import-queue: --out-dir needs a value");
@@ -1729,6 +1735,11 @@ try {
 }
 if (args.help) {
   process.stdout.write(HELP);
+  process.exit(0);
+}
+if (args.list) {
+  for (const scenario of SCENARIOS) console.log(scenario.name);
+  for (const flow of FLOWS) console.log(flow.name);
   process.exit(0);
 }
 
