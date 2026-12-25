@@ -44,9 +44,10 @@ use a placeholder.
 | Web logic, parser, ledger | `cd web && node --test` |
 | Import screen | `node scripts/check-import-drop.mjs` |
 | Import render states and flows | `node scripts/render-import-queue.mjs --out-dir /tmp/bankpipe-import-renders` |
-| UI tokens | `node scripts/check-ui-tokens.mjs` |
+| UI tokens | `node scripts/check-ui-tokens.mjs --range <base>...HEAD` (use the no-argument form for uncommitted edits) |
 | Privacy | `node scripts/check-privacy.mjs && bash check-no-data.sh` |
-| Generated docs | `node scripts/docs/generate.mjs --check && node scripts/docs/render.mjs --check` |
+| Parser contract and Pages build | `node --test web/parser-contract.test.mjs && bash scripts/build-pages.sh` |
+| Generated docs | `npm ci --prefix scripts/docs && node scripts/docs/generate.mjs --check && node scripts/docs/render.mjs --check` |
 
 ## Privacy
 

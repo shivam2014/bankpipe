@@ -37,8 +37,14 @@ jobs:
           PUSH_AFTER: ${{ github.event.after }}
         run: |
           set -euo pipefail
+          range=""
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            parent="$(git rev-parse HEAD^ 2>/dev/null || true)"
+            if [ -n "$parent" ]; then
+              range="${parent}...HEAD"
+            fi
             echo "web=true" >> "$GITHUB_OUTPUT"
+            echo "range=${range}" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [ "$EVENT_NAME" = "pull_request" ]; then
@@ -51,6 +57,9 @@ jobs:
             base="$(git rev-parse HEAD^ 2>/dev/null || true)"
             head="$(git rev-parse HEAD)"
           fi
+          if [ -n "$base" ]; then
+            range="${base}...${head}"
+          fi
           changed="$(mktemp)"
           if [ -n "$base" ]; then
             git diff --name-only "$base" "$head" > "$changed"
@@ -60,6 +69,7 @@ jobs:
           else
             echo "web=false" >> "$GITHUB_OUTPUT"
           fi
+          echo "range=${range}" >> "$GITHUB_OUTPUT"
 
       - name: Privacy checks
         run: |
@@ -82,13 +92,16 @@ jobs:
           BP_COMMIT="${GITHUB_SHA::7}" bash scripts/build-pages.sh
 
       - name: UI token check
+        env:
+          UI_RANGE: ${{ steps.changes.outputs.range }}
         run: |
-          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
-            node scripts/check-ui-tokens.mjs --range "${{ github.event.pull_request.base.sha }}...HEAD"
+          if [ -n "${UI_RANGE}" ]; then
+            node scripts/check-ui-tokens.mjs --range "${UI_RANGE}"
           else
             node scripts/check-ui-tokens.mjs
           fi
 
+      # On main, docs.yml regenerates and commits stale docs; enforce staleness on PRs.
       - name: Documentation staleness
         if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
         run: |
