@@ -84,7 +84,9 @@ jobs:
         if: steps.changes.outputs.web == 'true'
         run: |
           node scripts/check-import-drop.mjs
-          node scripts/render-import-queue.mjs --out-dir /tmp/bankpipe-import-renders
+          mapfile -t cases < <(node scripts/render-import-queue.mjs --list)
+          printf '%s\n' "${cases[@]}" | xargs -P 4 -I{} env RENDER_ONLY={} \
+            node scripts/render-import-queue.mjs --out-dir /tmp/bankpipe-import-renders
 
       - name: Parser contract and Pages build
         run: |
