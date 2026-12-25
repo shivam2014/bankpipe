@@ -42,7 +42,7 @@ jobs:
 
       - name: Commit generated docs
         if: >-
-          github.event_name == 'push' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
           github.ref == 'refs/heads/main' &&
           !contains(github.event.head_commit.message, '[skip docs]') &&
           vars.DOCS_AUTOCOMMIT != 'false'

@@ -84,7 +84,13 @@ jobs:
         if: steps.changes.outputs.web == 'true'
         run: |
           node scripts/check-import-drop.mjs
-          mapfile -t cases < <(node scripts/render-import-queue.mjs --list)
+          cases_file="$(mktemp)"
+          node scripts/render-import-queue.mjs --list > "$cases_file"
+          mapfile -t cases < "$cases_file"
+          if [ "${#cases[@]}" -eq 0 ]; then
+            echo "render-import-queue --list returned no cases"
+            exit 1
+          fi
           printf '%s\n' "${cases[@]}" | xargs -P 4 -I{} env RENDER_ONLY={} \
             node scripts/render-import-queue.mjs --out-dir /tmp/bankpipe-import-renders
 
