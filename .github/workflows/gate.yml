@@ -17,20 +17,81 @@ jobs:
   gate:
     name: gate
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - name: No personal-data shapes in tracked content
-        run: node scripts/check-privacy.mjs
+      - name: Detect web or script changes
+        id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.event.after }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "web=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            base="$PR_BASE_SHA"
+            head="$PR_HEAD_SHA"
+          elif [ -n "${PUSH_BEFORE:-}" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            base="$PUSH_BEFORE"
+            head="$PUSH_AFTER"
+          else
+            base="$(git rev-parse HEAD^ 2>/dev/null || true)"
+            head="$(git rev-parse HEAD)"
+          fi
+          changed="$(mktemp)"
+          if [ -n "$base" ]; then
+            git diff --name-only "$base" "$head" > "$changed"
+          fi
+          if grep -Eq '^(web|scripts)/|^\.github/workflows/gate\.yml$' "$changed"; then
+            echo "web=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "web=false" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: No database, workbook or CSV in the code tree
-        run: bash check-no-data.sh
+      - name: Privacy checks
+        run: |
+          node scripts/check-privacy.mjs
+          bash check-no-data.sh
 
       - name: Web tests
         working-directory: web
         run: node --test
+
+      - name: Import drop and render checks
+        if: steps.changes.outputs.web == 'true'
+        run: |
+          node scripts/check-import-drop.mjs
+          node scripts/render-import-queue.mjs --out-dir /tmp/bankpipe-import-renders
+
+      - name: Parser contract and Pages build
+        run: |
+          node --test web/parser-contract.test.mjs
+          BP_COMMIT="${GITHUB_SHA::7}" bash scripts/build-pages.sh
+
+      - name: UI token check
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            node scripts/check-ui-tokens.mjs --range "${{ github.event.pull_request.base.sha }}...HEAD"
+          else
+            node scripts/check-ui-tokens.mjs
+          fi
+
+      - name: Documentation staleness
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+        run: |
+          npm ci --prefix scripts/docs
+          node scripts/docs/generate.mjs --check
+          node scripts/docs/render.mjs --check
