@@ -1,0 +1,36 @@
+name: gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: No personal-data shapes in tracked content
+        run: node scripts/check-privacy.mjs
+
+      - name: No database, workbook or CSV in the code tree
+        run: bash check-no-data.sh
+
+      - name: Web tests
+        working-directory: web
+        run: node --test

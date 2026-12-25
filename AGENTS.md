@@ -19,6 +19,35 @@ One contract belongs to one checkout. Parallel threads get separate worktrees; d
 Do not edit `.ratchet/`, bypass a hook with `--no-verify`, or widen scope silently. Put throwaway probes in the OS temp directory (`/tmp` on POSIX, `%TEMP%` on Windows), not in the repo.
 <!-- ratchet:end -->
 
+## Review before merge
+
+A non-trivial change gets a fresh-context review before it lands. The reviewer
+reads the diff, contract and verification evidence, does not edit the work, and
+reports blocking findings. The author fixes them and asks for a recheck.
+
+- Normal changes: run the `code-review` skill (Spec and Standards in parallel).
+- Ledger, import, backup, crypto, privacy or personal-data changes also run
+  `security-audit` or `thermo-nuclear-review`.
+- UI changes put before/after screenshots at 390 and 1280, light and dark, and
+  the rubric score in the pull request.
+- A test that encoded the bug is a blocking finding: fix the assertion and show
+  red before the fix, green after.
+- Record the reviewer verdict and any deferred finding in the pull request.
+
+## Verification commands
+
+Use the real command for the area changed as the Ratchet verify command; do not
+use a placeholder.
+
+| Area | Command |
+|---|---|
+| Web logic, parser, ledger | `cd web && node --test` |
+| Import screen | `node scripts/check-import-drop.mjs` |
+| Import render states and flows | `node scripts/render-import-queue.mjs --out-dir /tmp/bankpipe-import-renders` |
+| UI tokens | `node scripts/check-ui-tokens.mjs` |
+| Privacy | `node scripts/check-privacy.mjs && bash check-no-data.sh` |
+| Generated docs | `node scripts/docs/generate.mjs --check && node scripts/docs/render.mjs --check` |
+
 ## Privacy
 
 Never commit real statements, databases, denylists or identifiers. Fixtures are synthetic only. Real files are read through `BANKPIPE_PRIVATE_IMPORT_DIR` and never copied into the repo. After adding new statements, regenerate the local denylist:
@@ -35,7 +64,7 @@ Read the page before changing either. If another document or an issue-log row di
 
 ## UI work
 
-A change to a screen in `web/` starts from [`.opencode/skills/bankpipe-ui/SKILL.md`](.opencode/skills/bankpipe-ui/SKILL.md).
+A change to a screen in `web/` starts from [`.agents/skills/bankpipe-ui/SKILL.md`](.agents/skills/bankpipe-ui/SKILL.md).
 
 - Rank before markup: one job, one primary action, at most six visible facts per card.
 - Run `node scripts/check-ui-tokens.mjs` before `cd web && node --test`.
