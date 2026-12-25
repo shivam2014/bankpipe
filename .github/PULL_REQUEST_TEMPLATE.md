@@ -1,6 +1,6 @@
 ## Outcome
 
-What the user can now do, and what changed. Link the contract or issue.
+What the user can now do, and what changed. Link the issue or paste the contract goal.
 
 ## Contract and verification
 
@@ -11,6 +11,7 @@ What the user can now do, and what changed. Link the contract or issue.
 ## Review
 
 - Fresh-context reviewer and verdict:
+- Security or privacy review run (required for ledger, import, backup, crypto or privacy changes):
 - Blocking findings resolved:
 - Deferred findings and why:
 
