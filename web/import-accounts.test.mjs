@@ -692,6 +692,10 @@ test("the holdings card owns one status line, its disclosure and the summary", (
     "a cost-only lot stays at cost when a neighbour has a price");
   assert.match(card, /id="bond-fetch-btn"/, "Fetch online stays in the header");
   assert.match(card, /id="holding-select-toggle"/, "holdings can be ticked");
+  assert.match(card, /<details class="more-menu">\s*<summary class="btn" aria-label="More holding actions">More<\/summary>/,
+    "the holdings More menu keeps its default right alignment when the toolbar wraps");
+  assert.doesNotMatch(card, /<details class="more-menu" style=/,
+    "no inline margin override pulls More to the left edge");
   assert.match(card, /summaryFigures/);
   assert.match(card, /data-empty="true"/, "an empty summary bar drops its chrome");
   assert.match(card, /bondCoverageText\(summary\.costed, summary\.count, "costed"\)/);
