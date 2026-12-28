@@ -1,23 +1,30 @@
 # Deploy
 
 `bankpipe.pages.dev` is a Cloudflare Pages project named `bankpipe`. It is **not**
-connected to GitHub, so a push alone does not redeploy it. `.github/workflows/deploy.yml`
-does the build and deploy with Wrangler.
+connected to GitHub, so a push alone does not redeploy it. `.github/workflows/gate.yml`
+runs the CI gate on every pull request and push to `main`; when the gate succeeds for a
+push to `main`, `.github/workflows/deploy.yml` builds and deploys with Wrangler.
 
 ## What the workflow does
 
-On a push to `main`, or a manual run from the Actions tab:
+On a push to `main` whose gate passes, or a manual run from the Actions tab:
 
-1. Checks out the commit.
-2. Runs `bash scripts/build-pages.sh`, which writes `build/pages/` from `web/`, the
+1. Checks out the commit that the gate tested (or the selected branch on a manual run).
+2. Checks whether the commit changed a deploy input: `web/**`, `worker/**`,
+   `scripts/pages/**`, `scripts/version-assets.mjs`, `scripts/check-pages-privacy.mjs`,
+   `scripts/build-pages.sh`, or `.github/workflows/deploy.yml`. A docs-only or
+   generated-docs commit changes no deploy input, so it ends without deploying. A commit
+   message containing `[skip deploy]` also skips the deploy.
+3. Runs `bash scripts/build-pages.sh`, which writes `build/pages/` from `web/`, the
    OAuth broker in `worker/`, and the same-origin router in `scripts/pages/`. The
    `private/` directory and test fixtures are excluded.
-3. Deploys `build/pages` to the `bankpipe` Pages project on the `main` branch, which is
+4. Deploys `build/pages` to the `bankpipe` Pages project on the `main` branch, which is
    the production environment.
-4. Polls `https://bankpipe.pages.dev/version.json` until it reports the commit that was
+5. Polls `https://bankpipe.pages.dev/version.json` until it reports the commit that was
    built. A deploy that exits zero but serves an old commit fails the job.
 
-Pull requests build the bundle but do not deploy and do not need Cloudflare secrets.
+Pull requests run the gate, which builds the bundle, but never deploy and do not need
+Cloudflare secrets. A failed gate never triggers a deploy.
 
 ## One-time setup
 
@@ -84,3 +91,7 @@ Check `https://bankpipe.pages.dev/version.json` afterwards. Its `commit` field m
   deployment URL.
 - The workflow only deploys `main`. A manual run from another branch builds the bundle
   but skips the deploy step.
+- A manual run of the `deploy` workflow does not wait for the gate; use it only when the
+  gate is unavailable or you explicitly intend to deploy the selected commit.
+- A push that changes only `.github/workflows/gate.yml` runs the gate but does not deploy
+  the app; the next app change deploys with the updated CI definition.

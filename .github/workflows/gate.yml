@@ -80,6 +80,10 @@ jobs:
         working-directory: web
         run: node --test
 
+      - name: Worker tests
+        working-directory: worker
+        run: node --test
+
       - name: Import drop and render checks
         if: steps.changes.outputs.web == 'true'
         run: |

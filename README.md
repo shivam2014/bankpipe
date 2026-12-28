@@ -173,9 +173,10 @@ account number and amount in it is invented.
 
 ## Deploy
 
-Pushing to `main` runs `.github/workflows/deploy.yml`, builds `build/pages`, and deploys
-the `bankpipe` Cloudflare Pages project. One-time setup: add `CLOUDFLARE_API_TOKEN` and
-`CLOUDFLARE_ACCOUNT_ID` as repository secrets. See [docs/DEPLOY.md](./docs/DEPLOY.md).
+Pushing to `main` runs the CI gate (`.github/workflows/gate.yml`) first. When it passes,
+`.github/workflows/deploy.yml` builds `build/pages` and deploys the `bankpipe` Cloudflare
+Pages project. One-time setup: add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as
+repository secrets. See [docs/DEPLOY.md](./docs/DEPLOY.md).
 
 The ledger lives in the browser's IndexedDB, so a deploy replaces static files only. It
 does not touch the database.
@@ -195,7 +196,8 @@ Some fixtures began as real export shapes. Account numbers, names, addresses, ph
 numbers and ID numbers were replaced with made-up values; amounts and layouts were
 left alone so the arithmetic and date-format cases stay realistic.
 
-The optional Drive broker in `worker/` has its own suite: `cd worker && node --test`.
+The optional Drive broker in `worker/` has its own suite: `cd worker && node --test`. CI
+runs it alongside the web suite.
 
 ### Renders
 
@@ -232,8 +234,10 @@ the CAS import cards and press Import to check the rows the writer stores.
 | `docs/generated/` | generated route table and project facts |
 | `docs/diagrams/` | Mermaid sources and their rendered SVGs |
 | `scripts/docs/` | docs generator and renderer, with their own pinned tooling |
-| `.github/workflows/docs.yml` | checks generated docs and updates them on `main` |
-| `.github/workflows/deploy.yml` | builds and deploys the Pages project on `main` |
+| `.github/workflows/gate.yml` | required CI gate: privacy, web and worker tests, import renders, parser contract, Pages build, UI tokens and docs check |
+| `.github/workflows/docs.yml` | regenerates and commits generated docs on `main` |
+| `.github/workflows/deploy.yml` | builds and deploys the Pages project on `main` after the gate passes |
+| `.github/workflows/privacy.yml` | manual privacy scan and history scan of every blob on every ref |
 | `docs/DEPLOY.md` | deploy workflow, secrets, rollback and database notes |
 | `docs/UI-REVIEW.md` | running UI issue log |
 | `docs/PARSER-ROBUSTNESS.md` | how every file parser resolves columns by name, and what it refuses |

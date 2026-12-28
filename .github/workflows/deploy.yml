@@ -1,26 +1,27 @@
 name: deploy
 
 on:
-  push:
+  # Run only after the always-on gate succeeds for a push to main.
+  workflow_run:
+    workflows: [gate]
+    types: [completed]
     branches: [main]
-    paths:
-      - "web/**"
-      - "worker/**"
-      - "scripts/pages/**"
-      - "scripts/build-pages.sh"
-      - ".github/workflows/deploy.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: deploy-pages-${{ github.ref }}
+  group: deploy-pages
   cancel-in-progress: false
 
 jobs:
   deploy:
-    if: "!contains(github.event.head_commit.message, '[skip deploy]')"
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -28,22 +29,58 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
 
+      - name: Check deploy inputs changed
+        id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          HEAD_MSG: ${{ github.event.workflow_run.head_commit.message || '' }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$HEAD_MSG" == *"[skip deploy]"* ]]; then
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git rev-parse --verify --quiet "${HEAD_SHA}^" >/dev/null; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(mktemp)"
+          git diff --name-only "${HEAD_SHA}^" "${HEAD_SHA}" > "$changed"
+          if grep -Eq '^(web|worker)/|^(scripts/pages/|scripts/version-assets\.mjs$|scripts/check-pages-privacy\.mjs$|scripts/build-pages\.sh$)|^\.github/workflows/deploy\.yml$' "$changed"; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Run the parser contract
+        if: steps.changes.outputs.deploy == 'true'
         run: node --test web/parser-contract.test.mjs
 
       - name: Build the Pages bundle
+        if: steps.changes.outputs.deploy == 'true'
         run: BP_COMMIT="$(git rev-parse --short HEAD)" bash scripts/build-pages.sh
 
       - name: Check the Pages bundle for private files
+        if: steps.changes.outputs.deploy == 'true'
         run: node scripts/check-pages-privacy.mjs build/pages/public
 
       - name: Check Cloudflare credentials
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: >-
+          steps.changes.outputs.deploy == 'true' &&
+          (github.event_name == 'workflow_run' || github.ref == 'refs/heads/main')
         run: |
           test -n "$CLOUDFLARE_API_TOKEN" || {
             echo "::error::Add CLOUDFLARE_API_TOKEN in Settings > Secrets and variables > Actions. See docs/DEPLOY.md."
@@ -55,7 +92,9 @@ jobs:
           }
 
       - name: Deploy to Cloudflare Pages
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: >-
+          steps.changes.outputs.deploy == 'true' &&
+          (github.event_name == 'workflow_run' || github.ref == 'refs/heads/main')
         run: |
           cd build/pages
           npx --yes wrangler@4.153.0 pages deploy \
@@ -64,7 +103,9 @@ jobs:
             --commit-dirty=true
 
       - name: Verify production serves this commit
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: >-
+          steps.changes.outputs.deploy == 'true' &&
+          (github.event_name == 'workflow_run' || github.ref == 'refs/heads/main')
         run: |
           want="$(git rev-parse --short HEAD)"
           for attempt in $(seq 1 18); do
