@@ -96,7 +96,9 @@ Check `https://bankpipe.pages.dev/version.json` afterwards. Its `commit` field m
   fail the job even when the deploy eventually succeeds; rerun the job or check the
   deployment URL.
 - The workflow only deploys `main`. A manual run from another branch builds the bundle
-  but skips the deploy step.
+  but skips the deploy step and runs outside the main deploy queue.
+- Concurrency is applied at job level, so a failed or cancelled gate run that skips the
+  deploy job never takes a queue slot from a pending healthy deploy.
 - A manual run of the `deploy` workflow does not wait for the gate; use it only when the
   gate is unavailable or you explicitly intend to deploy the selected commit.
 - A push that changes only `.github/workflows/gate.yml` runs the gate but does not deploy
