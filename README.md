@@ -173,10 +173,11 @@ account number and amount in it is invented.
 
 ## Deploy
 
-Pushing to `main` runs the CI gate (`.github/workflows/gate.yml`) first. When it passes,
-`.github/workflows/deploy.yml` builds `build/pages` and deploys the `bankpipe` Cloudflare
-Pages project. One-time setup: add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as
-repository secrets. See [docs/DEPLOY.md](./docs/DEPLOY.md).
+Pushing to `main` runs the CI gate (`.github/workflows/gate.yml`) first. When it passes
+and app inputs changed, `.github/workflows/deploy.yml` builds `build/pages` and deploys
+the `bankpipe` Cloudflare Pages project; docs-only pushes skip the deploy. One-time setup:
+add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as repository secrets. See
+[docs/DEPLOY.md](./docs/DEPLOY.md).
 
 The ledger lives in the browser's IndexedDB, so a deploy replaces static files only. It
 does not touch the database.

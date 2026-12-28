@@ -10,11 +10,17 @@ push to `main`, `.github/workflows/deploy.yml` builds and deploys with Wrangler.
 On a push to `main` whose gate passes, or a manual run from the Actions tab:
 
 1. Checks out the commit that the gate tested (or the selected branch on a manual run).
-2. Checks whether the commit changed a deploy input: `web/**`, `worker/**`,
-   `scripts/pages/**`, `scripts/version-assets.mjs`, `scripts/check-pages-privacy.mjs`,
-   `scripts/build-pages.sh`, or `.github/workflows/deploy.yml`. A docs-only or
-   generated-docs commit changes no deploy input, so it ends without deploying. A commit
-   message containing `[skip deploy]` also skips the deploy.
+2. Reads the commit production currently serves from `version.json` and checks whether
+   anything between that commit and the gated commit changed a deploy input: `web/**`,
+   `worker/**`, `scripts/pages/**`, `scripts/version-assets.mjs`,
+   `scripts/check-pages-privacy.mjs`, `scripts/build-pages.sh`, or
+   `.github/workflows/deploy.yml`. A docs-only or generated-docs push with no pending
+   app change ends without deploying. Comparing against production, rather than only
+   the tip commit, means a multi-commit push or a docs-only push that supersedes an
+   in-flight app push still catches up the app. If production is unreachable or reports
+   an unknown commit, the job deploys. A pushed commit message containing
+   `[skip deploy]` also skips the deploy; manual runs do not carry a commit message
+   check.
 3. Runs `bash scripts/build-pages.sh`, which writes `build/pages/` from `web/`, the
    OAuth broker in `worker/`, and the same-origin router in `scripts/pages/`. The
    `private/` directory and test fixtures are excluded.
